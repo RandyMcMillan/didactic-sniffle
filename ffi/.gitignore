@@ -7,3 +7,8 @@ libkuboffi.a
 libkuboffi.h
 *.a
 *.h
+
+pool_server.log
+regtest/
+
+
