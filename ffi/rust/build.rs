@@ -81,6 +81,8 @@ fn main() {
         "nostr.go",
         "error.go",
         "command.go",
+        "pubsub.go",
+        "dag.go",
         "main.go",
     ] {
         println!("cargo:rerun-if-changed={}", ffi_dir.join(src).display());

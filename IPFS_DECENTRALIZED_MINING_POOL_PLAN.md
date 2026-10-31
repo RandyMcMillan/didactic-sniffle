@@ -88,9 +88,9 @@ All payloads are small; heavy data fetched by CID via Bitswap.
 ## 6. Phased Implementation Plan
 
 ### Phase 0 — Foundations (1-2 weeks)
-- [ ] Add IPFS node startup to `run-bitcoin-miner.sh` orchestration (separate IPFS_PATH per node).
-- [ ] Extend `kubo-ffi` with PubSub publish/subscribe + DAG put/get APIs.
-- [ ] Rust async bridge: tokio tasks for IPFS operations alongside Sv2 channels.
+- [x] Add IPFS node startup to `run-bitcoin-miner.sh` orchestration (separate IPFS_PATH per node).
+- [x] Extend `kubo-ffi` with PubSub publish/subscribe + DAG put/get APIs.
+- [x] Rust async bridge: tokio tasks for IPFS operations alongside Sv2 channels (`ffi/rust/ipfs-pool`).
 
 ### Phase 1 — Share Gossip via CIDs (2-3 weeks)
 - [ ] In `sv2-cpu-miner`: after computing a share, serialize to DAG-CBOR, `ipfs add`, publish CID to `shares/v1`.

@@ -42,6 +42,38 @@ extern "C" {
         out_len: *mut usize,
     ) -> i64;
 
+    // pubsub
+    fn kubo_pubsub_publish(handle: u64, topic: *const c_char, data: *const u8, length: usize) -> i64;
+    fn kubo_pubsub_subscribe(handle: u64, topic: *const c_char) -> u64;
+    fn kubo_pubsub_next(
+        sub_handle: u64,
+        timeout_ms: i64,
+        out: *mut *mut u8,
+        out_len: *mut usize,
+        from_out: *mut *mut c_char,
+    ) -> i64;
+    fn kubo_pubsub_unsubscribe(sub_handle: u64) -> i64;
+    fn kubo_pubsub_peers(handle: u64, topic: *const c_char) -> *mut c_char;
+    fn kubo_pubsub_ls(handle: u64) -> *mut c_char;
+
+    // dag / pins
+    fn kubo_dag_put(
+        handle: u64,
+        codec: *const c_char,
+        data: *const u8,
+        length: usize,
+        pin: u8,
+    ) -> *mut c_char;
+    fn kubo_dag_get(
+        handle: u64,
+        cid_str: *const c_char,
+        out: *mut *mut u8,
+        out_len: *mut usize,
+    ) -> i64;
+    fn kubo_pin_add(handle: u64, cid_str: *const c_char) -> i64;
+    fn kubo_pin_rm(handle: u64, cid_str: *const c_char) -> i64;
+    fn kubo_pin_ls(handle: u64) -> *mut c_char;
+
     // commands (full coverage)
     fn kubo_run_command_line(repo_path: *const c_char, line: *const c_char) -> *mut c_char;
     fn kubo_run_command_on_node(
@@ -311,6 +343,105 @@ impl Node {
         Ok(bytes)
     }
 
+    // ---- pubsub ----
+
+    /// Publishes `data` on a PubSub topic. Requires the node's repo config to
+    /// set `Pubsub.Enabled` (see `init_repo_with_config`).
+    pub fn pubsub_publish(&self, topic: &str, data: &[u8]) -> Result<(), String> {
+        let t = cstr(topic)?;
+        let rc = unsafe { kubo_pubsub_publish(self.0, t.as_ptr(), data.as_ptr(), data.len()) };
+        if rc != 0 {
+            Err(last_error().unwrap_or_else(|| "pubsub publish failed".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Subscribes to a PubSub topic. Messages are buffered by the Go side and
+    /// retrieved with `PubSubSubscription::next`.
+    pub fn pubsub_subscribe(&self, topic: &str) -> Result<PubSubSubscription, String> {
+        let t = cstr(topic)?;
+        let h = unsafe { kubo_pubsub_subscribe(self.0, t.as_ptr()) };
+        if h == 0 {
+            Err(last_error().unwrap_or_else(|| "pubsub subscribe failed".into()))
+        } else {
+            Ok(PubSubSubscription(h))
+        }
+    }
+
+    /// Peer IDs subscribed to a topic, one per entry.
+    pub fn pubsub_peers(&self, topic: &str) -> Result<Vec<String>, String> {
+        let t = cstr(topic)?;
+        from_cstr(unsafe { kubo_pubsub_peers(self.0, t.as_ptr()) })
+            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
+            .ok_or_else(|| last_error().unwrap_or_else(|| "pubsub peers failed".into()))
+    }
+
+    /// Topics this node is subscribed to.
+    pub fn pubsub_ls(&self) -> Result<Vec<String>, String> {
+        from_cstr(unsafe { kubo_pubsub_ls(self.0) })
+            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
+            .ok_or_else(|| last_error().unwrap_or_else(|| "pubsub ls failed".into()))
+    }
+
+    // ---- dag / pins ----
+
+    /// Stores `data` as a block tagged with `codec` (e.g. "dag-cbor",
+    /// "dag-json", "raw") and returns its CID. Pins the block when `pin` is
+    /// true. Use this for content-addressed share/template DAG entries.
+    pub fn dag_put(&self, codec: &str, data: &[u8], pin: bool) -> Result<String, String> {
+        let c = cstr(codec)?;
+        let p = unsafe {
+            kubo_dag_put(self.0, c.as_ptr(), data.as_ptr(), data.len(), pin as u8)
+        };
+        from_cstr(p).ok_or_else(|| last_error().unwrap_or_else(|| "dag put failed".into()))
+    }
+
+    /// Fetches the raw block bytes for a CID (DAG-CBOR bytes for dag-cbor
+    /// blocks). Verified against the CID on retrieval.
+    pub fn dag_get(&self, cid: &str) -> Result<Vec<u8>, String> {
+        let c = cstr(cid)?;
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        let rc = unsafe { kubo_dag_get(self.0, c.as_ptr(), &mut out, &mut out_len) };
+        if rc != 0 {
+            return Err(last_error().unwrap_or_else(|| "dag get failed".into()));
+        }
+        if out.is_null() || out_len == 0 {
+            return Ok(Vec::new());
+        }
+        let bytes = unsafe { slice::from_raw_parts(out, out_len).to_vec() };
+        unsafe { kubo_ffi_free_buffer(out) };
+        Ok(bytes)
+    }
+
+    pub fn pin_add(&self, cid: &str) -> Result<(), String> {
+        let c = cstr(cid)?;
+        let rc = unsafe { kubo_pin_add(self.0, c.as_ptr()) };
+        if rc != 0 {
+            Err(last_error().unwrap_or_else(|| "pin add failed".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn pin_rm(&self, cid: &str) -> Result<(), String> {
+        let c = cstr(cid)?;
+        let rc = unsafe { kubo_pin_rm(self.0, c.as_ptr()) };
+        if rc != 0 {
+            Err(last_error().unwrap_or_else(|| "pin rm failed".into()))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Pinned root CIDs.
+    pub fn pin_ls(&self) -> Result<Vec<String>, String> {
+        from_cstr(unsafe { kubo_pin_ls(self.0) })
+            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
+            .ok_or_else(|| last_error().unwrap_or_else(|| "pin ls failed".into()))
+    }
+
     // ---- commands (full coverage) ----
 
     /// Runs a Kubo command on a *running* node, reusing its handle (preferred).
@@ -432,6 +563,68 @@ impl Drop for WatchHandle {
     fn drop(&mut self) {
         unsafe {
             kubo_watch_stop(self.0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PubSub subscription
+// ---------------------------------------------------------------------------
+
+/// A message received on a PubSub topic.
+pub struct PubSubMessage {
+    /// Peer ID of the sender.
+    pub from: String,
+    /// Raw message payload.
+    pub data: Vec<u8>,
+}
+
+/// An active PubSub subscription. The Go side pumps messages into a bounded
+/// queue (oldest dropped on overflow); poll with `next`.
+pub struct PubSubSubscription(u64);
+
+impl PubSubSubscription {
+    /// Waits up to `timeout` for the next message. Returns `Ok(None)` on
+    /// timeout. Blocking — call from a dedicated thread or `spawn_blocking`.
+    pub fn next(&self, timeout: std::time::Duration) -> Result<Option<PubSubMessage>, String> {
+        let timeout_ms = timeout.as_millis().min(i64::MAX as u128) as i64;
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        let mut from_out: *mut c_char = std::ptr::null_mut();
+        let rc = unsafe {
+            kubo_pubsub_next(self.0, timeout_ms, &mut out, &mut out_len, &mut from_out)
+        };
+        match rc {
+            0 => Ok(None),
+            1 => {
+                let data = if out.is_null() || out_len == 0 {
+                    Vec::new()
+                } else {
+                    let bytes = unsafe { slice::from_raw_parts(out, out_len).to_vec() };
+                    unsafe { kubo_ffi_free_buffer(out) };
+                    bytes
+                };
+                let from = from_cstr(from_out).unwrap_or_default();
+                Ok(Some(PubSubMessage { from, data }))
+            }
+            _ => Err(last_error().unwrap_or_else(|| "pubsub next failed".into())),
+        }
+    }
+
+    pub fn unsubscribe(&self) -> Result<(), String> {
+        let rc = unsafe { kubo_pubsub_unsubscribe(self.0) };
+        if rc != 0 {
+            Err(last_error().unwrap_or_else(|| "pubsub unsubscribe failed".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for PubSubSubscription {
+    fn drop(&mut self) {
+        unsafe {
+            kubo_pubsub_unsubscribe(self.0);
         }
     }
 }
