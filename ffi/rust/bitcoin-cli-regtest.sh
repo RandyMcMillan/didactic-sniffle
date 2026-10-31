@@ -1,6 +1,6 @@
 #!/bin/bash
-CONF="$(pwd)/ffi/rust/bitcoin.conf"
-DATADIR="$(pwd)/ffi/rust/data"
+CONF="$(pwd)/bitcoin.conf"
+DATADIR="$(pwd)/data"
 
 bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner"
 # Generate 101 blocks so coins are mature and we have a solid prev_hash tip
