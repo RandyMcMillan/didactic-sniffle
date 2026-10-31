@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IPFS Mining Pool Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>&#9889; Decentralized Mining Pool</h1>
+        <nav>
+            <button class="tab active" data-view="local">Local Miner</button>
+            <button class="tab" data-view="network">Network</button>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <!-- ============ LOCAL MINER VIEW ============ -->
+        <section id="view-local" class="view active">
+            <div class="grid">
+                <div class="card">
+                    <h2>Node Identity</h2>
+                    <dl>
+                        <dt>Peer ID</dt><dd id="local-peer-id" class="mono">&mdash;</dd>
+                        <dt>Agent</dt><dd id="local-agent" class="mono">&mdash;</dd>
+                        <dt>Public Key</dt><dd id="local-pubkey" class="mono truncate">&mdash;</dd>
+                    </dl>
+                </div>
+
+                <div class="card">
+                    <h2>Listening Addresses</h2>
+                    <ul id="local-addrs" class="mono list"></ul>
+                </div>
+
+                <div class="card">
+                    <h2>Bandwidth</h2>
+                    <dl>
+                        <dt>Rate In</dt><dd id="bw-rate-in" class="mono">&mdash;</dd>
+                        <dt>Rate Out</dt><dd id="bw-rate-out" class="mono">&mdash;</dd>
+                        <dt>Total In</dt><dd id="bw-total-in" class="mono">&mdash;</dd>
+                        <dt>Total Out</dt><dd id="bw-total-out" class="mono">&mdash;</dd>
+                    </dl>
+                    <canvas id="bw-spark" width="520" height="60"></canvas>
+                </div>
+
+                <div class="card">
+                    <h2>Repo</h2>
+                    <dl>
+                        <dt>Objects</dt><dd id="repo-objects" class="mono">&mdash;</dd>
+                        <dt>Size</dt><dd id="repo-size" class="mono">&mdash;</dd>
+                        <dt>Storage Max</dt><dd id="repo-max" class="mono">&mdash;</dd>
+                    </dl>
+                </div>
+
+                <div class="card">
+                    <h2>Pins <span id="pin-count" class="badge">0</span></h2>
+                    <ul id="pin-list" class="mono list scroll"></ul>
+                </div>
+
+                <div class="card">
+                    <h2>PubSub Topics</h2>
+                    <ul id="local-topics" class="mono list"></ul>
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ NETWORK VIEW ============ -->
+        <section id="view-network" class="view">
+            <div class="grid">
+                <div class="card span2">
+                    <h2>Pool Mesh</h2>
+                    <canvas id="mesh-graph" width="1060" height="380"></canvas>
+                    <div id="mesh-legend" class="legend"></div>
+                </div>
+
+                <div class="card">
+                    <h2>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
+                    <table class="mono">
+                        <thead><tr><th>Peer</th><th>Address</th><th>Latency</th></tr></thead>
+                        <tbody id="peer-table"></tbody>
+                    </table>
+                </div>
+
+                <div class="card">
+                    <h2>Topic Mesh</h2>
+                    <div id="topic-mesh"></div>
+                </div>
+
+                <div class="card span2">
+                    <h2>Live Pool Messages <span id="msg-count" class="badge">0</span></h2>
+                    <div id="msg-feed" class="feed mono"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>
