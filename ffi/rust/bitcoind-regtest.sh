@@ -1,0 +1,1 @@
+bitcoind -regtest -daemon -server -rpcuser=pleb -rpcpassword=pleb
