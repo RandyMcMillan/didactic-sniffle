@@ -31,7 +31,7 @@ cleanup() {
         wait "$POOL_PID" 2>/dev/null || true
     fi
     # Shut down only the IPFS daemons we started.
-    for pid in "${IPFS_POOL_PID:-}" "${IPFS_MINER_PID:-}"; do
+    for pid in "${IPFS_POOL_PID:-}" "${IPFS_MINER_PID:-}" "${DASH_PID:-}"; do
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -112,6 +112,16 @@ if [[ "$IPFS_POOL" == "1" ]]; then
 
         echo "IPFS pool node:  peer $POOL_PEER_ID api http://127.0.0.1:$POOL_API_PORT"
         echo "IPFS miner node: api http://127.0.0.1:$MINER_API_PORT"
+
+        # Pool dashboard (local miner + network views) on port 8199.
+        # Set POOL_DASHBOARD=0 to skip.
+        if [[ "${POOL_DASHBOARD:-1}" == "1" ]]; then
+            POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
+            POOL_COORDINATOR="/ip4/127.0.0.1/tcp/$POOL_SWARM_PORT/p2p/$POOL_PEER_ID" \
+            cargo run --example pool_dashboard >"$IPFS_HOME/dashboard.log" 2>&1 &
+            DASH_PID=$!
+            echo "Pool dashboard: http://127.0.0.1:8199/dashboard/"
+        fi
     fi
 fi
 
