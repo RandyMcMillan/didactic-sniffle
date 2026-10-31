@@ -1,3 +1,3 @@
 #!/bin/bash
-mkdir -p "$(pwd)/ffi/rust/data"
-bitcoind -conf="$(pwd)/ffi/rust/bitcoin.conf" -datadir="$(pwd)/ffi/rust/data" -daemon
+mkdir -p "$(pwd)/data"
+bitcoind -conf="$(pwd)/bitcoin.conf" -datadir="$(pwd)/data" -daemon
