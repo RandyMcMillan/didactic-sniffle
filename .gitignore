@@ -42,3 +42,5 @@ docs/examples/go-ipfs-as-a-library/example-folder/Qm*
 /prime
 
 ffi/xcode/KuboXcode.app/Contents
+
+ffi/rust/data/
