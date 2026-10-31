@@ -315,11 +315,24 @@ func startNodeInternal(repoPath string, online bool) (uint64, error) {
 		return 0, fmt.Errorf("open repo: %w", err)
 	}
 
+	repoCfg, err := repo.Config()
+	if err != nil {
+		repo.Close()
+		return 0, fmt.Errorf("read repo config: %w", err)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	cfg := &core.BuildCfg{
 		Online: online,
 		Repo:   repo,
+		// Mirror the daemon: enable PubSub/IPNS-PubSub only when the repo
+		// config opts in (Pubsub.Enabled / Ipns.UsePubsub). Pool nodes set
+		// these via kubo_init_repo_with_config.
+		ExtraOpts: map[string]bool{
+			"pubsub": repoCfg.Pubsub.Enabled.WithDefault(false),
+			"ipnsps": repoCfg.Ipns.UsePubsub.WithDefault(false),
+		},
 	}
 	if !cfg.Online {
 		cfg.Routing = libp2p.NilRouterOption
