@@ -226,6 +226,26 @@ mod tests {
         assert_eq!(partition.first_nonce(), 1_500_000_000);
     }
 
+    /// The TOML shape run-bitcoin-miner.sh generates for --gaps must deserialize.
+    #[test]
+    fn nonce_gaps_parse_from_toml_pairs() {
+        let toml = r#"
+            server_addr = "127.0.0.1:3333"
+            n_extended_channels = 0
+            n_standard_channels = 1
+            user_identity = "user"
+            device_id = "cpu_miner_sv2"
+            single_submit = false
+            cpu_usage_percent = 100
+            nominal_hashrate_multiplier = 1.0
+            nonce_gaps = [[1500000000, 2000000000], [2500000000, 3000000000], [3500000000, 4000000000]]
+        "#;
+        let config: Sv2CpuMinerConfig = toml::from_str(toml).unwrap();
+        assert!(config.validate().is_ok());
+        assert_eq!(config.nonce_gaps.as_ref().unwrap().len(), 3);
+        assert_eq!(config.nonce_partition().first_nonce(), 1_500_000_000);
+    }
+
     #[test]
     fn accepts_valid_config() {
         assert!(valid_config().validate().is_ok());

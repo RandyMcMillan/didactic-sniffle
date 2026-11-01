@@ -13,6 +13,9 @@ LOG="$ROOT/pool_server.log"
 POOLS=1
 POOLS_GIVEN=0
 CONNECT_TO=""
+GAPS_SPEC=""
+MINERS_TOTAL=1
+NONCE_START=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -24,8 +27,16 @@ while [[ $# -gt 0 ]]; do
             CONNECT_TO="${2:?--connect requires a peer multiaddr or peer ID}"
             shift 2
             ;;
+        --gaps)
+            GAPS_SPEC="${2:?--gaps requires 'example' or start-end,start-end,...}"
+            shift 2
+            ;;
+        --miners)
+            MINERS_TOTAL="${2:?--miners requires an integer}"
+            shift 2
+            ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N]" >&2
             exit 1
             ;;
     esac
@@ -33,6 +44,35 @@ done
 if ! [[ "$POOLS" =~ ^[0-9]+$ ]] || [[ "$POOLS" -lt 1 ]] || [[ "$POOLS" -gt 20 ]]; then
     echo "--pools must be an integer between 1 and 20" >&2
     exit 1
+fi
+if ! [[ "$MINERS_TOTAL" =~ ^[0-9]+$ ]] || [[ "$MINERS_TOTAL" -lt 1 ]]; then
+    echo "--miners must be a positive integer" >&2
+    exit 1
+fi
+
+# gaps_to_toml <spec>: echo the TOML array for nonce_gaps. The spec is either
+# the preset name 'example' or comma-separated half-open start-end ranges.
+gaps_to_toml() {
+    local spec="$1" pair s e out=""
+    if [[ "$spec" == example ]]; then
+        spec="1500000000-2000000000,2500000000-3000000000,3500000000-4000000000"
+    fi
+    IFS=',' read -ra pairs <<< "$spec"
+    for pair in "${pairs[@]}"; do
+        s="${pair%-*}"; e="${pair#*-}"
+        if ! [[ "$s" =~ ^[0-9]+$ && "$e" =~ ^[0-9]+$ ]] || (( s >= e || e > 4294967296 )); then
+            echo "error: invalid --gaps range '$pair' (want start-end, start < end <= 2^32)" >&2
+            exit 1
+        fi
+        out+="[$s, $e], "
+    done
+    echo "[${out%, }]"
+}
+
+# Fail fast on a malformed --gaps before booting anything.
+GAPS_TOML=""
+if [[ -n "$GAPS_SPEC" ]]; then
+    GAPS_TOML="$(gaps_to_toml "$GAPS_SPEC")"
 fi
 
 # IPFS pool orchestration (Phase 0 of GNOSTR_POOL_PLAN.md).
@@ -44,6 +84,17 @@ fi
 #                          mesh through that peer only.
 #   --pools N --connect P  boot a cluster of N pools + 1 miner and branch
 #                          it onto a running mesh through peer P.
+#
+# Nonce-space flags (only the cluster mode starts a CPU miner):
+#   --gaps <example|start-end,start-end,...>
+#                          limit this run's CPU miner to the given half-open
+#                          nonce ranges, e.g. --gaps 0-1000000000,2000000000-3000000000
+#                          (--gaps example picks three 0.5G demo windows).
+#   --miners N             declare N cooperating CPU miners in the mesh; this
+#                          run's miner takes nonce_start = <its claimed miner
+#                          index> - 1 and nonce_stride = N, so the miners
+#                          partition the (possibly gap-limited) nonce space
+#                          instead of duplicating each other's hashes.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -141,6 +192,7 @@ cleanup() {
     for f in "${PIDFILES[@]:-}"; do
         [[ -n "$f" ]] && rm -f "$f"
     done
+    [[ -n "${GENERATED_CONF:-}" ]] && rm -f "$GENERATED_CONF"
 }
 trap cleanup EXIT INT TERM
 
@@ -363,6 +415,9 @@ if [[ "$IPFS_POOL" == "1" ]]; then
 
         info="$(claim_and_start miner)" || { echo "error: could not start a miner node" >&2; exit 1; }
         read -r name api swarm <<< "$info"
+        # The claimed miner index doubles as this miner's nonce partition:
+        # miner-<i> gets nonce_start = i-1 (see --miners).
+        NONCE_START=$(( ${name#miner-} - 1 ))
         NODE_IDS+=("$name")
         NODE_PORTS+=("$api")
         NODE_SWARM+=("$swarm")
@@ -503,6 +558,22 @@ fi
 echo "Pool is live. Starting miner (Ctrl-C to stop)..."
 cd "$ROOT/sv2-cpu-miner"
 # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
-CPU_MINER__N_STANDARD_CHANNELS=1 \
-CPU_MINER__CPU_USAGE_PERCENT=1 \
-cargo run -- -c config.toml
+# The miner takes nonce_start from its claimed mesh index and nonce_stride
+# from --miners, so cooperating miners partition the nonce space; --gaps
+# limits it to the given ranges (generated config, since nonce_gaps has no
+# env override).
+MINER_ENV=(
+    CPU_MINER__N_STANDARD_CHANNELS=1
+    CPU_MINER__CPU_USAGE_PERCENT=1
+    CPU_MINER__NONCE_START="$NONCE_START"
+    CPU_MINER__NONCE_STRIDE="$MINERS_TOTAL"
+)
+MINER_CONF="$ROOT/sv2-cpu-miner/config.toml"
+if [[ -n "$GAPS_TOML" ]]; then
+    GENERATED_CONF="$ROOT/sv2-cpu-miner/.generated-config.$$.toml"
+    cp "$MINER_CONF" "$GENERATED_CONF"
+    printf '\nnonce_gaps = %s\n' "$GAPS_TOML" >> "$GENERATED_CONF"
+    MINER_CONF="$GENERATED_CONF"
+fi
+echo "CPU miner nonce partition: start $NONCE_START stride $MINERS_TOTAL${GAPS_TOML:+ gaps $GAPS_TOML}"
+env "${MINER_ENV[@]}" cargo run -- -c "$MINER_CONF"
