@@ -135,7 +135,7 @@ impl StandardChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let standard_channel = self.standard_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
-        let nonce_partition = self.nonce_partition;
+        let nonce_partition = self.nonce_partition.clone();
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
         tokio::spawn(async move {
@@ -278,7 +278,7 @@ async fn mine_job(
     let version = active_job.job_message.version;
     let merkle_root: [u8; 32] = active_job.job_message.merkle_root.to_array();
 
-    let mut nonce = nonce_partition.start;
+    let mut nonce = nonce_partition.first_nonce();
     let job_min_ntime = active_job
         .job_message
         .min_ntime

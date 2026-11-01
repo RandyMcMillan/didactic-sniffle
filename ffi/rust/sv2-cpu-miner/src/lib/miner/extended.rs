@@ -104,7 +104,7 @@ impl ExtendedChannelMiner {
             let miner_cancellation_token = self.miner_cancellation_token.clone();
             let extended_channel = self.extended_channel.clone();
             let cpu_usage_percent = self.cpu_usage_percent;
-            let nonce_partition = self.nonce_partition;
+            let nonce_partition = self.nonce_partition.clone();
             let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
             tokio::spawn(async move {
@@ -144,7 +144,7 @@ impl ExtendedChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let extended_channel = self.extended_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
-        let nonce_partition = self.nonce_partition;
+        let nonce_partition = self.nonce_partition.clone();
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
         tokio::spawn(async move {
@@ -239,7 +239,7 @@ async fn mine_job(
     let job_id = active_job.job_message.job_id;
     let version = active_job.job_message.version;
 
-    let mut nonce = nonce_partition.start;
+    let mut nonce = nonce_partition.first_nonce();
     let job_min_ntime = active_job
         .job_message
         .min_ntime
