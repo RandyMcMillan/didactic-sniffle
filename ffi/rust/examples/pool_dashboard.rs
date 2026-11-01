@@ -12,7 +12,7 @@
 //!   POOL_DASHBOARD_PORT  API/dashboard port (default: 8199, non-default per
 //!                        repo policy)
 
-use kubo_ffi::{self, Node};
+use gnostr_pool::{self, Node};
 use std::thread;
 use std::time::Duration;
 
@@ -34,7 +34,7 @@ const POOL_CONFIG: &str = r#"{
 }"#;
 
 fn main() {
-    println!("kubo version: {}", kubo_ffi::version());
+    println!("kubo version: {}", gnostr_pool::version());
 
     let repo = std::env::var("POOL_DASHBOARD_REPO").unwrap_or_else(|_| {
         std::env::temp_dir()
@@ -44,7 +44,7 @@ fn main() {
     });
 
     if !std::path::Path::new(&repo).join("config").exists() {
-        if let Err(e) = kubo_ffi::init_repo_with_config(&repo, POOL_CONFIG) {
+        if let Err(e) = gnostr_pool::init_repo_with_config(&repo, POOL_CONFIG) {
             eprintln!("init repo failed: {e}");
             return;
         }
@@ -69,7 +69,7 @@ fn main() {
         } else {
             eprintln!(
                 "warning: connect to {coord} failed: {:?}",
-                kubo_ffi::last_error()
+                gnostr_pool::last_error()
             );
         }
     }
@@ -105,6 +105,6 @@ fn main() {
                 thread::sleep(Duration::from_secs(1));
             }
         }
-        None => eprintln!("start_api failed: {:?}", kubo_ffi::last_error()),
+        None => eprintln!("start_api failed: {:?}", gnostr_pool::last_error()),
     }
 }

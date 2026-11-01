@@ -3,7 +3,7 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
-use kubo_ffi::{self, Node};
+use gnostr_pool::{self, Node};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
@@ -25,7 +25,7 @@ fn main() -> std::io::Result<()> {
 
     let mut status = String::from("Initializing repo...");
 	println!("Node status: {}", status);
-    let _ = kubo_ffi::init_repo(&repo);
+    let _ = gnostr_pool::init_repo(&repo);
     let node = match Node::start(&repo, true) {
         Ok(n) => {
             status = format!("Node started: {}", n.peer_id().unwrap_or_default());
@@ -87,7 +87,7 @@ fn main() -> std::io::Result<()> {
 
         // poll logs
         if last_log_poll.elapsed() >= Duration::from_millis(500) {
-            let chunk = kubo_ffi::get_logs();
+            let chunk = gnostr_pool::get_logs();
             if !chunk.is_empty() {
                 logs = format!("{}{}", chunk, logs);
                 // keep last 2000 chars

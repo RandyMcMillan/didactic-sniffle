@@ -1,5 +1,5 @@
 // Smoke test: publish a file, fetch it on a second node, serve a registry over HTTP.
-use kubo_ffi::Node;
+use gnostr_pool::Node;
 
 fn main() {
     let base = std::env::args()
@@ -9,7 +9,7 @@ fn main() {
     std::fs::create_dir_all(&base).unwrap();
 
     // node A: publish
-    kubo_ffi::init_repo(&format!("{}/repoA", base)).unwrap();
+    gnostr_pool::init_repo(&format!("{}/repoA", base)).unwrap();
     let a = Node::start(&format!("{}/repoA", base), true).unwrap();
     let data = b"hello from margo-p2p via kubo-ffi";
     let cid = a.unixfs_add_bytes(data).unwrap();
@@ -35,7 +35,7 @@ fn main() {
     println!("gateway /ipfs/<cid> -> exact bytes OK");
 
     // node B: fetch by CID
-    kubo_ffi::init_repo(&format!("{}/repoB", base)).unwrap();
+    gnostr_pool::init_repo(&format!("{}/repoB", base)).unwrap();
     let b = Node::start(&format!("{}/repoB", base), true).unwrap();
     let first_addr = a
         .listening_addrs()
@@ -51,7 +51,7 @@ fn main() {
     println!("B fetched {} bytes, match OK", got.len());
 
     // networked init
-    kubo_ffi::init_repo_networked(&format!("{}/repoN", base)).unwrap();
+    gnostr_pool::init_repo_networked(&format!("{}/repoN", base)).unwrap();
     let n = Node::start(&format!("{}/repoN", base), true).unwrap();
     println!(
         "networked node listening: {}",
