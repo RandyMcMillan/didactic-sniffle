@@ -1,11 +1,11 @@
-use kubo_ffi::{self, Node};
+use gnostr_pool::{self, Node};
 
 fn main() {
-    println!("Kubo version: {}", kubo_ffi::version());
+    println!("Kubo version: {}", gnostr_pool::version());
     let dir = std::env::temp_dir().join("kubo-rust-demo");
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.to_string_lossy().to_string();
-    if let Err(e) = kubo_ffi::init_repo(&repo) {
+    if let Err(e) = gnostr_pool::init_repo(&repo) {
         eprintln!("init failed: {}", e);
         return;
     }
@@ -27,7 +27,7 @@ fn main() {
             for p in peers.iter().take(5) {
                 println!("  {}", p);
             }
-            let logs = kubo_ffi::get_logs();
+            let logs = gnostr_pool::get_logs();
             if !logs.is_empty() {
                 println!("--- logs ---\n{}", logs);
             }
