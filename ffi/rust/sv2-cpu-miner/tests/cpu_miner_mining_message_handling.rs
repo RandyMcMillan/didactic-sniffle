@@ -63,6 +63,8 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -187,6 +189,8 @@ async fn test_mining_client_set_group_channel_regroups() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -330,6 +334,8 @@ async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_requi
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -382,6 +388,8 @@ async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_req
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -434,6 +442,8 @@ async fn test_mining_client_open_channel_error_keeps_running() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };

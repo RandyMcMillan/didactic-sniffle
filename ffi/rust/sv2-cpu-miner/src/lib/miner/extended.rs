@@ -3,6 +3,7 @@
 //! per job, so only nonce and ntime are rolled.
 
 use crate::error::Sv2CpuMinerError;
+use crate::ipfs_publisher::{SharePublisher, ShareRecord, hash_difficulty};
 use stratum_apps::stratum_core::bitcoin::{
     CompactTarget, Target,
     blockdata::block::{Header, Version},
@@ -12,7 +13,7 @@ use stratum_apps::stratum_core::channels_sv2::client::extended::ExtendedChannel;
 use stratum_apps::stratum_core::channels_sv2::client::share_accounting::ShareValidationResult;
 use stratum_apps::stratum_core::channels_sv2::extranonce_manager::ExtranoncePrefix;
 use stratum_apps::stratum_core::channels_sv2::merkle_root::merkle_root_from_path;
-use stratum_apps::stratum_core::channels_sv2::target::u256_to_block_hash;
+use stratum_apps::stratum_core::channels_sv2::target::{bytes_to_hex, u256_to_block_hash};
 use stratum_apps::stratum_core::mining_sv2::{
     NewExtendedMiningJobOwned, SetNewPrevHashOwned, SubmitSharesExtendedOwned,
 };
@@ -36,6 +37,7 @@ pub struct ExtendedChannelMiner {
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
     nonce_partition: NoncePartition,
+    share_publisher: Option<SharePublisher>,
 }
 
 impl ExtendedChannelMiner {
@@ -46,6 +48,7 @@ impl ExtendedChannelMiner {
         single_submit: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
         global_cancellation_token: CancellationToken,
+        share_publisher: Option<SharePublisher>,
     ) -> Self {
         let miner_cancellation_token = CancellationToken::new();
         let single_submit_cancellation_token = if single_submit {
@@ -61,6 +64,7 @@ impl ExtendedChannelMiner {
             single_submit_cancellation_token,
             cpu_usage_percent,
             nonce_partition,
+            share_publisher,
         }
     }
 
@@ -106,6 +110,7 @@ impl ExtendedChannelMiner {
             let cpu_usage_percent = self.cpu_usage_percent;
             let nonce_partition = self.nonce_partition.clone();
             let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
+            let share_publisher = self.share_publisher.clone();
 
             tokio::spawn(async move {
                 mine_job(
@@ -116,6 +121,7 @@ impl ExtendedChannelMiner {
                     single_submit_cancellation_token,
                     cpu_usage_percent,
                     nonce_partition,
+                    share_publisher,
                 )
                 .await;
             });
@@ -146,6 +152,7 @@ impl ExtendedChannelMiner {
         let cpu_usage_percent = self.cpu_usage_percent;
         let nonce_partition = self.nonce_partition.clone();
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
+        let share_publisher = self.share_publisher.clone();
 
         tokio::spawn(async move {
             mine_job(
@@ -156,6 +163,7 @@ impl ExtendedChannelMiner {
                 single_submit_cancellation_token,
                 cpu_usage_percent,
                 nonce_partition,
+                share_publisher,
             )
             .await;
         });
@@ -206,6 +214,7 @@ async fn mine_job(
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
     nonce_partition: NoncePartition,
+    share_publisher: Option<SharePublisher>,
 ) {
     if let Some(ref single_submit_cancellation_token) = single_submit_cancellation_token {
         if single_submit_cancellation_token.is_cancelled() {
@@ -355,6 +364,24 @@ async fn mine_job(
                             match submit.await {
                                 Ok(()) => {
                                     info!("Submitting share: {}", share);
+                                    if let Some(ref publisher) = share_publisher {
+                                        publisher.publish_share(ShareRecord {
+                                            channel_id,
+                                            sequence_number: share.sequence_number,
+                                            job_id,
+                                            nonce,
+                                            ntime,
+                                            version,
+                                            extranonce: bytes_to_hex(&extranonce),
+                                            share_difficulty: hash_difficulty(&raw_hash),
+                                            // stamped by the publisher
+                                            miner_id: String::new(),
+                                            ts: std::time::SystemTime::now()
+                                                .duration_since(std::time::UNIX_EPOCH)
+                                                .map(|d| d.as_secs())
+                                                .unwrap_or(0),
+                                        });
+                                    }
                                     if let Some(ref single_submit_cancellation_token) = single_submit_cancellation_token {
                                         info!("Single submit enabled, cancelling miner task");
                                         single_submit_cancellation_token.cancel();
@@ -422,6 +449,7 @@ mod tests {
             false,
             upstream_sender,
             CancellationToken::new(),
+            None,
         );
         miner
             .on_new_extended_mining_job(NewExtendedMiningJobOwned {
@@ -515,6 +543,7 @@ mod tests {
             false,
             upstream_sender,
             CancellationToken::new(),
+            None,
         );
 
         let poison = catch_unwind(AssertUnwindSafe(|| {

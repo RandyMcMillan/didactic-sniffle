@@ -16,6 +16,11 @@ tracing = "0.1"
 clap = { version = "4.4", features = ["derive"] }
 serde = { version = "1.0", features = ["derive"] }
 async-channel = "1.5.1"
+# Share gossip (Phase 1 of GNOSTR_POOL_PLAN.md): plain-HTTP Kubo RPC calls,
+# so no TLS features.
+reqwest = { version = "0.13", default-features = false }
+serde_json = "1.0"
+base64 = "0.23"
 
 [dev-dependencies]
 integration_tests_sv2 = { git = "https://github.com/stratum-mining/sv2-apps", rev = "2792cf3d0aa1a109125d5230bec962a3ad41becc" }
