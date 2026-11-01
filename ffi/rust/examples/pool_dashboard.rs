@@ -1,4 +1,4 @@
-//! Pool dashboard — serves the IPFS mining pool dashboard (local miner view +
+//! Pool dashboard — serves the gnostr-pool dashboard (local miner view +
 //! network view) from an FFI kubo node.
 //!
 //! The dashboard is plain HTML/JS mounted at /dashboard/ and talks to the

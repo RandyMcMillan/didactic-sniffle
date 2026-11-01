@@ -1,4 +1,4 @@
-/* IPFS Mining Pool Dashboard — zero-dependency vanilla JS.
+/* gnostr-pool dashboard — zero-dependency vanilla JS.
  * Talks to the same-origin Kubo CoreAPI (/api/v0) served by the FFI node.
  * All Kubo RPC calls are POST; pubsub/sub is a long-lived NDJSON stream.
  */
