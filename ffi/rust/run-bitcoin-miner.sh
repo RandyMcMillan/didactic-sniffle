@@ -439,7 +439,9 @@ wait_for_pool() {
 # nonce partition (NONCE_START / MINERS_TOTAL) and optional --gaps config
 # (generated file, since nonce_gaps has no env override). Publishes the
 # partition and a live share count via the heartbeat sidecar files, so the
-# dashboard can show each miner's nonce window; MINER_NODE_NAME must be set.
+# dashboard can show each miner's nonce window; MINER_NODE_NAME and
+# MINER_API_PORT must be set (the latter points the share gossip at this
+# node's Kubo RPC).
 start_cpu_miner() {
     cd "$ROOT/sv2-cpu-miner"
     # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
@@ -448,6 +450,8 @@ start_cpu_miner() {
         CPU_MINER__CPU_USAGE_PERCENT=1
         CPU_MINER__NONCE_START="$NONCE_START"
         CPU_MINER__NONCE_STRIDE="$MINERS_TOTAL"
+        CPU_MINER__IPFS_API="127.0.0.1:$MINER_API_PORT"
+        CPU_MINER__MINER_ID="$MINER_NODE_NAME"
     )
     local conf="$ROOT/sv2-cpu-miner/config.toml"
     if [[ -n "$GAPS_TOML" ]]; then
@@ -495,6 +499,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     # Drop heartbeat sidecars from a dead run that used this node name.
     rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares"
     MINER_NODE_NAME="$M_NAME"
+    MINER_API_PORT="$M_API"
     M_PEER="$(curl -sf -X POST "http://127.0.0.1:$M_API/api/v0/id" | \
         sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')"
 
@@ -572,6 +577,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         fi
         rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares"
         MINER_NODE_NAME="$name"
+        MINER_API_PORT="$api"
         NODE_IDS+=("$name")
         NODE_PORTS+=("$api")
         NODE_SWARM+=("$swarm")
@@ -687,7 +693,13 @@ fi
 
 : > "$LOG"
 cd "$ROOT/pleblottery"
-cargo run --example pool_server >"$LOG" 2>&1 &
+# The pool collects gossiped shares into the share DAG through the first
+# pool node's Kubo RPC (Phase 1 of GNOSTR_POOL_PLAN.md).
+pool_env=()
+if [[ "${IPFS_POOL}" == "1" && -n "${NODE_PORTS[0]:-}" ]]; then
+    pool_env+=("PLEBLOTTERY_IPFS_API=127.0.0.1:${NODE_PORTS[0]}")
+fi
+env ${pool_env[@]+"${pool_env[@]}"} cargo run --example pool_server >"$LOG" 2>&1 &
 POOL_PID=$!
 cd "$ROOT"
 
