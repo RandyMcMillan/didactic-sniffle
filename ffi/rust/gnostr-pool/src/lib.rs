@@ -36,6 +36,11 @@ pub use stratum_core as sv2;
 // Pool configuration
 // ---------------------------------------------------------------------------
 
+/// Default pubsub topic namespace prefix for the pool.
+pub const DEFAULT_TOPIC_PREFIX: &str = "gnostr-pool";
+/// Default topic version suffix.
+pub const DEFAULT_PROTOCOL_VERSION: &str = "v1";
+
 /// The four pubsub topic families (plan §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TopicKind {
@@ -84,8 +89,8 @@ pub struct PoolConfig {
 impl Default for PoolConfig {
     fn default() -> Self {
         Self {
-            topic_prefix: "gnostr-pool".into(),
-            protocol_version: "v1".into(),
+            topic_prefix: DEFAULT_TOPIC_PREFIX.into(),
+            protocol_version: DEFAULT_PROTOCOL_VERSION.into(),
             heartbeat_interval_secs: 5,
             wire_format: WireFormat::Json,
         }
@@ -115,6 +120,10 @@ impl PoolConfig {
 // Default pubsub topic names (plan §5). Kept as consts for static contexts;
 // configurable runs derive them from PoolConfig instead.
 // ---------------------------------------------------------------------------
+
+// concat!() cannot compose consts on stable Rust, so these stay literal;
+// tests::default_config_matches_topic_consts pins them to
+// DEFAULT_TOPIC_PREFIX / DEFAULT_PROTOCOL_VERSION.
 
 /// Share CID announcements: one message per submitted share.
 pub const TOPIC_SHARES: &str = "gnostr-pool/shares/v1";
