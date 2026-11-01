@@ -216,7 +216,7 @@ async function refreshPeers() {
     state.peers.forEach((p) => {
         const tr = document.createElement("tr");
         tr.innerHTML =
-            "<td title='" + p.Peer + "'>" + shortPeer(p.Peer) + "</td>" +
+            "<td class='copyable' title='" + p.Peer + "'>" + p.Peer + "</td>" +
             "<td>" + (p.Addr || "—") + "</td>" +
             "<td>" + (p.Latency || "—") + "</td>";
         tb.appendChild(tr);
@@ -241,7 +241,7 @@ async function refreshTopicMesh() {
             "<div class='topic-name' style='color:" + color + "'>" + topic + "</div>" +
             "<div class='topic-peers'>" +
             (peers.length
-                ? peers.map((p) => "<span class='p' title='" + p + "'>" + shortPeer(p) + "</span>").join("")
+                ? peers.map((p) => "<span class='p copyable'>" + p + "</span>").join("")
                 : "<span class='p'>no peers</span>") +
             "</div>";
         box.appendChild(row);
@@ -267,6 +267,7 @@ function drawMesh() {
     Object.values(state.topicPeers).forEach((ps) => ps.forEach(poolPeersAdd));
     state.peers.forEach((p) => poolPeersAdd(p.Peer));
     const peers = [...poolPeers];
+    state.meshSpots = []; // clickable node positions for copy-to-clipboard
 
     // Edges: self <-> peer, one per shared topic.
     peers.forEach((p, i) => {
@@ -310,6 +311,7 @@ function drawMesh() {
         ctx.font = "11px ui-monospace, Menlo, monospace";
         ctx.textAlign = "center";
         ctx.fillText(shortPeer(p), x, y - 16);
+        state.meshSpots.push({ id: p, x, y });
     });
 
     // Self node.
@@ -332,6 +334,30 @@ function drawMesh() {
         .join("");
 }
 
+// Click a peer node in the mesh graph to copy its full peer ID.
+(function () {
+    const cv = el("mesh-graph");
+    if (!cv) return;
+    const toast = document.createElement("div");
+    toast.className = "copy-toast";
+    cv.parentElement.style.position = "relative";
+    cv.parentElement.appendChild(toast);
+    cv.addEventListener("click", (ev) => {
+        const r = cv.getBoundingClientRect();
+        const x = ((ev.clientX - r.left) / r.width) * cv.width;
+        const y = ((ev.clientY - r.top) / r.height) * cv.height;
+        const hit = (state.meshSpots || []).find(
+            (s) => Math.hypot(s.x - x, s.y - y) <= 16
+        );
+        if (!hit) return;
+        navigator.clipboard.writeText(hit.id).then(() => {
+            toast.textContent = "copied " + hit.id;
+            toast.classList.add("show");
+            setTimeout(() => toast.classList.remove("show"), 1800);
+        });
+    });
+})();
+
 // ---------------------------------------------------------------------------
 // Live message feed (pubsub/sub streams)
 // ---------------------------------------------------------------------------
@@ -341,7 +367,8 @@ function pushMessage(topic, msg) {
     let pretty = text;
     try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch { /* raw bytes */ }
 
-    state.messages.unshift({ topic, from: msg.from || "?", when: new Date(), body: pretty });
+    const from = decodeTopic(msg.from || "?");
+    state.messages.unshift({ topic, from, when: new Date(), body: pretty });
     if (state.messages.length > MAX_FEED) state.messages.pop();
 
     el("msg-count").textContent = state.messages.length;
@@ -358,7 +385,7 @@ function pushMessage(topic, msg) {
         div.innerHTML =
             "<div class='head'>" +
             "<span class='topic-tag' style='color:" + color + "'>" + shortTopic(m.topic) + "</span>" +
-            "<span>from " + shortPeer(m.from) + "</span>" +
+            "<span class='copyable'>from " + m.from + "</span>" +
             "<span>" + m.when.toLocaleTimeString() + "</span>" +
             "</div><pre></pre>";
         div.querySelector("pre").textContent = m.body;
