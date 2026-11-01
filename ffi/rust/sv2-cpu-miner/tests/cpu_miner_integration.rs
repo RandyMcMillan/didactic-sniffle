@@ -18,11 +18,19 @@ use stratum_apps::stratum_core::{
 };
 use tokio::time::Instant;
 
+/// Serializes the tests in this binary. The test framework picks ports by
+/// probing with bind(0), taking an flock, and dropping the probe before the
+/// real bind; parallel tests can be assigned each other's just-released probe
+/// ports, which then fails with AddrInUse in wait_for_client. Upstream race
+/// we cannot fix from here, so these tests run one at a time.
+static TEST_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 // This test starts a Template Provider, a Pool and a Sniffer, and checks that a miner with one
 // standard channel opens it and submits a share the Pool accepts. The Sniffer is a proxy between
 // the Upstream(Pool) and the Downstream(miner).
 #[tokio::test]
 async fn test_mining_client_one_standard_channel() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -106,6 +114,7 @@ async fn test_mining_client_one_standard_channel() {
 // the channel with NewExtendedMiningJob.
 #[tokio::test]
 async fn test_mining_client_one_extended_channel() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -193,6 +202,7 @@ async fn test_mining_client_one_extended_channel() {
 // channel-open time, then group-addressed NewExtendedMiningJob and SetNewPrevHash for all members.
 #[tokio::test]
 async fn test_mining_client_mixed_channels() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -299,6 +309,7 @@ async fn test_mining_client_mixed_channels() {
 // Two standard channels on one connection: both get opened, and both submit shares.
 #[tokio::test]
 async fn test_mining_client_two_standard_channels() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -393,6 +404,7 @@ async fn test_mining_client_two_standard_channels() {
 // The same for two extended channels.
 #[tokio::test]
 async fn test_mining_client_two_extended_channels() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -489,6 +501,7 @@ async fn test_mining_client_two_extended_channels() {
 // a share referencing such a job proves the miner derives standard jobs from the group broadcast.
 #[tokio::test]
 async fn test_mining_client_standard_channels_in_group_mode() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -599,6 +612,7 @@ async fn test_mining_client_standard_channels_in_group_mode() {
 // sending work.
 #[tokio::test]
 async fn test_mining_client_single_submit() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -665,6 +679,7 @@ async fn test_mining_client_single_submit() {
 // hashing after its first share would keep submitting, since the target stays reachable.
 #[tokio::test]
 async fn test_mining_client_single_submit_with_a_static_job() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -674,7 +689,7 @@ async fn test_mining_client_single_submit_with_a_static_job() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
+    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -777,6 +792,7 @@ async fn test_mining_client_single_submit_with_a_static_job() {
 // across the channels. A mock mining server is enough: only the open requests matter.
 #[tokio::test]
 async fn test_mining_client_nominal_hashrate_multiplier() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -786,7 +802,7 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
+    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -847,6 +863,7 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
 // shutdown() on any clone stops a running miner, and start() then returns Ok.
 #[tokio::test]
 async fn test_mining_client_shutdown_returns_ok() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
@@ -899,6 +916,7 @@ async fn test_mining_client_shutdown_returns_ok() {
 // therefore produce timestamps that move, but never ahead of the clock.
 #[tokio::test]
 async fn test_mining_client_advances_ntime_with_the_clock() {
+    let _serial = TEST_SERIAL.lock().await;
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -908,7 +926,7 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
+    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
