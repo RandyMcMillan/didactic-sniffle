@@ -1,2 +1,2 @@
 /target
-/template-provider
+/template-provider.generated-config.*.toml
