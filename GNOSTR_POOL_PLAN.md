@@ -1,4 +1,4 @@
-# Plan: IPFS-Enhanced Decentralized Bitcoin Mining Pool
+# Plan: gnostr-pool — IPFS-Enhanced Decentralized Bitcoin Mining Pool
 
 ## 1. Goal
 

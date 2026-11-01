@@ -25,7 +25,7 @@ fn main() {
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Decentralized Mining Pool Dashboard</title>
+    <title>gnostr-pool Dashboard</title>
     <style>
         body { font-family: monospace; background: #121212; color: #00ff66; padding: 40px; }
         h1 { border-bottom: 1px solid #00ff66; padding-bottom: 10px; }
