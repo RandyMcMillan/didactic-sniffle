@@ -416,6 +416,13 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             if curl -sf -X POST "http://127.0.0.1:$DASHBOARD_PORT/api/v0/id" \
                 >/dev/null 2>&1; then
                 echo "Pool dashboard already running: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
+                # Still join this cluster to the dashboard node, or the new
+                # nodes never show up on the mesh graph.
+                for jdx in "${!NODE_IDS[@]}"; do
+                    connect_node "$DASHBOARD_PORT" \
+                        "/ip4/127.0.0.1/tcp/${NODE_SWARM[$jdx]}/p2p/${PEER_IDS[$jdx]}" \
+                        || true
+                done
             else
                 # Build first, then exec the binary directly: with cargo run
                 # the process we track is cargo, and killing it orphans the
