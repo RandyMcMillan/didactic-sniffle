@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network — IPFS Mining Pool</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body data-view="network">
+    <header>
+        <h1>&#9889; Decentralized Mining Pool</h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab active" href="network.html">Network</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div class="grid">
+            <div class="card span2">
+                <h2>Pool Mesh</h2>
+                <canvas id="mesh-graph" width="1060" height="380"></canvas>
+                <div id="mesh-legend" class="legend"></div>
+            </div>
+
+            <div class="card">
+                <h2>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
+                <table class="mono">
+                    <thead><tr><th>Peer</th><th>Address</th><th>Latency</th></tr></thead>
+                    <tbody id="peer-table"></tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <h2>Topic Mesh</h2>
+                <div id="topic-mesh"></div>
+            </div>
+
+            <div class="card span2">
+                <h2>Live Pool Messages <span id="msg-count" class="badge">0</span></h2>
+                <div id="msg-feed" class="feed mono"></div>
+            </div>
+        </div>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

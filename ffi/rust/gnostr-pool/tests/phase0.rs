@@ -1,16 +1,16 @@
 //! Phase 0 verification: two kubo-ffi nodes (coordinator + miner) with
 //! PubSub enabled, connected over loopback. Proves:
-//!  - share announcements gossip via CIDs on `ipfs-pool/shares/v1`
+//!  - share announcements gossip via CIDs on `gnostr-pool/shares/v1`
 //!  - DAG-CBOR blocks are put on one node and fetched by CID from the other
 //!  - pinning round-trips
 
 use std::time::Duration;
 
-use ipfs_pool::{PoolNode, ShareAnnouncement, TOPIC_SHARES};
+use gnostr_pool::{PoolNode, ShareAnnouncement, TOPIC_SHARES};
 
 fn temp_repo(tag: &str) -> String {
     let dir = std::env::temp_dir().join(format!(
-        "ipfs-pool-test-{}-{}-{}",
+        "gnostr-pool-test-{}-{}-{}",
         tag,
         std::process::id(),
         std::time::SystemTime::now()
