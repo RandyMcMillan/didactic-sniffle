@@ -23,6 +23,9 @@ const state = {
     self: null,          // /api/v0/id response
     peers: [],           // swarm peers
     topicPeers: {},      // topic -> [peer id]
+    nodes: {},           // peerId -> {api?, self?, leaf?} (network view)
+    edges: {},           // "a|b" -> {a, b, topics: {}} (network view)
+    names: {},           // peerId -> node name learned from heartbeats
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -249,89 +252,195 @@ async function refreshTopicMesh() {
     drawMesh();
 }
 
+// ---------------------------------------------------------------------------
+// Mesh topology walk (network view)
+// ---------------------------------------------------------------------------
+// The dashboard node only sees its own connections, which would reduce the
+// graph to a star. Instead we walk the mesh: pool/miner nodes run their API
+// on loopback with CORS enabled (the run script sets
+// API.HTTPHeaders.Access-Control-Allow-Origin) and follow fixed port
+// mappings (pool-<i>: swarm 4100+i -> api 5100+i, miner-<n>: 4200+n ->
+// 5200+n). Starting from our own swarm peers, we query each node's
+// /swarm/peers and /pubsub/peers and accumulate the real adjacency.
+// Node names (pool-3, miner-2, ...) are learned from heartbeat messages.
+
+function apiPortForSwarmAddr(addr) {
+    const m = (addr || "").match(/\/ip4\/127\.0\.0\.1\/tcp\/(4[12]\d\d)$/);
+    if (!m) return null;
+    const p = parseInt(m[1], 10);
+    if (p >= 4101 && p <= 4160) return p + 1000;
+    if (p >= 4201 && p <= 4299) return p + 1000;
+    return null;
+}
+
+function apiPortForName(name) {
+    let m = (name || "").match(/^pool-(\d+)$/);
+    if (m) return 5100 + parseInt(m[1], 10);
+    m = (name || "").match(/^miner-(\d+)$/);
+    if (m) return 5200 + parseInt(m[1], 10);
+    return null;
+}
+
+async function peerApi(port, path) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3000);
+    try {
+        const resp = await fetch("http://127.0.0.1:" + port + "/api/v0" + path, {
+            method: "POST",
+            signal: ctrl.signal,
+        });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return await resp.json();
+    } finally {
+        clearTimeout(t);
+    }
+}
+
+async function refreshTopology() {
+    const nodes = {};
+    const edges = {};
+    const selfId = state.self && state.self.ID;
+    if (selfId) nodes[selfId] = { self: true };
+
+    // Our own direct connections (outbound dials show the peers' listen
+    // addrs, so the API port mapping works here).
+    const queue = [];
+    const queuedApi = new Set();
+    const edge = (a, b) => {
+        const key = a < b ? a + "|" + b : b + "|" + a;
+        return edges[key] ||
+            (edges[key] = { a: key.split("|")[0], b: key.split("|")[1], topics: {} });
+    };
+    const enqueue = (id, addr) => {
+        if (!id || nodes[id]) return;
+        const api = apiPortForName(state.names[id]) || apiPortForSwarmAddr(addr);
+        if (api && !queuedApi.has(api)) {
+            queuedApi.add(api);
+            queue.push({ id, api });
+        } else if (!api) {
+            nodes[id] = { leaf: true };
+        }
+    };
+    state.peers.forEach((p) => {
+        if (selfId) edge(selfId, p.Peer);
+        enqueue(p.Peer, p.Addr);
+    });
+    // Our own topic-mesh memberships (dashboard node's view).
+    for (const [topic, members] of Object.entries(state.topicPeers)) {
+        members.forEach((m) => {
+            if (selfId) edge(selfId, m).topics[topic] = true;
+        });
+    }
+
+    // Walk: query each discovered node's API, BFS up to 3 rounds.
+    let rounds = 0;
+    while (queue.length && rounds < 3 && Object.keys(nodes).length < 60) {
+        rounds++;
+        const batch = queue.splice(0, queue.length);
+        await Promise.all(batch.map(async (n) => {
+            try {
+                const id = await peerApi(n.api, "/id");
+                const pid = id.ID;
+                nodes[pid] = { api: n.api };
+                const sw = await peerApi(n.api, "/swarm/peers");
+                for (const sp of sw.Peers || []) {
+                    edge(pid, sp.Peer);
+                    enqueue(sp.Peer, sp.Addr);
+                }
+                for (const topic of POOL_TOPICS) {
+                    try {
+                        const tp = await peerApi(n.api, "/pubsub/peers?arg=" + encodeTopic(topic));
+                        for (const member of tp.Strings || []) {
+                            edge(pid, member).topics[topic] = true;
+                        }
+                    } catch { /* pubsub off on that node */ }
+                }
+            } catch { /* node unreachable or CORS off; it stays a leaf */ }
+        }));
+    }
+
+    state.nodes = nodes;
+    state.edges = edges;
+    drawMesh();
+}
+
 function drawMesh() {
     const cv = el("mesh-graph");
     const ctx = cv.getContext("2d");
     const W = cv.width, H = cv.height;
     ctx.clearRect(0, 0, W, H);
 
+    const ids = Object.keys(state.nodes);
     const cx = W / 2, cy = H / 2;
     const R = Math.min(W, H) / 2 - 46;
 
-    // Union of pool peers (from topic meshes and the swarm).
-    const poolPeers = new Set();
-    const poolPeersAdd = (p) => {
-        // state.self may be unknown on this page; only filter when known.
-        if (p && (!state.self || p !== state.self.ID)) poolPeers.add(p);
-    };
-    Object.values(state.topicPeers).forEach((ps) => ps.forEach(poolPeersAdd));
-    state.peers.forEach((p) => poolPeersAdd(p.Peer));
-    const peers = [...poolPeers];
+    // Circle layout; self sits in the circle like any other node.
+    const pos = {};
+    ids.forEach((id, i) => {
+        const angle = (i / Math.max(1, ids.length)) * 2 * Math.PI - Math.PI / 2;
+        pos[id] = { x: cx + R * Math.cos(angle), y: cy + R * Math.sin(angle) };
+    });
+
     state.meshSpots = []; // clickable node positions for copy-to-clipboard
 
-    // Edges: self <-> peer, one per shared topic.
-    peers.forEach((p, i) => {
-        const angle = (i / Math.max(1, peers.length)) * 2 * Math.PI - Math.PI / 2;
-        const x = cx + R * Math.cos(angle);
-        const y = cy + R * Math.sin(angle);
-
-        let drew = false;
-        let offset = -3;
-        for (const [topic, members] of Object.entries(state.topicPeers)) {
-            if (!members.includes(p)) continue;
-            ctx.strokeStyle = TOPIC_COLORS[topic] || "#2a3038";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            // slight curve so parallel edges don't overlap
-            const mx = (cx + x) / 2 + offset * 6, my = (cy + y) / 2 + offset * 6;
-            ctx.quadraticCurveTo(mx, my, x, y);
-            ctx.stroke();
-            offset++;
-            drew = true;
-        }
-        if (!drew) {
+    // Edges: gray thin line for a bare swarm connection, one colored curve
+    // per shared pubsub topic.
+    Object.values(state.edges).forEach((e) => {
+        const pa = pos[e.a], pb = pos[e.b];
+        if (!pa || !pb) return;
+        const topics = Object.keys(e.topics);
+        if (!topics.length) {
             ctx.strokeStyle = "#2a3038";
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(x, y);
+            ctx.moveTo(pa.x, pa.y);
+            ctx.lineTo(pb.x, pb.y);
             ctx.stroke();
+            return;
         }
+        let offset = -((topics.length - 1) / 2);
+        topics.forEach((t) => {
+            ctx.strokeStyle = TOPIC_COLORS[t] || "#2a3038";
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(pa.x, pa.y);
+            const mx = (pa.x + pb.x) / 2 + offset * 6;
+            const my = (pa.y + pb.y) / 2 + offset * 6;
+            ctx.quadraticCurveTo(mx, my, pb.x, pb.y);
+            ctx.stroke();
+            offset += 1;
+        });
+    });
 
-        ctx.fillStyle = "#161b22";
-        ctx.strokeStyle = drew ? "#00e676" : "#2a3038";
-        ctx.lineWidth = 2;
+    // Nodes on top of edges.
+    ids.forEach((id) => {
+        const p = pos[id];
+        const isSelf = state.self && id === state.self.ID;
+        const inMesh = Object.values(state.edges).some(
+            (e) => (e.a === id || e.b === id) && Object.keys(e.topics).length
+        );
+        ctx.fillStyle = isSelf ? "#00331a" : "#161b22";
+        ctx.strokeStyle = isSelf ? "#00e676" : inMesh ? "#58a6ff" : "#2a3038";
+        ctx.lineWidth = isSelf ? 3 : 2;
         ctx.beginPath();
-        ctx.arc(x, y, 10, 0, 2 * Math.PI);
+        ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = "#c9d4e3";
-        ctx.font = "11px ui-monospace, Menlo, monospace";
+        const label = state.names[id] || (isSelf ? "THIS NODE" : shortPeer(id));
+        ctx.fillStyle = isSelf ? "#00e676" : "#c9d4e3";
+        ctx.font = (isSelf ? "bold " : "") + "11px ui-monospace, Menlo, monospace";
         ctx.textAlign = "center";
-        ctx.fillText(shortPeer(p), x, y - 16);
-        state.meshSpots.push({ id: p, x, y });
+        ctx.fillText(label, p.x, p.y - 16);
+        state.meshSpots.push({ id, x: p.x, y: p.y });
     });
-
-    // Self node.
-    ctx.fillStyle = "#00331a";
-    ctx.strokeStyle = "#00e676";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 16, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = "#00e676";
-    ctx.font = "bold 11px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "center";
-    ctx.fillText("THIS NODE", cx, cy + 32);
 
     // Legend.
     const legend = el("mesh-legend");
     legend.innerHTML = Object.entries(TOPIC_COLORS)
         .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
-        .join("");
+        .join("") +
+        "<span><span class='swatch' style='background:#2a3038'></span>swarm link</span>";
 }
 
 // Click a peer node in the mesh graph to copy its full peer ID.
@@ -365,7 +474,14 @@ function drawMesh() {
 function pushMessage(topic, msg) {
     const text = decodeTopic(msg.data || "");
     let pretty = text;
-    try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch { /* raw bytes */ }
+    let obj = null;
+    try {
+        obj = JSON.parse(text);
+        pretty = JSON.stringify(obj, null, 2);
+    } catch { /* raw bytes */ }
+    // Heartbeats carry {"pool":"pool-3","peer":"12D3..."}: learn node names
+    // so the mesh graph can label and locate nodes.
+    if (obj && obj.peer && obj.pool) state.names[obj.peer] = obj.pool;
 
     const from = decodeTopic(msg.from || "?");
     state.messages.unshift({ topic, from, when: new Date(), body: pretty });
@@ -446,5 +562,6 @@ if (VIEW === "local") {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);
     poll(refreshTopicMesh, 4000);
+    poll(refreshTopology, 5000);
     POOL_TOPICS.forEach(streamTopic);
 }
