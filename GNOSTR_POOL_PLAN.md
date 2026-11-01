@@ -52,7 +52,7 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 
 ### 4.2 Content-Addressed Sharechain
 - Serialize each share (Sv2 `SubmitShares*` / `Share`) to DAG-CBOR.
-- Put to IPFS -> CID. Gossip CID on topic `ipfs-pool/shares/v1`.
+- Put to IPFS -> CID. Gossip CID on topic `gnostr-pool/shares/v1`.
 - Peers fetch full share via Bitswap on demand; verify hash == CID.
 - Append-only DAG: each share block points to previous share CID (git-like chain).
 - PPLNS window = traversal of last N shares from tip.
@@ -60,7 +60,7 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 ### 4.3 Block Template Distribution
 - Coordinator builds block template (via Bitcoin Core `getblocktemplate`).
 - Batch transactions into Merkle DAG chunks; pin across pool nodes.
-- Broadcast lightweight message: `{template_cid, merkle_root, prev_hash, ...}` on topic `ipfs-pool/templates/v1`.
+- Broadcast lightweight message: `{template_cid, merkle_root, prev_hash, ...}` on topic `gnostr-pool/templates/v1`.
 - Miners fetch transaction chunks via Bitswap using CID; construct coinbase (Stratum V2 job negotiation).
 - Reduces coordinator bandwidth; tamper-proof via content addressing.
 
@@ -78,10 +78,10 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 
 | Topic | Payload | Frequency |
 |-------|---------|-----------|
-| `ipfs-pool/shares/v1` | `{cid, share_difficulty, timestamp, miner_id}` | per share |
-| `ipfs-pool/templates/v1` | `{template_cid, merkle_root, prev_hash, height}` | per new template |
-| `ipfs-pool/blocks/v1` | `{block_cid, signature, submitter}` | on block found |
-| `ipfs-pool/control/v1` | `{type, ...}` | config/health |
+| `gnostr-pool/shares/v1` | `{cid, share_difficulty, timestamp, miner_id}` | per share |
+| `gnostr-pool/templates/v1` | `{template_cid, merkle_root, prev_hash, height}` | per new template |
+| `gnostr-pool/blocks/v1` | `{block_cid, signature, submitter}` | on block found |
+| `gnostr-pool/control/v1` | `{type, ...}` | config/health |
 
 All payloads are small; heavy data fetched by CID via Bitswap.
 
@@ -90,7 +90,7 @@ All payloads are small; heavy data fetched by CID via Bitswap.
 ### Phase 0 — Foundations (1-2 weeks)
 - [x] Add IPFS node startup to `run-bitcoin-miner.sh` orchestration (separate IPFS_PATH per node).
 - [x] Extend `kubo-ffi` with PubSub publish/subscribe + DAG put/get APIs.
-- [x] Rust async bridge: tokio tasks for IPFS operations alongside Sv2 channels (`ffi/rust/ipfs-pool`).
+- [x] Rust async bridge: tokio tasks for IPFS operations alongside Sv2 channels (`ffi/rust/gnostr-pool`).
 
 ### Phase 1 — Share Gossip via CIDs (2-3 weeks)
 - [ ] In `sv2-cpu-miner`: after computing a share, serialize to DAG-CBOR, `ipfs add`, publish CID to `shares/v1`.
