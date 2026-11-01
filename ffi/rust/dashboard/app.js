@@ -68,7 +68,7 @@ function shortPeer(id) {
 }
 
 function shortTopic(t) {
-    return t.replace(/^ipfs-pool\//, "").replace(/\/v1$/, "");
+    return t.replace(/^gnostr-pool\//, "").replace(/\/v1$/, "");
 }
 
 // Kubo encodes pubsub topic names and message fields as binary: base64url
