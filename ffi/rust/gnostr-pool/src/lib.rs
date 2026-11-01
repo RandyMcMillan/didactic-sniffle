@@ -16,7 +16,104 @@ use thiserror::Error;
 use tokio::sync::mpsc;
 
 // ---------------------------------------------------------------------------
-// PubSub topics (plan §5)
+// Stratum V2 protocol re-export
+// ---------------------------------------------------------------------------
+
+/// The full Stratum V2 protocol surface: subprotocol message types
+/// (`sv2::mining_sv2`, `sv2::template_distribution_sv2`,
+/// `sv2::common_messages_sv2`, `sv2::job_declaration_sv2`), wire codec
+/// (`sv2::codec_sv2`, `sv2::framing_sv2`, `sv2::binary_sv2`), Noise handshake
+/// (`sv2::noise_sv2`), and channel abstractions (`sv2::channels_sv2`).
+///
+/// Note: message types derive the Sv2 *binary* codec traits
+/// (`sv2::binary_sv2::Serialize`/`Deserialize`), not serde. DAG storage
+/// should carry the canonical binary encoding (compact, decodable by any
+/// Sv2 implementation); JSON pubsub announcements use the mirror schemas
+/// below ([`ShareAnnouncement`] etc.).
+pub use stratum_core as sv2;
+
+// ---------------------------------------------------------------------------
+// Pool configuration
+// ---------------------------------------------------------------------------
+
+/// The four pubsub topic families (plan §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TopicKind {
+    Shares,
+    Templates,
+    Blocks,
+    Control,
+}
+
+impl TopicKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TopicKind::Shares => "shares",
+            TopicKind::Templates => "templates",
+            TopicKind::Blocks => "blocks",
+            TopicKind::Control => "control",
+        }
+    }
+}
+
+/// Serialization format for pool payloads on pubsub topics and in the DAG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WireFormat {
+    /// JSON text frames (Phase 0 default; what the dashboard parses today).
+    Json,
+    /// DAG-CBOR blocks (Phase 1 share storage; needs a dag-cbor serde
+    /// encoder, CIDs computed by the Kubo `dag put` path).
+    DagCbor,
+}
+
+/// Tunables for a pool participant node. Defaults match the Phase 0
+/// hardcoded values (and the dashboard's expectations).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PoolConfig {
+    /// PubSub topic namespace prefix.
+    pub topic_prefix: String,
+    /// Topic version suffix.
+    pub protocol_version: String,
+    /// Health heartbeat cadence on the control topic.
+    pub heartbeat_interval_secs: u64,
+    /// Payload serialization format.
+    pub wire_format: WireFormat,
+}
+
+impl Default for PoolConfig {
+    fn default() -> Self {
+        Self {
+            topic_prefix: "gnostr-pool".into(),
+            protocol_version: "v1".into(),
+            heartbeat_interval_secs: 5,
+            wire_format: WireFormat::Json,
+        }
+    }
+}
+
+impl PoolConfig {
+    /// Full pubsub topic name for a topic family, e.g.
+    /// `gnostr-pool/shares/v1`.
+    pub fn topic(&self, kind: TopicKind) -> String {
+        format!("{}/{}/{}", self.topic_prefix, kind.as_str(), self.protocol_version)
+    }
+
+    /// All four topic names, in the dashboard's display order.
+    pub fn topics(&self) -> [String; 4] {
+        [
+            self.topic(TopicKind::Shares),
+            self.topic(TopicKind::Templates),
+            self.topic(TopicKind::Blocks),
+            self.topic(TopicKind::Control),
+        ]
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Default pubsub topic names (plan §5). Kept as consts for static contexts;
+// configurable runs derive them from PoolConfig instead.
 // ---------------------------------------------------------------------------
 
 /// Share CID announcements: one message per submitted share.
@@ -312,5 +409,29 @@ impl std::fmt::Debug for PoolNode {
         f.debug_struct("PoolNode")
             .field("peer_id", &self.node.peer_id())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_matches_topic_consts() {
+        let cfg = PoolConfig::default();
+        assert_eq!(cfg.topic(TopicKind::Shares), TOPIC_SHARES);
+        assert_eq!(cfg.topic(TopicKind::Templates), TOPIC_TEMPLATES);
+        assert_eq!(cfg.topic(TopicKind::Blocks), TOPIC_BLOCKS);
+        assert_eq!(cfg.topic(TopicKind::Control), TOPIC_CONTROL);
+    }
+
+    #[test]
+    fn sv2_messages_are_binary_serializable() {
+        // Protocol messages implement the Sv2 binary wire codec, so shares
+        // can be stored on the DAG in their canonical wire encoding.
+        fn assert_ser<T: sv2::binary_sv2::Serialize>() {}
+        assert_ser::<sv2::mining_sv2::SubmitSharesStandard>();
+        assert_ser::<sv2::mining_sv2::SubmitSharesExtended<'_>>();
+        assert_ser::<sv2::mining_sv2::SubmitSharesSuccess>();
     }
 }
