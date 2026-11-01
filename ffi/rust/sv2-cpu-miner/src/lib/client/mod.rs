@@ -81,6 +81,7 @@ impl Sv2CpuMiner {
             self.config.requires_standard_jobs,
             upstream_sender.clone(),
             self.cancellation_token.clone(),
+            self.config.share_publisher(),
         );
 
         channel_manager

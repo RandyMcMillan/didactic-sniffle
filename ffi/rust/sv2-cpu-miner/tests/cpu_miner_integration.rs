@@ -53,6 +53,8 @@ async fn test_mining_client_one_standard_channel() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -137,6 +139,8 @@ async fn test_mining_client_one_extended_channel() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -225,6 +229,8 @@ async fn test_mining_client_mixed_channels() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -332,6 +338,8 @@ async fn test_mining_client_two_standard_channels() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -427,6 +435,8 @@ async fn test_mining_client_two_extended_channels() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -524,6 +534,8 @@ async fn test_mining_client_standard_channels_in_group_mode() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -635,6 +647,8 @@ async fn test_mining_client_single_submit() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -707,6 +721,8 @@ async fn test_mining_client_single_submit_with_a_static_job() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -820,6 +836,8 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 2.5,
         log_file: None,
     };
@@ -886,6 +904,8 @@ async fn test_mining_client_shutdown_returns_ok() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -944,6 +964,8 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };

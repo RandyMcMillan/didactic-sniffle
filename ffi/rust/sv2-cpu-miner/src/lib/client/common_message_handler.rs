@@ -119,6 +119,8 @@ mod tests {
                 nonce_start: 0,
                 nonce_stride: 1,
                 nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
                 nominal_hashrate_multiplier: 1.0,
                 requires_standard_jobs: false,
                 log_file: None,

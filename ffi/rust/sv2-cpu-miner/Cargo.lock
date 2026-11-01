@@ -1439,9 +1439,12 @@ name = "cpu_miner_sv2"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "base64 0.23.1",
  "clap",
  "integration_tests_sv2",
+ "reqwest",
  "serde",
+ "serde_json",
  "stratum-apps",
  "tokio",
  "tokio-util",

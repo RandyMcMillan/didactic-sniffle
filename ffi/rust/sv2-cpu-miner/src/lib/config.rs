@@ -38,6 +38,15 @@ pub struct Sv2CpuMinerConfig {
     /// Only settable from the config file, not via `CPU_MINER__*`.
     #[serde(default)]
     pub nonce_gaps: Option<Vec<[u32; 2]>>,
+    /// Kubo RPC address of the IPFS node this miner gossips shares through,
+    /// in `host:port` form (e.g. `127.0.0.1:5201`). Every submitted share is
+    /// stored via dag/put and announced on gnostr-pool/shares/v1 (Phase 1 of
+    /// GNOSTR_POOL_PLAN.md). Unset: share gossip is off.
+    #[serde(default)]
+    pub ipfs_api: Option<String>,
+    /// Identity stamped on gossiped shares. Defaults to `user_identity`.
+    #[serde(default)]
+    pub miner_id: Option<String>,
     pub nominal_hashrate_multiplier: f32,
     #[serde(default)]
     pub requires_standard_jobs: bool,
@@ -108,6 +117,19 @@ impl Sv2CpuMinerConfig {
             }
         }
 
+        if let Some(api) = &self.ipfs_api {
+            let addr = api.trim_start_matches("http://");
+            let valid = addr
+                .rsplit_once(':')
+                .map(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+                .unwrap_or(false);
+            if !valid {
+                return Err(Sv2CpuMinerError::InvalidConfig(
+                    "ipfs_api must be in host:port form",
+                ));
+            }
+        }
+
         if self.n_standard_channels == 0 && self.n_extended_channels == 0 {
             return Err(Sv2CpuMinerError::InvalidConfig(
                 "n_standard_channels and n_extended_channels cannot both be 0",
@@ -152,6 +174,18 @@ impl Sv2CpuMinerConfig {
             gaps,
         }
     }
+
+    /// The share gossip publisher, when `ipfs_api` is set. Shares are stamped
+    /// with `miner_id`, defaulting to `user_identity`.
+    pub fn share_publisher(&self) -> Option<crate::ipfs_publisher::SharePublisher> {
+        let api = self.ipfs_api.as_ref()?;
+        Some(crate::ipfs_publisher::SharePublisher::new(
+            api,
+            self.miner_id
+                .clone()
+                .unwrap_or_else(|| self.user_identity.clone()),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -171,6 +205,8 @@ mod tests {
             nonce_start: 0,
             nonce_stride: 1,
             nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
             nominal_hashrate_multiplier: 1.0,
             requires_standard_jobs: false,
             log_file: None,

@@ -43,6 +43,8 @@ async fn test_mining_client_setup_connection_error() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -83,6 +85,8 @@ async fn test_mining_client_rejects_undefined_flags() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -124,6 +128,8 @@ async fn test_mining_client_rejects_required_extended_channels_with_standard_cha
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -174,6 +180,8 @@ async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -241,6 +249,8 @@ async fn test_mining_client_rejects_a_version_that_was_not_offered() {
         nonce_start: 0,
         nonce_stride: 1,
         nonce_gaps: None,
+            ipfs_api: None,
+            miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };

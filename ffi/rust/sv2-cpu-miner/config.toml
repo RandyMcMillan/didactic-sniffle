@@ -61,6 +61,16 @@ nonce_stride = 1
 # only (no CPU_MINER__NONCE_GAPS env override).
 # nonce_gaps = [[1500000000, 2000000000], [2500000000, 3000000000], [3500000000, 4000000000]]
 
+# --- Share gossip (Phase 1 of GNOSTR_POOL_PLAN.md) ---
+# Kubo RPC address (host:port) of the IPFS node this miner gossips shares
+# through: every submitted share is stored via dag/put and announced by CID
+# on gnostr-pool/shares/v1, so pool nodes can chain it into the share DAG.
+# Unset: share gossip is off.
+# ipfs_api = "127.0.0.1:5201"
+
+# Identity stamped on gossiped shares. Defaults to user_identity.
+# miner_id = "miner-1"
+
 # Multiplier applied to the advertised nominal hashrate. Valid: > 0.0.
 nominal_hashrate_multiplier = 1.0
 

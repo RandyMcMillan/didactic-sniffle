@@ -30,6 +30,7 @@ pub struct ChannelManager {
     cpu_usage_percent: u64,
     nonce_partition: crate::miner::NoncePartition,
     requires_standard_jobs: bool,
+    share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
     extended_channels: HashMap<u32, ExtendedChannelMiner>,
     standard_channels: HashMap<u32, StandardChannelMiner>,
     group_channels: HashMap<u32, GroupChannel>,
@@ -47,6 +48,7 @@ impl ChannelManager {
         requires_standard_jobs: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
         cancellation_token: CancellationToken,
+        share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
     ) -> Self {
         Self {
             user_identity,
@@ -55,6 +57,7 @@ impl ChannelManager {
             cpu_usage_percent,
             nonce_partition,
             requires_standard_jobs,
+            share_publisher,
             extended_channels: HashMap::new(),
             standard_channels: HashMap::new(),
             group_channels: HashMap::new(),
