@@ -197,6 +197,12 @@ async function refreshTopics() {
     }
 }
 
+// Minimal identity fetch for pages without the local-miner DOM: keeps
+// state.self populated so the mesh graph can filter out our own peer ID.
+async function fetchSelf() {
+    state.self = await apiJson("/id");
+}
+
 // ---------------------------------------------------------------------------
 // Network view
 // ---------------------------------------------------------------------------
@@ -254,9 +260,12 @@ function drawMesh() {
 
     // Union of pool peers (from topic meshes and the swarm).
     const poolPeers = new Set();
-    Object.values(state.topicPeers).forEach((ps) => ps.forEach((p) => poolPeersAdd(poolPeers, p)));
-    function poolPeersAdd(set, p) { if (state.self && p !== state.self.ID) set.add(p); }
-    state.peers.forEach((p) => poolPeersAdd(poolPeers, p.Peer));
+    const poolPeersAdd = (p) => {
+        // state.self may be unknown on this page; only filter when known.
+        if (p && (!state.self || p !== state.self.ID)) poolPeers.add(p);
+    };
+    Object.values(state.topicPeers).forEach((ps) => ps.forEach(poolPeersAdd));
+    state.peers.forEach((p) => poolPeersAdd(p.Peer));
     const peers = [...poolPeers];
 
     // Edges: self <-> peer, one per shared topic.
@@ -407,6 +416,7 @@ if (VIEW === "local") {
     poll(refreshPins, 5000);
     poll(refreshTopics, 5000);
 } else {
+    poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);
     poll(refreshTopicMesh, 4000);
     POOL_TOPICS.forEach(streamTopic);
