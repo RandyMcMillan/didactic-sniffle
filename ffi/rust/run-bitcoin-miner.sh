@@ -75,8 +75,8 @@ gaps_to_toml() {
     IFS=',' read -ra pairs <<< "$spec"
     for pair in "${pairs[@]}"; do
         s="${pair%-*}"; e="${pair#*-}"
-        if ! [[ "$s" =~ ^[0-9]+$ && "$e" =~ ^[0-9]+$ ]] || (( s >= e || e > 4294967296 )); then
-            echo "error: invalid --gaps range '$pair' (want start-end, start < end <= 2^32)" >&2
+        if ! [[ "$s" =~ ^[0-9]+$ && "$e" =~ ^[0-9]+$ ]] || (( s >= e || e > 4294967295 )); then
+            echo "error: invalid --gaps range '$pair' (want start-end, start < end <= 2^32-1)" >&2
             exit 1
         fi
         out+="[$s, $e], "
@@ -145,6 +145,7 @@ DASHBOARD_PORT=8199
 
 PIDS=()
 PIDFILES=()
+CLAIMED_LOCKS=()
 
 port_in_use() {
     netstat -an -p tcp 2>/dev/null | grep -qE "127\.0\.0\.1\.$1 .*LISTEN"
@@ -211,6 +212,9 @@ cleanup() {
     done
     for f in "${PIDFILES[@]:-}"; do
         [[ -n "$f" ]] && rm -f "$f"
+    done
+    for c in "${CLAIMED_LOCKS[@]:-}"; do
+        [[ -n "$c" ]] && rm -rf "$IPFS_HOME/.claims/$c"
     done
     [[ -n "${GENERATED_CONF:-}" ]] && rm -f "$GENERATED_CONF"
 }
@@ -279,6 +283,27 @@ start_node() {
     PIDFILES+=("$IPFS_HOME/$name.pid")
 }
 
+# claim_lock <name>: atomic cross-run lock via mkdir; steals the lock when
+# its owner pid is dead. Held for the run's lifetime so a concurrent run
+# can't claim an index whose daemon has not bound its ports yet.
+claim_lock() {
+    local d="$IPFS_HOME/.claims/$1" opid=""
+    mkdir -p "$IPFS_HOME/.claims"
+    if mkdir "$d" 2>/dev/null; then
+        echo $$ > "$d/owner"
+        return 0
+    fi
+    [[ -f "$d/owner" ]] && read -r opid < "$d/owner"
+    if [[ -n "$opid" ]] && ! kill -0 "$opid" 2>/dev/null; then
+        rm -rf "$d"
+        if mkdir "$d" 2>/dev/null; then
+            echo $$ > "$d/owner"
+            return 0
+        fi
+    fi
+    return 1
+}
+
 # claim_and_start <pool|miner>: claim the next workable index and start the
 # node, retrying past indices whose daemons fail to come up (a repo lock can
 # be held by a still-booting daemon from another run whose ports are not
@@ -294,12 +319,15 @@ claim_and_start() {
         i="$(claim_index "$kind")" || return 1
         CLAIM_SKIP="$CLAIM_SKIP $kind-$i"
         name="$kind-$i"
+        claim_lock "$name" || continue
         api=$((base_api + i))
         start_node "$name" "$((base_swarm + i))" "$api" "$((base_gw + i))"
         if ipfs_node_wait "$api"; then
+            CLAIMED_LOCKS+=("$name")
             echo "$name $api $((base_swarm + i))"
             return 0
         fi
+        rm -rf "$IPFS_HOME/.claims/$name"
         echo "$name failed to start (repo lock or port race); trying next index" >&2
     done
     return 1
@@ -462,6 +490,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
 
     info="$(claim_and_start miner)" || { echo "error: no free miner indices" >&2; exit 1; }
     read -r M_NAME M_API M_SWARM <<< "$info"
+    CLAIMED_LOCKS+=("$M_NAME")
     M_PATH="$IPFS_HOME/$M_NAME"
     # Drop heartbeat sidecars from a dead run that used this node name.
     rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares"
@@ -527,6 +556,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         for ((k = 1; k <= POOLS; k++)); do
             info="$(claim_and_start pool)" || { echo "error: could not start a pool node" >&2; exit 1; }
             read -r name api swarm <<< "$info"
+            CLAIMED_LOCKS+=("$name")
             NODE_IDS+=("$name")
             NODE_PORTS+=("$api")
             NODE_SWARM+=("$swarm")
