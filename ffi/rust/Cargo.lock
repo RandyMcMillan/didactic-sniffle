@@ -450,6 +450,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gnostr-pool"
+version = "0.3.0"
+dependencies = [
+ "crossterm",
+ "ratatui",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -535,14 +543,6 @@ dependencies = [
  "hashbrown",
  "portable-atomic",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "kubo-ffi"
-version = "0.3.0"
-dependencies = [
- "crossterm",
- "ratatui",
 ]
 
 [[package]]
