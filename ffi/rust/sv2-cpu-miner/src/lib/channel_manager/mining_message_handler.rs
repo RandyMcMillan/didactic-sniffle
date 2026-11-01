@@ -166,7 +166,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             StandardChannelMiner::new(
                 standard_channel,
                 self.cpu_usage_percent,
-                self.nonce_partition,
+                self.nonce_partition.clone(),
                 self.single_submit,
                 self.upstream_sender.clone(),
                 self.cancellation_token.clone(),
@@ -235,7 +235,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             ExtendedChannelMiner::new(
                 extended_channel,
                 self.cpu_usage_percent,
-                self.nonce_partition,
+                self.nonce_partition.clone(),
                 self.single_submit,
                 self.upstream_sender.clone(),
                 self.cancellation_token.clone(),

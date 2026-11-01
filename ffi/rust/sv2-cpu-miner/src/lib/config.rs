@@ -31,6 +31,13 @@ pub struct Sv2CpuMinerConfig {
     /// `nonce_start = k` and `nonce_stride = n` covers nonces k, k+n, k+2n...
     #[serde(default = "default_nonce_stride")]
     pub nonce_stride: u32,
+    /// Optional nonce ranges ("gaps") the miner is allowed to hash, given as
+    /// half-open `[start, end)` pairs, e.g. `[[1500000000, 2000000000]]`.
+    /// The `nonce_start`/`nonce_stride` partition then applies within the
+    /// combined gap space. Unset: the full 32-bit nonce space.
+    /// Only settable from the config file, not via `CPU_MINER__*`.
+    #[serde(default)]
+    pub nonce_gaps: Option<Vec<[u32; 2]>>,
     pub nominal_hashrate_multiplier: f32,
     #[serde(default)]
     pub requires_standard_jobs: bool,
@@ -82,6 +89,25 @@ impl Sv2CpuMinerConfig {
             ));
         }
 
+        if let Some(gaps) = &self.nonce_gaps {
+            let mut sorted = gaps.clone();
+            sorted.sort_unstable();
+            for [start, end] in &sorted {
+                if start >= end {
+                    return Err(Sv2CpuMinerError::InvalidConfig(
+                        "nonce_gaps ranges must satisfy start < end",
+                    ));
+                }
+            }
+            for pair in sorted.windows(2) {
+                if pair[0][1] > pair[1][0] {
+                    return Err(Sv2CpuMinerError::InvalidConfig(
+                        "nonce_gaps ranges must not overlap",
+                    ));
+                }
+            }
+        }
+
         if self.n_standard_channels == 0 && self.n_extended_channels == 0 {
             return Err(Sv2CpuMinerError::InvalidConfig(
                 "n_standard_channels and n_extended_channels cannot both be 0",
@@ -109,11 +135,21 @@ impl Sv2CpuMinerConfig {
         Ok(())
     }
 
-    /// The nonce-space partition derived from `nonce_start`/`nonce_stride`.
+    /// The nonce-space partition derived from `nonce_start`/`nonce_stride`,
+    /// optionally limited to the `nonce_gaps` ranges.
     pub fn nonce_partition(&self) -> crate::miner::NoncePartition {
+        let mut gaps: Vec<std::ops::Range<u32>> = self
+            .nonce_gaps
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|[start, end]| start..end)
+            .collect();
+        gaps.sort_unstable_by_key(|gap| gap.start);
         crate::miner::NoncePartition {
             start: self.nonce_start,
             stride: self.nonce_stride,
+            gaps,
         }
     }
 }
@@ -134,6 +170,7 @@ mod tests {
             cpu_usage_percent: 100,
             nonce_start: 0,
             nonce_stride: 1,
+            nonce_gaps: None,
             nominal_hashrate_multiplier: 1.0,
             requires_standard_jobs: false,
             log_file: None,
@@ -150,6 +187,43 @@ mod tests {
             config.validate(),
             Err(Sv2CpuMinerError::InvalidConfig(msg)) if msg.contains("nonce_stride")
         ));
+    }
+
+    #[test]
+    fn rejects_empty_or_overlapping_nonce_gaps() {
+        for gaps in [
+            vec![[5, 5]],             // empty range
+            vec![[9, 5]],             // backwards range
+            vec![[0, 10], [5, 15]],   // overlapping
+            vec![[10, 20], [0, 15]],  // overlapping, given unsorted
+        ] {
+            let config = Sv2CpuMinerConfig {
+                nonce_gaps: Some(gaps.clone()),
+                ..valid_config()
+            };
+            assert!(
+                matches!(
+                    config.validate(),
+                    Err(Sv2CpuMinerError::InvalidConfig(msg)) if msg.contains("nonce_gaps")
+                ),
+                "{gaps:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn nonce_gaps_flow_into_the_partition_sorted() {
+        let config = Sv2CpuMinerConfig {
+            nonce_gaps: Some(vec![[3_500_000_000, 4_000_000_000], [1_500_000_000, 2_000_000_000]]),
+            ..valid_config()
+        };
+        assert!(config.validate().is_ok());
+        let partition = config.nonce_partition();
+        assert_eq!(
+            partition.gaps,
+            vec![1_500_000_000..2_000_000_000, 3_500_000_000..4_000_000_000]
+        );
+        assert_eq!(partition.first_nonce(), 1_500_000_000);
     }
 
     #[test]
