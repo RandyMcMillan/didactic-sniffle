@@ -26,6 +26,7 @@ const state = {
     nodes: {},           // peerId -> {api?, self?, leaf?} (network view)
     edges: {},           // "a|b" -> {a, b, topics: {}} (network view)
     names: {},           // peerId -> node name learned from heartbeats
+    miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -102,6 +103,52 @@ function encodeTopic(t) {
 }
 
 function el(id) { return document.getElementById(id); }
+
+// ---------------------------------------------------------------------------
+// Miners panel (local view): one row per miner heartbeat carrying a nonce
+// partition or share count.
+// ---------------------------------------------------------------------------
+
+function fmtNonce(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(n % 1e9 ? 2 : 0).replace(/\.?0+$/, "") + "G";
+    if (n >= 1e6) return (n / 1e6).toFixed(0) + "M";
+    return String(n);
+}
+
+function renderMiners() {
+    const tb = el("miner-table-body");
+    if (!tb) return; // network view has no miners panel
+    const rows = Object.entries(state.miners)
+        .map(([peer, m]) => ({ peer, ...m }))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    el("miner-count").textContent = rows.length;
+    tb.innerHTML = "";
+    if (!rows.length) {
+        tb.innerHTML = "<tr><td colspan='5' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
+        return;
+    }
+    for (const m of rows) {
+        let window_ = "full nonce space";
+        if (m.nonce) {
+            const parts = ["start " + m.nonce.start, "stride " + m.nonce.stride];
+            if (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length) {
+                const gaps = m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ");
+                const total = m.nonce.gaps.reduce((acc, g) => acc + (g[1] - g[0]), 0);
+                parts.push("<span class='gaps'>" + gaps + " (" + fmtNonce(total) + " nonces)</span>");
+            }
+            window_ = parts.join(" · ");
+        }
+        const ago = Math.max(0, Math.round((Date.now() - m.lastSeen.getTime()) / 1000));
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+            "<td>" + m.name + "</td>" +
+            "<td class='mono copyable' title='click to copy'>" + m.peer + "</td>" +
+            "<td class='mono'>" + window_ + "</td>" +
+            "<td class='mono'>" + m.shares + "</td>" +
+            "<td>" + ago + "s ago</td>";
+        tb.appendChild(tr);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Local miner view
@@ -480,15 +527,29 @@ function pushMessage(topic, msg) {
         pretty = JSON.stringify(obj, null, 2);
     } catch { /* raw bytes */ }
     // Heartbeats carry {"pool":"pool-3","peer":"12D3..."}: learn node names
-    // so the mesh graph can label and locate nodes.
-    if (obj && obj.peer && obj.pool) state.names[obj.peer] = obj.pool;
+    // so the mesh graph can label and locate nodes. Miner heartbeats also
+    // carry the run's nonce partition and share count for the miners panel.
+    if (obj && obj.peer && obj.pool) {
+        state.names[obj.peer] = obj.pool;
+        if (obj.nonce) {
+            state.miners[obj.peer] = {
+                name: obj.pool,
+                shares: obj.shares || 0,
+                nonce: obj.nonce || null,
+                lastSeen: new Date(),
+            };
+            renderMiners();
+        }
+    }
 
     const from = decodeTopic(msg.from || "?");
     state.messages.unshift({ topic, from, when: new Date(), body: pretty });
     if (state.messages.length > MAX_FEED) state.messages.pop();
 
-    el("msg-count").textContent = state.messages.length;
+    const mc = el("msg-count");
     const feed = el("msg-feed");
+    if (!mc || !feed) return; // local view streams heartbeats but has no feed
+    mc.textContent = state.messages.length;
     feed.innerHTML = "";
     if (!state.messages.length) {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
@@ -537,6 +598,12 @@ async function streamTopic(topic) {
     }
 }
 
+// Click any .copyable element to copy its full text (peer IDs etc.).
+document.addEventListener("click", (ev) => {
+    const t = ev.target.closest(".copyable");
+    if (t) navigator.clipboard.writeText(t.textContent.trim());
+});
+
 // ---------------------------------------------------------------------------
 // Boot — each page declares its view via <body data-view="local|network">.
 // ---------------------------------------------------------------------------
@@ -558,6 +625,8 @@ if (VIEW === "local") {
     poll(refreshBandwidth, 2000);
     poll(refreshPins, 5000);
     poll(refreshTopics, 5000);
+    // Heartbeats on the control topic feed the miners panel.
+    streamTopic("gnostr-pool/control/v1");
 } else {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);

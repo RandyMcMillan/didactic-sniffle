@@ -306,12 +306,26 @@ claim_and_start() {
 }
 
 # Health heartbeat on gnostr-pool/control/v1 (multibase base64url topic arg).
+# Miner nodes additionally publish their nonce partition and share count,
+# which the script sidecars maintain:
+#   $IPFS_HOME/<name>.nonce  — JSON fragment: ,"nonce":{"start":K,...}
+#   $IPFS_HOME/<name>.shares — integer, incremented per submitted share
 CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
     local pool_id="$1" api_port="$2" peer_id="$3"
+    local nonce_file="$IPFS_HOME/$pool_id.nonce"
+    local share_file="$IPFS_HOME/$pool_id.shares"
+    local extra shares
     while true; do
-        printf '{"type":"health","pool":"%s","peer":"%s","ts":%s}' \
-            "$pool_id" "$peer_id" "$(date +%s)" | \
+        extra=""
+        [[ -f "$nonce_file" ]] && extra="$(cat "$nonce_file")"
+        if [[ -f "$share_file" ]]; then
+            shares="$(cat "$share_file" 2>/dev/null)"
+            [[ "$shares" =~ ^[0-9]+$ ]] || shares=0
+            extra="$extra,\"shares\":$shares"
+        fi
+        printf '{"type":"health","pool":"%s","peer":"%s","ts":%s%s}' \
+            "$pool_id" "$peer_id" "$(date +%s)" "$extra" | \
             curl -sf -X POST -F file=@- \
                 "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$CONTROL_TOPIC_ENC" \
                 >/dev/null 2>&1 || true
@@ -395,7 +409,9 @@ wait_for_pool() {
 
 # start_cpu_miner: run the sv2 CPU miner in the foreground with this run's
 # nonce partition (NONCE_START / MINERS_TOTAL) and optional --gaps config
-# (generated file, since nonce_gaps has no env override).
+# (generated file, since nonce_gaps has no env override). Publishes the
+# partition and a live share count via the heartbeat sidecar files, so the
+# dashboard can show each miner's nonce window; MINER_NODE_NAME must be set.
 start_cpu_miner() {
     cd "$ROOT/sv2-cpu-miner"
     # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
@@ -412,8 +428,23 @@ start_cpu_miner() {
         printf '\nnonce_gaps = %s\n' "$GAPS_TOML" >> "$GENERATED_CONF"
         conf="$GENERATED_CONF"
     fi
+    # Heartbeat sidecars (GAPS_TOML like [[a, b], ...] is also valid JSON).
+    local nonce_file="$IPFS_HOME/$MINER_NODE_NAME.nonce"
+    local share_file="$IPFS_HOME/$MINER_NODE_NAME.shares"
+    printf ',"nonce":{"start":%s,"stride":%s,"gaps":%s}' \
+        "$NONCE_START" "$MINERS_TOTAL" "${GAPS_TOML:-null}" > "$nonce_file"
+    : > "$share_file"
     echo "CPU miner nonce partition: start $NONCE_START stride $MINERS_TOTAL${GAPS_TOML:+ gaps $GAPS_TOML}"
-    env "${miner_env[@]}" cargo run -- -c "$conf"
+    env "${miner_env[@]}" cargo run -- -c "$conf" 2>&1 | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case "$line" in
+            *"Submitting share"*)
+                n=$(cat "$share_file" 2>/dev/null)
+                [[ "$n" =~ ^[0-9]+$ ]] || n=0
+                echo $((n + 1)) > "$share_file"
+                ;;
+        esac
+    done
 }
 
 # --- --connect-only mode ----------------------------------------------------
@@ -432,6 +463,9 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     info="$(claim_and_start miner)" || { echo "error: no free miner indices" >&2; exit 1; }
     read -r M_NAME M_API M_SWARM <<< "$info"
     M_PATH="$IPFS_HOME/$M_NAME"
+    # Drop heartbeat sidecars from a dead run that used this node name.
+    rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares"
+    MINER_NODE_NAME="$M_NAME"
     M_PEER="$(curl -sf -X POST "http://127.0.0.1:$M_API/api/v0/id" | \
         sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')"
 
@@ -506,6 +540,8 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         if [[ "${NONCE_START_GIVEN:-0}" != "1" ]]; then
             NONCE_START=$(( ${name#miner-} - 1 ))
         fi
+        rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares"
+        MINER_NODE_NAME="$name"
         NODE_IDS+=("$name")
         NODE_PORTS+=("$api")
         NODE_SWARM+=("$swarm")
