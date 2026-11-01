@@ -80,6 +80,11 @@ pub struct PoolConfig {
     pub topic_prefix: String,
     /// Topic version suffix.
     pub protocol_version: String,
+    /// Optional extra namespace segment appended after the version, e.g. a
+    /// pool ID or network tag: `<prefix>/<kind>/<version>/<protocol_string>`.
+    /// Slashes are trimmed. Unset by default, which yields the bare
+    /// `gnostr-pool/<kind>/v1` topics.
+    pub protocol_string: Option<String>,
     /// Health heartbeat cadence on the control topic.
     pub heartbeat_interval_secs: u64,
     /// Payload serialization format.
@@ -91,6 +96,7 @@ impl Default for PoolConfig {
         Self {
             topic_prefix: DEFAULT_TOPIC_PREFIX.into(),
             protocol_version: DEFAULT_PROTOCOL_VERSION.into(),
+            protocol_string: None,
             heartbeat_interval_secs: 5,
             wire_format: WireFormat::Json,
         }
@@ -99,9 +105,22 @@ impl Default for PoolConfig {
 
 impl PoolConfig {
     /// Full pubsub topic name for a topic family, e.g.
-    /// `gnostr-pool/shares/v1`.
+    /// `gnostr-pool/shares/v1`, or `gnostr-pool/shares/v1/<protocol_string>`
+    /// when a custom protocol string is set.
     pub fn topic(&self, kind: TopicKind) -> String {
-        format!("{}/{}/{}", self.topic_prefix, kind.as_str(), self.protocol_version)
+        self.named_topic(kind.as_str())
+    }
+
+    /// Topic name for an arbitrary kind string (custom protocol
+    /// extensions): `<prefix>/<name>/<version>[/<protocol_string>]`.
+    pub fn named_topic(&self, name: &str) -> String {
+        let base = format!("{}/{}/{}", self.topic_prefix, name, self.protocol_version);
+        match &self.protocol_string {
+            Some(s) if !s.trim_matches('/').is_empty() => {
+                format!("{}/{}", base, s.trim_matches('/'))
+            }
+            _ => base,
+        }
     }
 
     /// All four topic names, in the dashboard's display order.
@@ -432,6 +451,37 @@ mod tests {
         assert_eq!(cfg.topic(TopicKind::Templates), TOPIC_TEMPLATES);
         assert_eq!(cfg.topic(TopicKind::Blocks), TOPIC_BLOCKS);
         assert_eq!(cfg.topic(TopicKind::Control), TOPIC_CONTROL);
+    }
+
+    #[test]
+    fn custom_protocol_string_appends() {
+        let cfg = PoolConfig {
+            protocol_string: Some("pool-42".into()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.topic(TopicKind::Shares), "gnostr-pool/shares/v1/pool-42");
+        assert_eq!(cfg.named_topic("nonce1"), "gnostr-pool/nonce1/v1/pool-42");
+
+        // Slashes are trimmed; empty string behaves like unset.
+        let cfg = PoolConfig {
+            protocol_string: Some("/pool-42/".into()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.topic(TopicKind::Control), "gnostr-pool/control/v1/pool-42");
+        let cfg = PoolConfig {
+            protocol_string: Some("".into()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.topic(TopicKind::Control), TOPIC_CONTROL);
+
+        // A fully custom namespace, e.g. /gnostr/pool/1.0.0 style.
+        let cfg = PoolConfig {
+            topic_prefix: "gnostr/pool".into(),
+            protocol_version: "1.0.0".into(),
+            protocol_string: Some("custom".into()),
+            ..Default::default()
+        };
+        assert_eq!(cfg.topic(TopicKind::Shares), "gnostr/pool/shares/1.0.0/custom");
     }
 
     #[test]
