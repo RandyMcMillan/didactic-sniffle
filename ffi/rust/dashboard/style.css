@@ -70,6 +70,10 @@ main { padding: 24px; }
     min-width: 0;
 }
 .card.span2 { grid-column: span 2; }
+.card.wide { margin-bottom: 16px; }
+.miner-table td { vertical-align: top; }
+.miner-table .empty { color: var(--dim); }
+.miner-table .gaps { color: var(--dim); }
 
 .card h2 {
     font-size: 13px;
