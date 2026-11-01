@@ -57,14 +57,15 @@ mod tests {
 
     const EXAMPLE_CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml");
 
-    /// The shipped example sets `auth_pk`, so this also proves the string-typed fields
-    /// (`SocketAddr`, `Secp256k1PublicKey`) survive the loader.
+    /// The shipped example leaves `auth_pk` unset (unauthenticated connections are
+    /// supported), so this also proves the string-typed fields (`SocketAddr`)
+    /// survive the loader.
     #[test]
     fn example_config_loads() {
         let config: Sv2CpuMinerConfig =
             load_config(EXAMPLE_CONFIG, ENV_PREFIX, LIST_KEYS, ENUM_KEYS)
                 .unwrap_or_else(|e| panic!("config.toml must load: {e}"));
-        assert!(config.auth_pk.is_some());
+        assert!(config.auth_pk.is_none());
         assert!(config.validate().is_ok());
     }
 
