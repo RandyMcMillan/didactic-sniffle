@@ -123,6 +123,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("⚡ Starting Pleblottery Mining Server on port {}...", config.mining_server_config.listening_port);
 
+    // Phase 1 of GNOSTR_POOL_PLAN.md: collect shares gossiped on
+    // gnostr-pool/shares/v1 into the share DAG. PLEBLOTTERY_IPFS_API
+    // (host:port) overrides the config file's ipfs_api.
+    let ipfs_api = std::env::var("PLEBLOTTERY_IPFS_API")
+        .ok()
+        .or_else(|| config.ipfs_api.clone());
+    if let Some(api) = ipfs_api {
+        println!("🔗 Share DAG collector subscribing via IPFS API {api}");
+        pleblottery::share_dag::spawn_share_dag_task(&api, shared_state.clone());
+    }
+
     // 3. Initialize and start PlebLottery Service
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),

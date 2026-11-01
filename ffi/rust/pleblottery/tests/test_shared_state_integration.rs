@@ -2,7 +2,7 @@ use binary_codec_sv2::{Decodable, Encodable};
 use integration_tests_sv2::{interceptor, start_sniffer, start_template_provider};
 use pleblottery::web::server::start_web_server;
 use pleblottery::{service::PlebLotteryService, state::SharedStateHandle};
-use reqwest::Client;
+use reqwest12::Client;
 use sv2_services::roles_logic_sv2::template_distribution_sv2::MESSAGE_TYPE_NEW_TEMPLATE;
 mod common;
 use common::load_config;
