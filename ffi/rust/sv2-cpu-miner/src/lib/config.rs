@@ -7,6 +7,10 @@ use std::path::PathBuf;
 use stratum_apps::config_helpers::opt_path_from_toml;
 use stratum_apps::key_utils::Secp256k1PublicKey;
 
+fn default_nonce_stride() -> u32 {
+    1
+}
+
 /// One run's configuration; see the example `config.toml` for the meaning of each field.
 #[derive(Clone, Deserialize)]
 pub struct Sv2CpuMinerConfig {
@@ -18,6 +22,15 @@ pub struct Sv2CpuMinerConfig {
     pub device_id: String,
     pub single_submit: bool,
     pub cpu_usage_percent: u64,
+    /// First nonce tried on each job. Together with `nonce_stride` this
+    /// partitions the nonce space so several miners can share one channel
+    /// (same extranonce) without duplicating each other's hashes.
+    #[serde(default)]
+    pub nonce_start: u32,
+    /// Nonce increment per hash attempt. Valid: >= 1. A miner with
+    /// `nonce_start = k` and `nonce_stride = n` covers nonces k, k+n, k+2n...
+    #[serde(default = "default_nonce_stride")]
+    pub nonce_stride: u32,
     pub nominal_hashrate_multiplier: f32,
     #[serde(default)]
     pub requires_standard_jobs: bool,
@@ -63,6 +76,12 @@ impl Sv2CpuMinerConfig {
             ));
         }
 
+        if self.nonce_stride == 0 {
+            return Err(Sv2CpuMinerError::InvalidConfig(
+                "nonce_stride must be at least 1",
+            ));
+        }
+
         if self.n_standard_channels == 0 && self.n_extended_channels == 0 {
             return Err(Sv2CpuMinerError::InvalidConfig(
                 "n_standard_channels and n_extended_channels cannot both be 0",
@@ -89,6 +108,14 @@ impl Sv2CpuMinerConfig {
 
         Ok(())
     }
+
+    /// The nonce-space partition derived from `nonce_start`/`nonce_stride`.
+    pub fn nonce_partition(&self) -> crate::miner::NoncePartition {
+        crate::miner::NoncePartition {
+            start: self.nonce_start,
+            stride: self.nonce_stride,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -105,10 +132,24 @@ mod tests {
             device_id: "cpu_miner_sv2".to_string(),
             single_submit: false,
             cpu_usage_percent: 100,
+            nonce_start: 0,
+            nonce_stride: 1,
             nominal_hashrate_multiplier: 1.0,
             requires_standard_jobs: false,
             log_file: None,
         }
+    }
+
+    #[test]
+    fn rejects_zero_nonce_stride() {
+        let config = Sv2CpuMinerConfig {
+            nonce_stride: 0,
+            ..valid_config()
+        };
+        assert!(matches!(
+            config.validate(),
+            Err(Sv2CpuMinerError::InvalidConfig(msg)) if msg.contains("nonce_stride")
+        ));
     }
 
     #[test]

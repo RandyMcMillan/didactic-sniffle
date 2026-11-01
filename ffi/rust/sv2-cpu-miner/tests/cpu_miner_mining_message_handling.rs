@@ -60,6 +60,8 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -181,6 +183,8 @@ async fn test_mining_client_set_group_channel_regroups() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -321,6 +325,8 @@ async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_requi
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -370,6 +376,8 @@ async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_req
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -419,6 +427,8 @@ async fn test_mining_client_open_channel_error_keeps_running() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };

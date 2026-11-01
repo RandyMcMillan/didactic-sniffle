@@ -18,6 +18,29 @@ use tracing::{error, info};
 /// The miner will work for N% of this window, then sleep for (100-N)% of this window
 pub const CPU_THROTTLE_WINDOW_MS: u64 = 100;
 
+/// Nonce-space partition for one miner process: hashing starts at `start`
+/// and advances by `stride`, so miners sharing a channel (same extranonce)
+/// can cover disjoint nonce ranges instead of duplicating each other's work.
+/// The default (`start = 0`, `stride = 1`) covers the full space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoncePartition {
+    pub start: u32,
+    pub stride: u32,
+}
+
+impl Default for NoncePartition {
+    fn default() -> Self {
+        Self { start: 0, stride: 1 }
+    }
+}
+
+impl NoncePartition {
+    /// Next nonce after `nonce`, wrapping within the partition.
+    pub fn next(&self, nonce: u32) -> u32 {
+        nonce.wrapping_add(self.stride)
+    }
+}
+
 /// Measures the hashrate of this CPU for 1 second
 /// Returns the hashrate in hashes per second
 pub async fn measure_hashrate(cpu_usage_percent: u64) -> f32 {

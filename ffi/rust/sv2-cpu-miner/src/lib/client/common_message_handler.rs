@@ -116,6 +116,8 @@ mod tests {
                 device_id: "cpu_miner_sv2".to_string(),
                 single_submit: false,
                 cpu_usage_percent: 100,
+                nonce_start: 0,
+                nonce_stride: 1,
                 nominal_hashrate_multiplier: 1.0,
                 requires_standard_jobs: false,
                 log_file: None,

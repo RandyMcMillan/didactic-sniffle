@@ -40,6 +40,8 @@ async fn test_mining_client_setup_connection_error() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -77,6 +79,8 @@ async fn test_mining_client_rejects_undefined_flags() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -115,6 +119,8 @@ async fn test_mining_client_rejects_required_extended_channels_with_standard_cha
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -162,6 +168,8 @@ async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -226,6 +234,8 @@ async fn test_mining_client_rejects_a_version_that_was_not_offered() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
