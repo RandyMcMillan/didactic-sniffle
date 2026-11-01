@@ -16,6 +16,10 @@ pub struct SharedState {
     pub best_share: f64,
     pub total_hashrate: f32,
     pub blocks_found: u64,
+    /// Phase 1 share DAG: number of gossiped shares chained so far and the
+    /// CID of the current chain tip.
+    pub share_dag_len: u64,
+    pub share_dag_tip: Option<String>,
     pub clients: Arc<RwLock<HashMap<u32, Arc<RwLock<PleblotteryMiningClient>>>>>,
 }
 impl SharedState {

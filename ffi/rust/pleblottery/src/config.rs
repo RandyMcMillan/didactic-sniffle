@@ -22,6 +22,9 @@ pub struct PleblotteryConfig {
     pub mining_server_config: PlebLotteryMiningServerConfig,
     pub template_distribution_config: PlebLotteryTemplateDistributionClientConfig,
     pub web_config: PlebLotteryWebConfig,
+    /// Kubo RPC address (host:port) used to collect gossiped shares into the
+    /// share DAG (Phase 1 of GNOSTR_POOL_PLAN.md). Unset: collection is off.
+    pub ipfs_api: Option<String>,
 }
 
 impl PleblotteryConfig {

@@ -74,6 +74,7 @@ pub fn load_config() -> PleblotteryConfig {
         mining_server_config,
         template_distribution_config,
         web_config,
+        ipfs_api: None,
     }
 }
 
