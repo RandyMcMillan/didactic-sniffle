@@ -11,11 +11,13 @@ LOG="$ROOT/pool_server.log"
 # --- args ------------------------------------------------------------------
 
 POOLS=1
+POOLS_GIVEN=0
 CONNECT_TO=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
             POOLS="${2:?--pools requires an integer}"
+            POOLS_GIVEN=1
             shift 2
             ;;
         --connect)
@@ -23,7 +25,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] | [--connect <peer multiaddr | peer ID>]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>]" >&2
             exit 1
             ;;
     esac
@@ -34,54 +36,93 @@ if ! [[ "$POOLS" =~ ^[0-9]+$ ]] || [[ "$POOLS" -lt 1 ]] || [[ "$POOLS" -gt 20 ]]
 fi
 
 # IPFS pool orchestration (Phase 0 of GNOSTR_POOL_PLAN.md).
-# With --pools N, boots N independent kubo daemons (pool-1..pool-N) plus one
-# miner node (miner-1), each with its own repo and non-default ports, all
-# mesh-connected. Every pool node publishes a health heartbeat on
-# gnostr-pool/control/v1 so the mesh is observable on the dashboard.
+#
+# Modes:
+#   --pools N              boot a cluster of N pool nodes + 1 miner node,
+#                          full-mesh connected, plus the pool dashboard.
+#   --connect <peer>       boot a single miner node that joins a running
+#                          mesh through that peer only.
+#   --pools N --connect P  boot a cluster of N pools + 1 miner and branch
+#                          it onto a running mesh through peer P.
+#
+# Concurrent runs coexist: indices (and therefore ports and node names) are
+# claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
+# indices instead of colliding with a running mesh. Orphaned daemons from
+# dead runs are reaped via pidfiles; daemons owned by a live run are never
+# touched.
+#
+# Every node publishes a health heartbeat on gnostr-pool/control/v1 so the
+# mesh is observable on the dashboard.
 # Set IPFS_POOL=0 to disable the IPFS layer entirely.
 IPFS_POOL="${IPFS_POOL:-1}"
 IPFS_BIN="$ROOT/../../cmd/ipfs/ipfs"
 IPFS_HOME="$ROOT/ipfs"
 
 # Port layout (non-default per AGENTS.md):
-#   pool-<i>:  swarm 4100+i, API 5100+i, gateway 8180+i
-#   miner-1:   swarm 4201,   API 5201,   gateway 8281
+#   pool-<i>:  swarm 4100+i, API 5100+i, gateway 8180+i   (i = 1..60)
+#   miner-<n>: swarm 4200+n, API 5200+n, gateway 8280+n   (n = 1..99)
 #   dashboard: API 8199
 POOL_SWARM_BASE=4100
 POOL_API_BASE=5100
 POOL_GW_BASE=8180
-MINER_SWARM_PORT=4201
-MINER_API_PORT=5201
-MINER_GW_PORT=8281
+MINER_SWARM_BASE=4200
+MINER_API_BASE=5200
+MINER_GW_BASE=8280
+POOL_MAX_INDEX=60
+MINER_MAX_INDEX=99
 DASHBOARD_PORT=8199
 
 PIDS=()
-SWEEP=0
+PIDFILES=()
 
-# Ports this script may bind. Used by sweep_stale_listeners to clean up
-# orphaned daemons from crashed/timeout-killed runs (an orphan holds its
-# ports, breaking the next run with "address already in use").
-OUR_PORTS="$(seq $((POOL_SWARM_BASE + 1)) $((POOL_SWARM_BASE + 20))) \
-$(seq 4201 4220) $(seq $((POOL_API_BASE + 1)) $((POOL_API_BASE + 20))) \
-$(seq 5201 5220) $(seq $((POOL_GW_BASE + 1)) $((POOL_GW_BASE + 20))) \
-$(seq 8281 8300) $DASHBOARD_PORT"
+port_in_use() {
+    netstat -an -p tcp 2>/dev/null | grep -qE "127\.0\.0\.1\.$1 .*LISTEN"
+}
 
-sweep_stale_listeners() {
-    # NOTE: grep exits 1 when nothing matches; the || true keeps set -e calm.
-    netstat -anv -p tcp 2>/dev/null | grep LISTEN | grep -E "ipfs:|pool_dashboard:" | \
-    while read -r line; do
-        local port proc pid
-        port="$(echo "$line" | grep -oE '127\.0\.0\.1\.[0-9]+' | head -1 | cut -d. -f5)"
-        case " $OUR_PORTS " in
-            *" $port "*) ;;
-            *) continue ;;
+# claim_index <pool|miner>: echo the lowest index whose swarm and API ports
+# are both free and which is not in CLAIM_SKIP (indices that already failed
+# to start in this run, e.g. a repo lock held by a still-booting daemon).
+# Reusing an existing repo dir is fine (and keeps peer IDs stable across
+# restarts); only the ports must be free.
+CLAIM_SKIP=""
+claim_index() {
+    local kind="$1" i max swarm api
+    if [[ "$kind" == pool ]]; then max=$POOL_MAX_INDEX; else max=$MINER_MAX_INDEX; fi
+    for ((i = 1; i <= max; i++)); do
+        case " $CLAIM_SKIP " in
+            *" $kind-$i "*) continue ;;
         esac
-        proc="$(echo "$line" | grep -oE '(ipfs|pool_dashboard):[0-9]+' | head -1)"
-        pid="${proc##*:}"
-        if [[ -n "$pid" && "$pid" != "$proc" ]]; then
-            kill "$pid" 2>/dev/null || true
+        if [[ "$kind" == pool ]]; then
+            swarm=$((POOL_SWARM_BASE + i)); api=$((POOL_API_BASE + i))
+        else
+            swarm=$((MINER_SWARM_BASE + i)); api=$((MINER_API_BASE + i))
         fi
-    done || true
+        if ! port_in_use "$swarm" && ! port_in_use "$api"; then
+            echo "$i"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Reap daemons from dead runs. Every daemon this script starts records
+# $IPFS_HOME/<name>.pid (line 1: daemon pid, line 2: owning script pid).
+# A live owner means another run is actively using that node — never
+# touched. A dead owner means the daemon is an orphan — kill it.
+reap_orphans() {
+    local f dpid opid
+    for f in "$IPFS_HOME"/*.pid; do
+        [[ -e "$f" ]] || continue
+        dpid=""; opid=""
+        { read -r dpid; read -r opid; } < "$f" || true
+        if [[ -n "$opid" ]] && kill -0 "$opid" 2>/dev/null; then
+            continue
+        fi
+        if [[ -n "$dpid" ]] && kill -0 "$dpid" 2>/dev/null; then
+            kill "$dpid" 2>/dev/null || true
+        fi
+        rm -f "$f"
+    done
 }
 
 cleanup() {
@@ -90,16 +131,16 @@ cleanup() {
         wait "$POOL_PID" 2>/dev/null || true
     fi
     # Shut down only the processes we started (IPFS daemons, heartbeats,
-    # dashboard).
+    # subscriptions, dashboard).
     for pid in "${PIDS[@]:-}"; do
         if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
         fi
     done
-    if [[ "$SWEEP" == "1" ]]; then
-        sweep_stale_listeners
-    fi
+    for f in "${PIDFILES[@]:-}"; do
+        [[ -n "$f" ]] && rm -f "$f"
+    done
 }
 trap cleanup EXIT INT TERM
 
@@ -149,6 +190,44 @@ ipfs_node_wait() {
     return 1
 }
 
+# start_node <name> <swarm> <api> <gw>: init the repo (unless present),
+# launch the daemon, and record its pidfile for orphan reaping.
+start_node() {
+    local name="$1" path="$IPFS_HOME/$1" swarm="$2" api="$3" gw="$4" dpid
+    ipfs_node_init "$path" "$swarm" "$api" "$gw"
+    IPFS_PATH="$path" "$IPFS_BIN" daemon >"$path.log" 2>&1 &
+    dpid=$!
+    PIDS+=("$dpid")
+    printf '%s\n%s\n' "$dpid" "$$" > "$IPFS_HOME/$name.pid"
+    PIDFILES+=("$IPFS_HOME/$name.pid")
+}
+
+# claim_and_start <pool|miner>: claim the next workable index and start the
+# node, retrying past indices whose daemons fail to come up (a repo lock can
+# be held by a still-booting daemon from another run whose ports are not
+# bound yet). Echoes "<name> <api> <swarm>" on success.
+claim_and_start() {
+    local kind="$1" base_swarm base_api base_gw i name api
+    if [[ "$kind" == pool ]]; then
+        base_swarm=$POOL_SWARM_BASE; base_api=$POOL_API_BASE; base_gw=$POOL_GW_BASE
+    else
+        base_swarm=$MINER_SWARM_BASE; base_api=$MINER_API_BASE; base_gw=$MINER_GW_BASE
+    fi
+    for _ in $(seq 1 10); do
+        i="$(claim_index "$kind")" || return 1
+        CLAIM_SKIP="$CLAIM_SKIP $kind-$i"
+        name="$kind-$i"
+        api=$((base_api + i))
+        start_node "$name" "$((base_swarm + i))" "$api" "$((base_gw + i))"
+        if ipfs_node_wait "$api"; then
+            echo "$name $api $((base_swarm + i))"
+            return 0
+        fi
+        echo "$name failed to start (repo lock or port race); trying next index" >&2
+    done
+    return 1
+}
+
 # Health heartbeat on gnostr-pool/control/v1 (multibase base64url topic arg).
 CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
@@ -174,150 +253,145 @@ subscribe_pool_topics() {
     done
 }
 
-# --- --connect mode ---------------------------------------------------------
-# Spin up a single mining node (miner-N, auto-incremented) that joins an
-# existing pool mesh via one peer. Accepts a full multiaddr
-# (/ip4/127.0.0.1/tcp/4101/p2p/<peer-id>), a bare peer ID (probes loopback
-# pool/miner swarm ports), or a bare multiaddr without the leading slash.
-if [[ -n "$CONNECT_TO" ]]; then
+# connect_node <api_port> <multiaddr>: swarm/connect with retries.
+connect_node() {
+    local api="$1" addr="$2"
+    for _ in 1 2 3; do
+        if curl -sf -X POST \
+            "http://127.0.0.1:$api/api/v0/swarm/connect?arg=$addr" \
+            >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+# resolve_target <api_port> <peer arg>: echo a dialable multiaddr for the
+# peer. Accepts a full multiaddr (/ip4/127.0.0.1/tcp/4101/p2p/<peer-id>), a
+# bare multiaddr without the leading slash, or a bare peer ID (probes the
+# loopback pool/miner swarm ports, which also connects the probing node).
+resolve_target() {
+    local api="$1" target="$2" p cand
+    if [[ "$target" == /* ]]; then
+        echo "$target"
+        return 0
+    fi
+    if [[ "$target" == *"/p2p/"* ]]; then
+        echo "/$target"
+        return 0
+    fi
+    echo "resolving peer ID $target on loopback ports..." >&2
+    for p in $(seq $((POOL_SWARM_BASE + 1)) $((POOL_SWARM_BASE + POOL_MAX_INDEX))) \
+             $(seq $((MINER_SWARM_BASE + 1)) $((MINER_SWARM_BASE + MINER_MAX_INDEX))); do
+        cand="/ip4/127.0.0.1/tcp/$p/p2p/$target"
+        if curl -sf -X POST \
+            "http://127.0.0.1:$api/api/v0/swarm/connect?arg=$cand" \
+            >/dev/null 2>&1; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# --- --connect-only mode ----------------------------------------------------
+# Spin up a single mining node (miner-N, lowest free index) that joins an
+# existing pool mesh via one peer.
+if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     if [[ ! -x "$IPFS_BIN" ]]; then
         echo "error: $IPFS_BIN not found (run 'make build' at the repo root)" >&2
         exit 1
     fi
     mkdir -p "$IPFS_HOME"
+    reap_orphans
 
-    n=1
-    while [[ -d "$IPFS_HOME/miner-$n" ]]; do n=$((n + 1)); done
-    M_PATH="$IPFS_HOME/miner-$n"
-    M_SWARM=$((4200 + n))
-    M_API=$((5200 + n))
-    M_GW=$((8280 + n))
-
-    ipfs_node_init "$M_PATH" "$M_SWARM" "$M_API" "$M_GW"
-    IPFS_PATH="$M_PATH" "$IPFS_BIN" daemon >"$M_PATH.log" 2>&1 &
-    PIDS+=($!)
-    if ! ipfs_node_wait "$M_API"; then
-        echo "miner-$n daemon failed to start; see $M_PATH.log" >&2
-        exit 1
-    fi
+    info="$(claim_and_start miner)" || { echo "error: no free miner indices" >&2; exit 1; }
+    read -r M_NAME M_API M_SWARM <<< "$info"
+    M_PATH="$IPFS_HOME/$M_NAME"
     M_PEER="$(curl -sf -X POST "http://127.0.0.1:$M_API/api/v0/id" | \
         sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')"
 
-    # Resolve the peer argument into a dialable multiaddr.
-    ADDR="$CONNECT_TO"
-    if [[ "$ADDR" != /* ]]; then
-        if [[ "$ADDR" == *"/p2p/"* ]]; then
-            ADDR="/$ADDR"
-        else
-            # Bare peer ID: probe the loopback pool/miner swarm ports.
-            echo "resolving peer ID $ADDR on loopback ports..."
-            RESOLVED=""
-            for p in $(seq $((POOL_SWARM_BASE + 1)) $((POOL_SWARM_BASE + 20))) \
-                     $(seq 4201 4220); do
-                CAND="/ip4/127.0.0.1/tcp/$p/p2p/$ADDR"
-                if curl -sf -X POST \
-                    "http://127.0.0.1:$M_API/api/v0/swarm/connect?arg=$CAND" \
-                    >/dev/null 2>&1; then
-                    RESOLVED="$CAND"
-                    break
-                fi
-            done
-            if [[ -z "$RESOLVED" ]]; then
-                echo "error: could not reach peer $ADDR on any loopback pool port" >&2
-                exit 1
-            fi
-            ADDR=""  # already connected via probe
-            echo "connected via $RESOLVED"
-        fi
-    fi
-
-    if [[ -n "$ADDR" ]]; then
-        ok=""
-        for _ in 1 2 3; do
-            if curl -sf -X POST \
-                "http://127.0.0.1:$M_API/api/v0/swarm/connect?arg=$ADDR" \
-                >/dev/null 2>&1; then
-                ok=1
-                break
-            fi
-            sleep 2
-        done
-        if [[ -z "$ok" ]]; then
-            echo "error: failed to connect to $ADDR" >&2
-            exit 1
-        fi
-        echo "connected to $ADDR"
+    TARGET="$(resolve_target "$M_API" "$CONNECT_TO")" || {
+        echo "error: could not reach peer $CONNECT_TO" >&2
+        exit 1
+    }
+    # The bare-peer-ID probe already connected us; for multiaddr arguments
+    # connect explicitly. Either way this is idempotent.
+    if connect_node "$M_API" "$TARGET"; then
+        echo "connected via $TARGET"
     fi
 
     subscribe_pool_topics "$M_API"
-    heartbeat "miner-$n" "$M_API" "$M_PEER" &
+    heartbeat "$M_NAME" "$M_API" "$M_PEER" &
     PIDS+=($!)
 
-    echo "miner-$n up: peer $M_PEER"
+    echo "$M_NAME up: peer $M_PEER"
     echo "  swarm /ip4/127.0.0.1/tcp/$M_SWARM  api http://127.0.0.1:$M_API"
     echo "  joined mesh via the given peer only; Ctrl-C to stop."
     wait
     exit 0
 fi
 
+# --- cluster mode (--pools N, optionally branching via --connect) -----------
+
 if [[ "$IPFS_POOL" == "1" ]]; then
     if [[ ! -x "$IPFS_BIN" ]]; then
         echo "warning: $IPFS_BIN not found (run 'make build' at the repo root);" >&2
         echo "         continuing without IPFS pool nodes." >&2
     else
-        # Kill orphaned daemons from previous crashed runs before binding.
-        SWEEP=1
-        sweep_stale_listeners
         mkdir -p "$IPFS_HOME"
+        reap_orphans
 
-        NODE_IDS=()   # pool-1 .. pool-N, miner-1
-        NODE_PORTS=() # API port per node, same order
+        NODE_IDS=()    # pool-<i> .. , miner-<n>
+        NODE_PORTS=()  # API port per node, same order
+        NODE_SWARM=()  # swarm port per node, same order
         PEER_IDS=()
 
-        for i in $(seq 1 "$POOLS"); do
-            local_path="$IPFS_HOME/pool-$i"
-            ipfs_node_init "$local_path" \
-                "$((POOL_SWARM_BASE + i))" "$((POOL_API_BASE + i))" "$((POOL_GW_BASE + i))"
-            IPFS_PATH="$local_path" "$IPFS_BIN" daemon >"$local_path.log" 2>&1 &
-            PIDS+=($!)
-            NODE_IDS+=("pool-$i")
-            NODE_PORTS+=("$((POOL_API_BASE + i))")
+        for ((k = 1; k <= POOLS; k++)); do
+            info="$(claim_and_start pool)" || { echo "error: could not start a pool node" >&2; exit 1; }
+            read -r name api swarm <<< "$info"
+            NODE_IDS+=("$name")
+            NODE_PORTS+=("$api")
+            NODE_SWARM+=("$swarm")
         done
 
-        miner_path="$IPFS_HOME/miner-1"
-        ipfs_node_init "$miner_path" "$MINER_SWARM_PORT" "$MINER_API_PORT" "$MINER_GW_PORT"
-        IPFS_PATH="$miner_path" "$IPFS_BIN" daemon >"$miner_path.log" 2>&1 &
-        PIDS+=($!)
-        NODE_IDS+=("miner-1")
-        NODE_PORTS+=("$MINER_API_PORT")
-
-        for port in "${NODE_PORTS[@]}"; do
-            if ! ipfs_node_wait "$port"; then
-                echo "IPFS daemon on port $port failed to start; see $IPFS_HOME/*.log" >&2
-                exit 1
-            fi
-        done
+        info="$(claim_and_start miner)" || { echo "error: could not start a miner node" >&2; exit 1; }
+        read -r name api swarm <<< "$info"
+        NODE_IDS+=("$name")
+        NODE_PORTS+=("$api")
+        NODE_SWARM+=("$swarm")
 
         for idx in "${!NODE_IDS[@]}"; do
             PEER_IDS+=("$(curl -sf -X POST "http://127.0.0.1:${NODE_PORTS[$idx]}/api/v0/id" | \
                 sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')")
         done
 
-        # Full-mesh connect: every node dials every other node.
+        # Full-mesh connect within the new cluster: every node dials every
+        # other node.
         for idx in "${!NODE_IDS[@]}"; do
             for jdx in "${!NODE_IDS[@]}"; do
                 [[ "$idx" == "$jdx" ]] && continue
-                if [[ "${NODE_IDS[$jdx]}" == miner-1 ]]; then
-                    target_port="$MINER_SWARM_PORT"
-                else
-                    target_port="$((POOL_SWARM_BASE + ${NODE_IDS[$jdx]#pool-}))"
-                fi
-                curl -sf -X POST "http://127.0.0.1:${NODE_PORTS[$idx]}/api/v0/swarm/connect?arg=/ip4/127.0.0.1/tcp/$target_port/p2p/${PEER_IDS[$jdx]}" \
+                connect_node "${NODE_PORTS[$idx]}" \
+                    "/ip4/127.0.0.1/tcp/${NODE_SWARM[$jdx]}/p2p/${PEER_IDS[$jdx]}" \
                     >/dev/null 2>&1 || true
             done
         done
 
-        # Subscribe every pool node to all four pool topics. Without this the
+        # Branch onto a running mesh through the given peer. GossipSub
+        # federates the two clusters through that link.
+        if [[ -n "$CONNECT_TO" ]]; then
+            TARGET="$(resolve_target "${NODE_PORTS[0]}" "$CONNECT_TO")" || {
+                echo "error: could not reach peer $CONNECT_TO" >&2
+                exit 1
+            }
+            for port in "${NODE_PORTS[@]}"; do
+                connect_node "$port" "$TARGET" || true
+            done
+            echo "branched onto mesh via $TARGET"
+        fi
+
+        # Subscribe every node to all four pool topics. Without this the
         # nodes only publish heartbeats and never join the GossipSub mesh, so
         # pubsub peers (and the dashboard mesh graph) would stay empty.
         for port in "${NODE_PORTS[@]}"; do
@@ -330,49 +404,53 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             PIDS+=($!)
         done
 
-        echo "IPFS pool mesh up ($((POOLS + 1)) nodes):"
+        echo "IPFS pool cluster up (${#NODE_IDS[@]} nodes):"
         for idx in "${!NODE_IDS[@]}"; do
             echo "  ${NODE_IDS[$idx]}: peer ${PEER_IDS[$idx]} api http://127.0.0.1:${NODE_PORTS[$idx]}"
         done
 
         # Pool dashboard (local miner + network views).
-        # Set POOL_DASHBOARD=0 to skip.
+        # Set POOL_DASHBOARD=0 to skip. Only one dashboard can hold the port;
+        # if another run already serves it, just point at it.
         if [[ "${POOL_DASHBOARD:-1}" == "1" ]]; then
-            # Build first, then exec the binary directly: with cargo run the
-            # process we track is cargo, and killing it orphans the actual
-            # node holding the repo lock.
-            cargo build --example pool_dashboard >/dev/null 2>&1
-            TARGET_DIR="$(cargo metadata --no-deps --format-version 1 | \
-                sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
-            DASH_BIN="$TARGET_DIR/debug/examples/pool_dashboard"
-            if [[ ! -x "$DASH_BIN" ]]; then
-                echo "warning: dashboard binary not built; skipping dashboard." >&2
+            if curl -sf -X POST "http://127.0.0.1:$DASHBOARD_PORT/api/v0/id" \
+                >/dev/null 2>&1; then
+                echo "Pool dashboard already running: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
             else
-                POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
-                POOL_DASHBOARD_PORT="$DASHBOARD_PORT" \
-                "$DASH_BIN" >"$IPFS_HOME/dashboard.log" 2>&1 &
-                PIDS+=($!)
-                # Join the mesh via the dashboard node's own API, with
-                # retries (more reliable than a one-shot connect at boot).
-                # Connect to every pool node so the mesh graph shows the
-                # full pool, not just the first hop.
-                if ipfs_node_wait "$DASHBOARD_PORT"; then
-                    for jdx in "${!NODE_IDS[@]}"; do
-                        if [[ "${NODE_IDS[$jdx]}" == miner-1 ]]; then
-                            target_port="$MINER_SWARM_PORT"
-                        else
-                            target_port="$((POOL_SWARM_BASE + ${NODE_IDS[$jdx]#pool-}))"
-                        fi
-                        for _ in 1 2 3; do
-                            if curl -sf -X POST "http://127.0.0.1:$DASHBOARD_PORT/api/v0/swarm/connect?arg=/ip4/127.0.0.1/tcp/$target_port/p2p/${PEER_IDS[$jdx]}" \
-                                >/dev/null 2>&1; then
-                                break
-                            fi
-                            sleep 2
+                # Build first, then exec the binary directly: with cargo run
+                # the process we track is cargo, and killing it orphans the
+                # actual node holding the repo lock.
+                cargo build --example pool_dashboard >/dev/null 2>&1
+                TARGET_DIR="$(cargo metadata --no-deps --format-version 1 | \
+                    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+                DASH_BIN="$TARGET_DIR/debug/examples/pool_dashboard"
+                if [[ ! -x "$DASH_BIN" ]]; then
+                    echo "warning: dashboard binary not built; skipping dashboard." >&2
+                else
+                    POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
+                    POOL_DASHBOARD_PORT="$DASHBOARD_PORT" \
+                    "$DASH_BIN" >"$IPFS_HOME/dashboard.log" 2>&1 &
+                    dpid=$!
+                    PIDS+=("$dpid")
+                    printf '%s\n%s\n' "$dpid" "$$" > "$IPFS_HOME/dashboard.pid"
+                    PIDFILES+=("$IPFS_HOME/dashboard.pid")
+                    # Join the mesh via the dashboard node's own API, with
+                    # retries (more reliable than a one-shot connect at boot).
+                    # Connect to every node in this cluster so the mesh graph
+                    # shows the full pool, not just the first hop.
+                    if ipfs_node_wait "$DASHBOARD_PORT"; then
+                        for jdx in "${!NODE_IDS[@]}"; do
+                            connect_node "$DASHBOARD_PORT" \
+                                "/ip4/127.0.0.1/tcp/${NODE_SWARM[$jdx]}/p2p/${PEER_IDS[$jdx]}" \
+                                || true
                         done
-                    done
+                        # Branching run: also reach the wider mesh.
+                        if [[ -n "${TARGET:-}" ]]; then
+                            connect_node "$DASHBOARD_PORT" "$TARGET" || true
+                        fi
+                    fi
+                    echo "Pool dashboard: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
                 fi
-                echo "Pool dashboard: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
             fi
         fi
     fi
