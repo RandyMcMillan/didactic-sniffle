@@ -77,6 +77,7 @@ impl Sv2CpuMiner {
             self.nominal_hashrate / total_channels,
             self.config.single_submit,
             self.config.cpu_usage_percent,
+            self.config.nonce_partition(),
             self.config.requires_standard_jobs,
             upstream_sender.clone(),
             self.cancellation_token.clone(),

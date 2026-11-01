@@ -166,6 +166,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             StandardChannelMiner::new(
                 standard_channel,
                 self.cpu_usage_percent,
+                self.nonce_partition,
                 self.single_submit,
                 self.upstream_sender.clone(),
                 self.cancellation_token.clone(),
@@ -234,6 +235,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             ExtendedChannelMiner::new(
                 extended_channel,
                 self.cpu_usage_percent,
+                self.nonce_partition,
                 self.single_submit,
                 self.upstream_sender.clone(),
                 self.cancellation_token.clone(),
@@ -809,6 +811,7 @@ mod tests {
             1000.0,
             false,
             100,
+            crate::miner::NoncePartition::default(),
             requires_standard_jobs,
             upstream_sender,
             CancellationToken::new(),

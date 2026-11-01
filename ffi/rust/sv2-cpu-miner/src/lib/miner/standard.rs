@@ -18,7 +18,7 @@ use stratum_apps::stratum_core::parsers_sv2::MiningOwned;
 use stratum_apps::sync::SharedRw;
 use stratum_apps::utils::types::{Message, OutboundFrame};
 
-use super::CPU_THROTTLE_WINDOW_MS;
+use super::{CPU_THROTTLE_WINDOW_MS, NoncePartition};
 
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -33,12 +33,14 @@ pub struct StandardChannelMiner {
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    nonce_partition: NoncePartition,
 }
 
 impl StandardChannelMiner {
     pub fn new(
         standard_channel: StandardChannel,
         cpu_usage_percent: u64,
+        nonce_partition: NoncePartition,
         single_submit: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
         global_cancellation_token: CancellationToken,
@@ -56,6 +58,7 @@ impl StandardChannelMiner {
             miner_cancellation_token,
             single_submit_cancellation_token,
             cpu_usage_percent,
+            nonce_partition,
         }
     }
 
@@ -132,6 +135,7 @@ impl StandardChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let standard_channel = self.standard_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
+        let nonce_partition = self.nonce_partition;
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
         tokio::spawn(async move {
@@ -142,6 +146,7 @@ impl StandardChannelMiner {
                 miner_cancellation_token,
                 single_submit_cancellation_token,
                 cpu_usage_percent,
+                nonce_partition,
             )
             .await;
         });
@@ -239,6 +244,7 @@ async fn mine_job(
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    nonce_partition: NoncePartition,
 ) {
     if let Some(ref single_submit_cancellation_token) = single_submit_cancellation_token {
         if single_submit_cancellation_token.is_cancelled() {
@@ -272,7 +278,7 @@ async fn mine_job(
     let version = active_job.job_message.version;
     let merkle_root: [u8; 32] = active_job.job_message.merkle_root.to_array();
 
-    let mut nonce = 0;
+    let mut nonce = nonce_partition.start;
     let job_min_ntime = active_job
         .job_message
         .min_ntime
@@ -388,8 +394,9 @@ async fn mine_job(
                 }
 
                 // the search space is nonce by ntime, and ntime advances with the clock, so
-                // exhausting the nonce range just starts it again against a later timestamp
-                nonce = nonce.wrapping_add(1);
+                // exhausting the nonce range just starts it again against a later timestamp;
+                // the stride keeps miners sharing a channel on disjoint nonce ranges
+                nonce = nonce_partition.next(nonce);
             }
         }
     }
@@ -424,6 +431,7 @@ mod tests {
         let mut miner = StandardChannelMiner::new(
             channel(channel_target),
             100,
+            NoncePartition::default(),
             false,
             upstream_sender,
             CancellationToken::new(),
@@ -557,6 +565,7 @@ mod tests {
         let mut miner = StandardChannelMiner::new(
             channel(Target::from_le_bytes([0xff; 32])),
             100,
+            NoncePartition::default(),
             false,
             upstream_sender,
             CancellationToken::new(),

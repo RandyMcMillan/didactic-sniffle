@@ -20,7 +20,7 @@ use stratum_apps::stratum_core::parsers_sv2::MiningOwned;
 use stratum_apps::sync::SharedRw;
 use stratum_apps::utils::types::{Message, OutboundFrame};
 
-use super::CPU_THROTTLE_WINDOW_MS;
+use super::{CPU_THROTTLE_WINDOW_MS, NoncePartition};
 
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -35,12 +35,14 @@ pub struct ExtendedChannelMiner {
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    nonce_partition: NoncePartition,
 }
 
 impl ExtendedChannelMiner {
     pub fn new(
         extended_channel: ExtendedChannel,
         cpu_usage_percent: u64,
+        nonce_partition: NoncePartition,
         single_submit: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
         global_cancellation_token: CancellationToken,
@@ -58,6 +60,7 @@ impl ExtendedChannelMiner {
             miner_cancellation_token,
             single_submit_cancellation_token,
             cpu_usage_percent,
+            nonce_partition,
         }
     }
 
@@ -101,6 +104,7 @@ impl ExtendedChannelMiner {
             let miner_cancellation_token = self.miner_cancellation_token.clone();
             let extended_channel = self.extended_channel.clone();
             let cpu_usage_percent = self.cpu_usage_percent;
+            let nonce_partition = self.nonce_partition;
             let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
             tokio::spawn(async move {
@@ -111,6 +115,7 @@ impl ExtendedChannelMiner {
                     miner_cancellation_token,
                     single_submit_cancellation_token,
                     cpu_usage_percent,
+                    nonce_partition,
                 )
                 .await;
             });
@@ -139,6 +144,7 @@ impl ExtendedChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let extended_channel = self.extended_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
+        let nonce_partition = self.nonce_partition;
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
 
         tokio::spawn(async move {
@@ -149,6 +155,7 @@ impl ExtendedChannelMiner {
                 miner_cancellation_token,
                 single_submit_cancellation_token,
                 cpu_usage_percent,
+                nonce_partition,
             )
             .await;
         });
@@ -198,6 +205,7 @@ async fn mine_job(
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    nonce_partition: NoncePartition,
 ) {
     if let Some(ref single_submit_cancellation_token) = single_submit_cancellation_token {
         if single_submit_cancellation_token.is_cancelled() {
@@ -231,7 +239,7 @@ async fn mine_job(
     let job_id = active_job.job_message.job_id;
     let version = active_job.job_message.version;
 
-    let mut nonce = 0;
+    let mut nonce = nonce_partition.start;
     let job_min_ntime = active_job
         .job_message
         .min_ntime
@@ -363,7 +371,7 @@ async fn mine_job(
 
                 // the search space is nonce by ntime, and ntime advances with the clock, so
                 // exhausting the nonce range just starts it again against a later timestamp
-                nonce = nonce.wrapping_add(1);
+                nonce = nonce_partition.next(nonce);
             }
         }
     }
@@ -410,6 +418,7 @@ mod tests {
         let mut miner = ExtendedChannelMiner::new(
             channel,
             100,
+            NoncePartition::default(),
             false,
             upstream_sender,
             CancellationToken::new(),
@@ -502,6 +511,7 @@ mod tests {
         let mut miner = ExtendedChannelMiner::new(
             channel,
             100,
+            NoncePartition::default(),
             false,
             upstream_sender,
             CancellationToken::new(),

@@ -42,6 +42,8 @@ async fn test_mining_client_one_standard_channel() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -122,6 +124,8 @@ async fn test_mining_client_one_extended_channel() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -206,6 +210,8 @@ async fn test_mining_client_mixed_channels() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -309,6 +315,8 @@ async fn test_mining_client_two_standard_channels() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -400,6 +408,8 @@ async fn test_mining_client_two_extended_channels() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -493,6 +503,8 @@ async fn test_mining_client_standard_channels_in_group_mode() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -600,6 +612,8 @@ async fn test_mining_client_single_submit() {
         device_id: "test".to_string(),
         single_submit: true,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -668,6 +682,8 @@ async fn test_mining_client_single_submit_with_a_static_job() {
         device_id: "test".to_string(),
         single_submit: true,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -777,6 +793,8 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 2.5,
         log_file: None,
     };
@@ -839,6 +857,8 @@ async fn test_mining_client_shutdown_returns_ok() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };
@@ -893,6 +913,8 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
         device_id: "test".to_string(),
         single_submit: false,
         cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
     };

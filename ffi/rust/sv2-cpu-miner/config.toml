@@ -45,6 +45,15 @@ single_submit = false
 # CPU usage percentage. Valid: 1..=100.
 cpu_usage_percent = 100
 
+# First nonce tried on each job. Together with nonce_stride this partitions
+# the nonce space, so several miners on one channel (same extranonce) cover
+# disjoint ranges instead of duplicating hashes: miner k of n uses
+# nonce_start = k, nonce_stride = n. Valid: any u32.
+nonce_start = 0
+
+# Nonce increment per hash attempt. Valid: >= 1.
+nonce_stride = 1
+
 # Multiplier applied to the advertised nominal hashrate. Valid: > 0.0.
 nominal_hashrate_multiplier = 1.0
 
