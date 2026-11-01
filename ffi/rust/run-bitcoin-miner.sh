@@ -16,6 +16,7 @@ CONNECT_TO=""
 GAPS_SPEC=""
 MINERS_TOTAL=1
 NONCE_START=0
+NO_MINE=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -35,8 +36,17 @@ while [[ $# -gt 0 ]]; do
             MINERS_TOTAL="${2:?--miners requires an integer}"
             shift 2
             ;;
+        --no-mine)
+            NO_MINE=1
+            shift
+            ;;
+        --nonce-start)
+            NONCE_START="${2:?--nonce-start requires an integer}"
+            NONCE_START_GIVEN=1
+            shift 2
+            ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -47,6 +57,11 @@ if ! [[ "$POOLS" =~ ^[0-9]+$ ]] || [[ "$POOLS" -lt 1 ]] || [[ "$POOLS" -gt 20 ]]
 fi
 if ! [[ "$MINERS_TOTAL" =~ ^[0-9]+$ ]] || [[ "$MINERS_TOTAL" -lt 1 ]]; then
     echo "--miners must be a positive integer" >&2
+    exit 1
+fi
+if [[ "${NONCE_START_GIVEN:-0}" == "1" ]] &&
+    { ! [[ "$NONCE_START" =~ ^[0-9]+$ ]] || [[ "$NONCE_START" -ge 4294967296 ]]; }; then
+    echo "--nonce-start must be an integer between 0 and 2^32-1" >&2
     exit 1
 fi
 
@@ -81,11 +96,13 @@ fi
 #   --pools N              boot a cluster of N pool nodes + 1 miner node,
 #                          full-mesh connected, plus the pool dashboard.
 #   --connect <peer>       boot a single miner node that joins a running
-#                          mesh through that peer only.
+#                          mesh through that peer only, then mines on the
+#                          pool with its own nonce partition (--no-mine to
+#                          skip mining).
 #   --pools N --connect P  boot a cluster of N pools + 1 miner and branch
 #                          it onto a running mesh through peer P.
 #
-# Nonce-space flags (only the cluster mode starts a CPU miner):
+# Nonce-space flags (wherever a CPU miner runs):
 #   --gaps <example|start-end,start-end,...>
 #                          limit this run's CPU miner to the given half-open
 #                          nonce ranges, e.g. --gaps 0-1000000000,2000000000-3000000000
@@ -95,6 +112,9 @@ fi
 #                          index> - 1 and nonce_stride = N, so the miners
 #                          partition the (possibly gap-limited) nonce space
 #                          instead of duplicating each other's hashes.
+#   --nonce-start K        override the derived nonce_start (useful when the
+#                          claimed mesh index does not match the partition
+#                          slot you want this miner to fill).
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -352,9 +372,55 @@ resolve_target() {
     return 1
 }
 
+# The pleblottery pool's sv2 endpoint, from the miner example config.
+POOL_ADDR="$(sed -n 's/^server_addr = "\([^"]*\)".*/\1/p' \
+    "$ROOT/sv2-cpu-miner/config.toml" | head -1)"
+POOL_ADDR="${POOL_ADDR:-127.0.0.1:3333}"
+POOL_HOST="${POOL_ADDR%:*}"
+POOL_PORT="${POOL_ADDR##*:}"
+
+# wait_for_pool: block until the pool accepts sv2 connections (it is started
+# by a cluster-mode run, which may still be compiling it).
+wait_for_pool() {
+    local i
+    for i in $(seq 1 90); do
+        if (exec 3<>"/dev/tcp/$POOL_HOST/$POOL_PORT") 2>/dev/null; then
+            exec 3>&- 3<&-
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
+}
+
+# start_cpu_miner: run the sv2 CPU miner in the foreground with this run's
+# nonce partition (NONCE_START / MINERS_TOTAL) and optional --gaps config
+# (generated file, since nonce_gaps has no env override).
+start_cpu_miner() {
+    cd "$ROOT/sv2-cpu-miner"
+    # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
+    local miner_env=(
+        CPU_MINER__N_STANDARD_CHANNELS=1
+        CPU_MINER__CPU_USAGE_PERCENT=1
+        CPU_MINER__NONCE_START="$NONCE_START"
+        CPU_MINER__NONCE_STRIDE="$MINERS_TOTAL"
+    )
+    local conf="$ROOT/sv2-cpu-miner/config.toml"
+    if [[ -n "$GAPS_TOML" ]]; then
+        GENERATED_CONF="$ROOT/sv2-cpu-miner/.generated-config.$$.toml"
+        cp "$conf" "$GENERATED_CONF"
+        printf '\nnonce_gaps = %s\n' "$GAPS_TOML" >> "$GENERATED_CONF"
+        conf="$GENERATED_CONF"
+    fi
+    echo "CPU miner nonce partition: start $NONCE_START stride $MINERS_TOTAL${GAPS_TOML:+ gaps $GAPS_TOML}"
+    env "${miner_env[@]}" cargo run -- -c "$conf"
+}
+
 # --- --connect-only mode ----------------------------------------------------
 # Spin up a single mining node (miner-N, lowest free index) that joins an
-# existing pool mesh via one peer.
+# existing pool mesh via one peer, then mine on the pool with this node's
+# nonce partition (start = N-1, stride = --miners). --no-mine keeps the old
+# behavior: mesh node only.
 if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     if [[ ! -x "$IPFS_BIN" ]]; then
         echo "error: $IPFS_BIN not found (run 'make build' at the repo root)" >&2
@@ -386,7 +452,26 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     echo "$M_NAME up: peer $M_PEER"
     echo "  swarm /ip4/127.0.0.1/tcp/$M_SWARM  api http://127.0.0.1:$M_API"
     echo "  joined mesh via the given peer only; Ctrl-C to stop."
-    wait
+
+    if [[ "$NO_MINE" == "1" ]]; then
+        echo "  --no-mine: mesh node only."
+        wait
+        exit 0
+    fi
+
+    # This node's claimed index is its nonce partition (start = index-1,
+    # stride = --miners), so several --connect miners share the pool's
+    # channels without duplicating hashes. --nonce-start overrides the start.
+    if [[ "${NONCE_START_GIVEN:-0}" != "1" ]]; then
+        NONCE_START=$(( ${M_NAME#miner-} - 1 ))
+    fi
+    if wait_for_pool; then
+        start_cpu_miner
+    else
+        echo "warning: pool not reachable at $POOL_ADDR after 90s;" >&2
+        echo "         idling as mesh node only (Ctrl-C to stop)." >&2
+        wait
+    fi
     exit 0
 fi
 
@@ -416,8 +501,11 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         info="$(claim_and_start miner)" || { echo "error: could not start a miner node" >&2; exit 1; }
         read -r name api swarm <<< "$info"
         # The claimed miner index doubles as this miner's nonce partition:
-        # miner-<i> gets nonce_start = i-1 (see --miners).
-        NONCE_START=$(( ${name#miner-} - 1 ))
+        # miner-<i> gets nonce_start = i-1 (see --miners). --nonce-start
+        # overrides the start.
+        if [[ "${NONCE_START_GIVEN:-0}" != "1" ]]; then
+            NONCE_START=$(( ${name#miner-} - 1 ))
+        fi
         NODE_IDS+=("$name")
         NODE_PORTS+=("$api")
         NODE_SWARM+=("$swarm")
@@ -556,24 +644,4 @@ if ! grep -q "Downstream miners can connect" "$LOG"; then
 fi
 
 echo "Pool is live. Starting miner (Ctrl-C to stop)..."
-cd "$ROOT/sv2-cpu-miner"
-# Use one channel and a low CPU cap to reduce regtest's stale-share spam.
-# The miner takes nonce_start from its claimed mesh index and nonce_stride
-# from --miners, so cooperating miners partition the nonce space; --gaps
-# limits it to the given ranges (generated config, since nonce_gaps has no
-# env override).
-MINER_ENV=(
-    CPU_MINER__N_STANDARD_CHANNELS=1
-    CPU_MINER__CPU_USAGE_PERCENT=1
-    CPU_MINER__NONCE_START="$NONCE_START"
-    CPU_MINER__NONCE_STRIDE="$MINERS_TOTAL"
-)
-MINER_CONF="$ROOT/sv2-cpu-miner/config.toml"
-if [[ -n "$GAPS_TOML" ]]; then
-    GENERATED_CONF="$ROOT/sv2-cpu-miner/.generated-config.$$.toml"
-    cp "$MINER_CONF" "$GENERATED_CONF"
-    printf '\nnonce_gaps = %s\n' "$GAPS_TOML" >> "$GENERATED_CONF"
-    MINER_CONF="$GENERATED_CONF"
-fi
-echo "CPU miner nonce partition: start $NONCE_START stride $MINERS_TOTAL${GAPS_TOML:+ gaps $GAPS_TOML}"
-env "${MINER_ENV[@]}" cargo run -- -c "$MINER_CONF"
+start_cpu_miner
