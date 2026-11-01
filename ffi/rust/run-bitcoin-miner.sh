@@ -173,6 +173,11 @@ ipfs_node_init() {
     IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap '[]'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Routing.Type '"none"'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Discovery.MDNS.Enabled true
+    # Allow the dashboard page (origin http://127.0.0.1:8199) to query this
+    # node's API cross-origin, so the network view can walk the mesh and
+    # draw the real peer-to-peer topology.
+    IPFS_PATH="$path" "$IPFS_BIN" config --json \
+        API.HTTPHeaders.Access-Control-Allow-Origin '["*"]'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Addresses.Swarm \
         "[\"/ip4/127.0.0.1/tcp/$swarm_port\"]"
     IPFS_PATH="$path" "$IPFS_BIN" config Addresses.API "/ip4/127.0.0.1/tcp/$api_port"
