@@ -17,10 +17,10 @@ use std::thread;
 use std::time::Duration;
 
 const POOL_TOPICS: [&str; 4] = [
-    "ipfs-pool/shares/v1",
-    "ipfs-pool/templates/v1",
-    "ipfs-pool/blocks/v1",
-    "ipfs-pool/control/v1",
+    "gnostr-pool/shares/v1",
+    "gnostr-pool/templates/v1",
+    "gnostr-pool/blocks/v1",
+    "gnostr-pool/control/v1",
 ];
 
 // Pool node config: GossipSub on, no public bootstrap, loopback swarm on an
@@ -38,7 +38,7 @@ fn main() {
 
     let repo = std::env::var("POOL_DASHBOARD_REPO").unwrap_or_else(|_| {
         std::env::temp_dir()
-            .join("ipfs-pool-dashboard")
+            .join("gnostr-pool-dashboard")
             .to_string_lossy()
             .to_string()
     });

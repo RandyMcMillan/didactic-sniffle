@@ -6,17 +6,17 @@
 "use strict";
 
 const POOL_TOPICS = [
-    "ipfs-pool/shares/v1",
-    "ipfs-pool/templates/v1",
-    "ipfs-pool/blocks/v1",
-    "ipfs-pool/control/v1",
+    "gnostr-pool/shares/v1",
+    "gnostr-pool/templates/v1",
+    "gnostr-pool/blocks/v1",
+    "gnostr-pool/control/v1",
 ];
 
 const TOPIC_COLORS = {
-    "ipfs-pool/shares/v1": "#00e676",
-    "ipfs-pool/templates/v1": "#00b0ff",
-    "ipfs-pool/blocks/v1": "#ffab40",
-    "ipfs-pool/control/v1": "#e040fb",
+    "gnostr-pool/shares/v1": "#00e676",
+    "gnostr-pool/templates/v1": "#00b0ff",
+    "gnostr-pool/blocks/v1": "#ffab40",
+    "gnostr-pool/control/v1": "#e040fb",
 };
 
 const state = {
@@ -386,16 +386,10 @@ async function streamTopic(topic) {
 }
 
 // ---------------------------------------------------------------------------
-// Boot
+// Boot — each page declares its view via <body data-view="local|network">.
 // ---------------------------------------------------------------------------
 
-document.querySelectorAll(".tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-        document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
-        document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + btn.dataset.view));
-        if (btn.dataset.view === "network") drawMesh();
-    });
-});
+const VIEW = document.body.dataset.view || "local";
 
 function poll(fn, ms) {
     const tick = async () => {
@@ -406,12 +400,14 @@ function poll(fn, ms) {
     setInterval(tick, ms);
 }
 
-poll(refreshIdentity, 10000);
-poll(refreshRepo, 5000);
-poll(refreshBandwidth, 2000);
-poll(refreshPins, 5000);
-poll(refreshTopics, 5000);
-poll(refreshPeers, 3000);
-poll(refreshTopicMesh, 4000);
-
-POOL_TOPICS.forEach(streamTopic);
+if (VIEW === "local") {
+    poll(refreshIdentity, 10000);
+    poll(refreshRepo, 5000);
+    poll(refreshBandwidth, 2000);
+    poll(refreshPins, 5000);
+    poll(refreshTopics, 5000);
+} else {
+    poll(refreshPeers, 3000);
+    poll(refreshTopicMesh, 4000);
+    POOL_TOPICS.forEach(streamTopic);
+}

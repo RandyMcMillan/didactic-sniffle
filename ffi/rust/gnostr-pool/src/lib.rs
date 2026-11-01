@@ -1,7 +1,7 @@
-//! # ipfs-pool
+//! # gnostr-pool
 //!
 //! Async (tokio) bridge between the Stratum V2 mining stack and `kubo-ffi`.
-//! Implements Phase 0 of `IPFS_DECENTRALIZED_MINING_POOL_PLAN.md`: IPFS node
+//! Implements Phase 0 of `GNOSTR_POOL_PLAN.md`: IPFS node
 //! lifecycle, PubSub publish/subscribe, and DAG put/get as non-blocking tokio
 //! operations that can run alongside Sv2 channel tasks.
 //!
@@ -20,13 +20,13 @@ use tokio::sync::mpsc;
 // ---------------------------------------------------------------------------
 
 /// Share CID announcements: one message per submitted share.
-pub const TOPIC_SHARES: &str = "ipfs-pool/shares/v1";
+pub const TOPIC_SHARES: &str = "gnostr-pool/shares/v1";
 /// Block template announcements from the coordinator.
-pub const TOPIC_TEMPLATES: &str = "ipfs-pool/templates/v1";
+pub const TOPIC_TEMPLATES: &str = "gnostr-pool/templates/v1";
 /// Winning block announcements.
-pub const TOPIC_BLOCKS: &str = "ipfs-pool/blocks/v1";
+pub const TOPIC_BLOCKS: &str = "gnostr-pool/blocks/v1";
 /// Pool config / health messages.
-pub const TOPIC_CONTROL: &str = "ipfs-pool/control/v1";
+pub const TOPIC_CONTROL: &str = "gnostr-pool/control/v1";
 
 // ---------------------------------------------------------------------------
 // Message schemas (plan §5). Payloads stay small; heavy data is fetched by

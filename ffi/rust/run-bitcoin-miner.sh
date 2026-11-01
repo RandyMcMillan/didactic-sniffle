@@ -28,11 +28,11 @@ if ! [[ "$POOLS" =~ ^[0-9]+$ ]] || [[ "$POOLS" -lt 1 ]] || [[ "$POOLS" -gt 20 ]]
     exit 1
 fi
 
-# IPFS pool orchestration (Phase 0 of IPFS_DECENTRALIZED_MINING_POOL_PLAN.md).
+# IPFS pool orchestration (Phase 0 of GNOSTR_POOL_PLAN.md).
 # With --pools N, boots N independent kubo daemons (pool-1..pool-N) plus one
 # miner node (miner-1), each with its own repo and non-default ports, all
 # mesh-connected. Every pool node publishes a health heartbeat on
-# ipfs-pool/control/v1 so the mesh is observable on the dashboard.
+# gnostr-pool/control/v1 so the mesh is observable on the dashboard.
 # Set IPFS_POOL=0 to disable the IPFS layer entirely.
 IPFS_POOL="${IPFS_POOL:-1}"
 IPFS_BIN="$ROOT/../../cmd/ipfs/ipfs"
@@ -114,8 +114,8 @@ ipfs_node_wait() {
     return 1
 }
 
-# Health heartbeat on ipfs-pool/control/v1 (multibase base64url topic arg).
-CONTROL_TOPIC_ENC="u$(printf 'ipfs-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
+# Health heartbeat on gnostr-pool/control/v1 (multibase base64url topic arg).
+CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
     local pool_id="$1" api_port="$2" peer_id="$3"
     while true; do
@@ -187,7 +187,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         # pubsub peers (and the dashboard mesh graph) would stay empty.
         TOPICS_ENC=()
         for t in shares templates blocks control; do
-            TOPICS_ENC+=("u$(printf "ipfs-pool/%s/v1" "$t" | base64 | tr '+/' '-_' | tr -d '=')")
+            TOPICS_ENC+=("u$(printf "gnostr-pool/%s/v1" "$t" | base64 | tr '+/' '-_' | tr -d '=')")
         done
         for port in "${NODE_PORTS[@]}"; do
             for te in "${TOPICS_ENC[@]}"; do

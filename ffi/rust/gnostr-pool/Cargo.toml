@@ -1,5 +1,5 @@
 [package]
-name = "ipfs-pool"
+name = "gnostr-pool"
 version = "0.1.0"
 edition = "2021"
 description = "Async tokio bridge between the Sv2 mining stack and kubo-ffi (IPFS PubSub/DAG)"
