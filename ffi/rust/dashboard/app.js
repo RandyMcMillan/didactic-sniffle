@@ -854,7 +854,8 @@ document.addEventListener("click", (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// Boot — each page declares its view via <body data-view="local|network|mempool">.
+// Boot — each page declares its view via
+// <body data-view="local|network|mempool|messages">.
 // ---------------------------------------------------------------------------
 
 const VIEW = document.body.dataset.view || "local";
@@ -880,6 +881,11 @@ if (VIEW === "local") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
     streamTopic("gnostr-pool/mempool/v1");
+} else if (VIEW === "messages") {
+    // Every pool topic streams into the message feed; fetchSelf drives the
+    // connection status light.
+    poll(fetchSelf, 15000);
+    POOL_TOPICS.forEach(streamTopic);
 } else {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);
