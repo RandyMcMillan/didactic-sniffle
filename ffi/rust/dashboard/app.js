@@ -307,11 +307,21 @@ function poolChain() {
     return null;
 }
 
+// Display form of the agent string: nodes announce themselves as
+// kubo/<ver>[/<commit>]/gnostr/pool/v1 (the kubo prefix stays on the wire —
+// kubo tooling keys on it), but in the dashboard the agent is the pool:
+// show gnostr-pool/<ver>. Anything unrecognized passes through unchanged.
+function fmtAgent(a) {
+    if (!a) return "—";
+    const m = a.match(/^kubo\/([^/]+)(?:\/[^/]+)?\/gnostr\/pool\/v1$/);
+    return m ? "gnostr-pool/" + m[1] : a;
+}
+
 function renderProtocol() {
     const a = el("local-agent");
     if (!a || !state.self) return;
     const chain = poolChain();
-    a.textContent = (state.self.AgentVersion || "—") +
+    a.textContent = fmtAgent(state.self.AgentVersion) +
         "  (protocol " + poolProtocol() + (chain ? " · bitcoin " + chain : "") + ")";
 }
 
@@ -835,7 +845,7 @@ async function refreshMeshDetail() {
     } catch { el("md-bw").textContent = "api unreachable"; }
     try {
         const nid = await peerApi(api, "/id");
-        el("md-agent").textContent = nid.AgentVersion || "—";
+        el("md-agent").textContent = fmtAgent(nid.AgentVersion);
         const addrs = nid.Addresses || [];
         el("md-addrs").innerHTML = addrs.slice(0, 4).map((a) => "<div>" + a + "</div>").join("") +
             (addrs.length > 4 ? "<div>+" + (addrs.length - 4) + " more</div>" : "");
