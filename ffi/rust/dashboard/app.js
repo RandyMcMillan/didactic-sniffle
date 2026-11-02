@@ -129,14 +129,14 @@ function fmtNonce(n) {
     return String(n);
 }
 
-// BFT clock status (gnostr-pool/bft_time): color + short label per status.
+// BFT clock status (gnostr-pool/bft_time): offset only, color encodes status.
 function clockBadge(peer) {
     const c = state.clocks[peer];
     if (!c) return "<span class='clock-none'>—</span>";
     const cls = { synced: "clock-ok", slewing: "clock-slew", unreliable: "clock-bad" }[c.status] || "clock-none";
     const off = (c.offset_ms >= 0 ? "+" : "") + c.offset_ms + "ms";
-    return "<span class='" + cls + "' title='slew " + c.slew_rate.toFixed(6) +
-        " · " + (c.samples || 0) + " samples'>" + c.status + " " + off + "</span>";
+    return "<span class='" + cls + "' title='" + c.status + " · slew " + c.slew_rate.toFixed(6) +
+        " · " + (c.samples || 0) + " samples'>" + off + "</span>";
 }
 
 function renderMiners() {
