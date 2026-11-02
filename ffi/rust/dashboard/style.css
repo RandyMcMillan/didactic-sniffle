@@ -202,3 +202,23 @@ body[data-view="messages"] .card.wide {
     margin-bottom: 0;
 }
 body[data-view="messages"] .feed { max-height: none; flex: 1; }
+
+/* Hover-fold message groups (messages page): closed by default, open while
+   the pointer is over the group. Pure CSS so hover survives re-renders. */
+.msg-group { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
+.msg-group-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    user-select: none;
+    background: rgba(255, 255, 255, 0.02);
+}
+.msg-group:hover .msg-group-head { background: rgba(255, 255, 255, 0.05); }
+.msg-group-head .fold { width: 14px; color: var(--dim); }
+.msg-group-head .fold::before { content: "▸"; }
+.msg-group:hover .msg-group-head .fold::before { content: "▾"; }
+.msg-group-head .group-latest { margin-left: auto; color: var(--dim); font-size: 11px; }
+.msg-group .msgs { display: none; }
+.msg-group:hover .msgs { display: block; }
+.msg-group .msg { border-top: 1px solid var(--border); border-bottom: none; }
