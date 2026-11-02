@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Topics — gnostr-pool</title>
+    <link rel="stylesheet" href="style.css?v=11">
+</head>
+<body data-view="topics">
+    <header>
+        <h1>&#9889; gnostr-pool</h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab" href="network.html">Network</a>
+            <a class="tab" href="mempool.html">Mempool</a>
+            <a class="tab active" href="topics.html">Topics</a>
+            <a class="tab" href="messages.html">Messages</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div class="card wide">
+            <h2>Topic Mesh</h2>
+            <div id="topic-mesh"></div>
+        </div>
+    </main>
+
+    <script src="app.js?v=14"></script>
+</body>
+</html>
