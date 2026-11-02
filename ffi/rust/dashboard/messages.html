@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Messages — gnostr-pool</title>
+    <link rel="stylesheet" href="style.css?v=7">
+</head>
+<body data-view="messages">
+    <header>
+        <h1>&#9889; gnostr-pool</h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab" href="network.html">Network</a>
+            <a class="tab" href="mempool.html">Mempool</a>
+            <a class="tab active" href="messages.html">Messages</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div class="card wide">
+            <h2>Live Pool Messages <span id="msg-count" class="badge">0</span></h2>
+            <div id="msg-feed" class="feed mono"></div>
+        </div>
+    </main>
+
+    <script src="app.js?v=10"></script>
+</body>
+</html>
