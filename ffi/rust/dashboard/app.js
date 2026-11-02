@@ -37,6 +37,7 @@ const state = {
     names: {},           // peerId -> node name learned from heartbeats
     miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
     protocols: {},       // pool protocol namespace -> heartbeat count
+    chains: {},          // bitcoin network (from heartbeats) -> heartbeat count
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -190,10 +191,23 @@ function poolProtocol() {
     return PROTOCOL_DEFAULT;
 }
 
+// The bitcoin network the mesh mines on: detected from heartbeats carrying
+// "chain" (the run script reads it from bitcoind's getblockchaininfo).
+// Returns null until a heartbeat reports one; several distinct values mean
+// a mixed mesh.
+function poolChain() {
+    const seen = Object.keys(state.chains);
+    if (seen.length === 1) return seen[0];
+    if (seen.length > 1) return "mixed: " + seen.join(", ");
+    return null;
+}
+
 function renderProtocol() {
     const a = el("local-agent");
     if (!a || !state.self) return;
-    a.textContent = (state.self.AgentVersion || "—") + "  (protocol " + poolProtocol() + ")";
+    const chain = poolChain();
+    a.textContent = (state.self.AgentVersion || "—") +
+        "  (protocol " + poolProtocol() + (chain ? " · bitcoin " + chain : "") + ")";
 }
 
 async function refreshRepo() {
@@ -560,6 +574,11 @@ function pushMessage(topic, msg) {
         if (obj.proto) {
             const isNew = !(obj.proto in state.protocols);
             state.protocols[obj.proto] = (state.protocols[obj.proto] || 0) + 1;
+            if (isNew) renderProtocol();
+        }
+        if (obj.chain) {
+            const isNew = !(obj.chain in state.chains);
+            state.chains[obj.chain] = (state.chains[obj.chain] || 0) + 1;
             if (isNew) renderProtocol();
         }
         if (obj.nonce) {
