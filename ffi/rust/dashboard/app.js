@@ -467,6 +467,7 @@ async function refreshTopology() {
 
 function drawMesh() {
     const cv = el("mesh-graph");
+    if (!cv) return; // pages without the mesh canvas (messages, topics)
     const ctx = cv.getContext("2d");
     const W = cv.width, H = cv.height;
     ctx.clearRect(0, 0, W, H);
@@ -630,7 +631,12 @@ function pushMessage(topic, msg) {
     renderFeed();
 }
 
-// The message feed: grouped by topic, groups unfold on hover (CSS-driven).
+// The message feed: grouped by topic, groups fold open on click. Open state
+// persists across re-renders and page reloads (localStorage), so a group
+// stays open while you scroll and inspect it.
+let feedOpen = {};
+try { feedOpen = JSON.parse(localStorage.getItem("msgFeedOpen") || "{}"); } catch { /* private mode */ }
+
 function renderFeed() {
     const mc = el("msg-count");
     const feed = el("msg-feed");
@@ -641,16 +647,16 @@ function renderFeed() {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
         return;
     }
-    // Group by topic (state.messages is newest-first). Groups fold open on
-    // hover (pure CSS, so hover survives the live re-render).
+    // Group by topic (state.messages is newest-first), each group foldable.
     const groups = {};
     for (const m of state.messages) (groups[m.topic] ||= []).push(m);
     for (const topic of POOL_TOPICS) {
         const msgs = groups[topic];
         if (!msgs || !msgs.length) continue;
+        const open = !!feedOpen[topic];
         const color = TOPIC_COLORS[topic] || "#7d8794";
         const group = document.createElement("div");
-        group.className = "msg-group";
+        group.className = "msg-group" + (open ? " open" : "");
         const head = document.createElement("div");
         head.className = "msg-group-head";
         head.innerHTML =
@@ -658,28 +664,36 @@ function renderFeed() {
             "<span class='topic-tag' style='color:" + color + "'>" + shortTopic(topic) + "</span>" +
             "<span class='badge'>" + msgs.length + "</span>" +
             "<span class='group-latest'>" + msgs[0].when.toLocaleTimeString() + " latest</span>";
+        head.addEventListener("click", () => {
+            feedOpen[topic] = !feedOpen[topic];
+            try { localStorage.setItem("msgFeedOpen", JSON.stringify(feedOpen)); } catch { /* ignore */ }
+            renderFeed();
+        });
         group.appendChild(head);
-        const body = document.createElement("div");
-        body.className = "msgs";
-        // Oldest first, newest at the bottom of the group.
-        for (let i = msgs.length - 1; i >= 0; i--) {
-            const m = msgs[i];
-            const div = document.createElement("div");
-            div.className = "msg";
-            div.innerHTML =
-                "<div class='head'>" +
-                "<span class='copyable'>from " + m.from + "</span>" +
-                "<span>" + m.when.toLocaleTimeString() + "</span>" +
-                "</div><pre></pre>";
-            div.querySelector("pre").textContent = m.body;
-            body.appendChild(div);
+        if (open) {
+            const body = document.createElement("div");
+            body.className = "msgs";
+            // Oldest first, newest at the bottom of the group.
+            for (let i = msgs.length - 1; i >= 0; i--) {
+                const m = msgs[i];
+                const div = document.createElement("div");
+                div.className = "msg";
+                div.innerHTML =
+                    "<div class='head'>" +
+                    "<span class='copyable'>from " + m.from + "</span>" +
+                    "<span>" + m.when.toLocaleTimeString() + "</span>" +
+                    "</div><pre></pre>";
+                div.querySelector("pre").textContent = m.body;
+                body.appendChild(div);
+            }
+            group.appendChild(body);
         }
-        group.appendChild(body);
         feed.appendChild(group);
     }
     // The view stays pinned to the newest message unless the user has
-    // scrolled up (feedPinned).
-    if (feedPinned) feed.scrollTop = feed.scrollHeight;
+    // scrolled up (feedPinned). While any group is open for inspection,
+    // never yank the scroll position.
+    if (feedPinned && !Object.values(feedOpen).some(Boolean)) feed.scrollTop = feed.scrollHeight;
 }
 
 async function streamTopic(topic) {
@@ -922,6 +936,10 @@ if (VIEW === "local") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
     streamTopic("gnostr-pool/mempool/v1");
+} else if (VIEW === "topics") {
+    // fetchSelf just drives the connection status light here.
+    poll(fetchSelf, 15000);
+    poll(refreshTopicMesh, 4000);
 } else if (VIEW === "messages") {
     // Every pool topic streams into the message feed; fetchSelf drives the
     // connection status light.
