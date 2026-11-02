@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Messages — gnostr-pool</title>
-    <link rel="stylesheet" href="style.css?v=13">
+    <link rel="stylesheet" href="style.css?v=18">
 </head>
 <body data-view="messages">
     <header>
@@ -21,11 +21,25 @@
 
     <main>
         <div class="card wide">
-            <h2>Live Pool Messages <span id="msg-count" class="badge">0</span></h2>
+            <div class="feed-head-row">
+                <h2>Live Pool Messages <span id="msg-count" class="badge">0</span></h2>
+                <div class="feed-controls">
+                    <select id="msg-group-sort" title="Group order">
+                        <option value="activity">groups: recent activity</option>
+                        <option value="count">groups: most messages</option>
+                        <option value="name">groups: topic name</option>
+                    </select>
+                    <select id="msg-order" title="Message order within a group">
+                        <option value="oldest">oldest &rarr; newest</option>
+                        <option value="newest">newest &rarr; oldest</option>
+                    </select>
+                </div>
+            </div>
+            <input id="msg-filter" class="feed-search" type="search" placeholder='search messages&hellip; (+ = or, "quotes" = literal)' autocomplete="off">
             <div id="msg-feed" class="feed mono"></div>
         </div>
     </main>
 
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=17"></script>
 </body>
 </html>
