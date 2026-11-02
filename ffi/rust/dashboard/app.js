@@ -1370,9 +1370,10 @@ function drawMempool() {
 // flow (its slot keeps the space, so nothing jumps) and fixes its top edge
 // to the header's bottom; its height is the slot's still-visible height, so
 // every pixel scrolled shrinks the canvas by a pixel — the collapse follows
-// the scroll exactly, no timed animation. At the 80px floor it becomes a
-// pinned strip (shadow/border kick in) until the card scrolls past or the
-// user scrolls back up, which reverses the whole motion.
+// the scroll exactly, no timed animation. At the 80px floor it stays pinned
+// as a slim strip (no chrome change — same transparent background as in the
+// flow) until the card scrolls past or the user scrolls back up, which
+// reverses the whole motion.
 (function () {
     const cv = el("mempool-canvas");
     if (!cv) return; // not the mempool page
@@ -1387,7 +1388,6 @@ function drawMempool() {
         const overlap = sr.top < h2b - 1 && cardB > h2b + 10;
         card.classList.toggle("mp-mini", overlap);
         if (!overlap) {
-            card.classList.remove("mp-tight");
             cv.style.top = "";
             cv.style.left = "";
             cv.style.width = "";
@@ -1395,7 +1395,6 @@ function drawMempool() {
             return;
         }
         const h = Math.max(80, sr.bottom - h2b);
-        card.classList.toggle("mp-tight", h === 80);
         cv.style.top = h2b + "px";
         cv.style.left = sr.left + "px";
         cv.style.width = sr.width + "px";
