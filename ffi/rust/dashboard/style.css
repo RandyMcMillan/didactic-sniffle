@@ -214,7 +214,7 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
 
 /* Network page: the Pool Mesh card fills the viewport below the header. */
 body[data-view="network"] main { display: flex; flex-direction: column; overflow: hidden; }
-body[data-view="network"] .grid { flex: 1; display: flex; flex-direction: column; min-height: 320px; margin-bottom: 0; }
+body[data-view="network"] .grid { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-bottom: 0; }
 body[data-view="network"] .card.span2 { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 body[data-view="network"] #mesh-wrap { flex: 1; display: flex; min-height: 0; gap: 16px; }
 body[data-view="network"] canvas#mesh-graph { flex: 1; min-width: 0; min-height: 0; }
