@@ -49,6 +49,86 @@ const MAX_FEED = 60;
 const MAX_BW_SAMPLES = 90;
 
 // ---------------------------------------------------------------------------
+// Persisted snapshot. Every panel is built from live pubsub/API events, so a
+// fresh page load used to sit empty until the next heartbeat/feed cycle. The
+// display state is saved every couple of seconds (and on unload) into one
+// shared localStorage key and hydrated at boot, so returning to or reloading
+// a page shows the last known mesh immediately; live data replaces it as it
+// streams in.
+// ---------------------------------------------------------------------------
+
+const STATE_KEY = "gnostr-pool-dash-state-v1";
+
+function saveState() {
+    try {
+        // Every page saves the same key, but no page populates every field:
+        // the mempool page owns the mempool slice, the network page owns the
+        // topology, the messages page owns the feed. An empty field must
+        // preserve what the previous snapshot holds, or e.g. visiting the
+        // local page would wipe the mesh graph the network page saved.
+        let prev = {};
+        try { prev = JSON.parse(localStorage.getItem(STATE_KEY) || "{}"); } catch { /* ignore */ }
+        const keep = (cur, old) => {
+            if (cur == null) return old;
+            if (Array.isArray(cur)) return cur.length ? cur : old;
+            if (typeof cur === "object") return Object.keys(cur).length ? cur : old;
+            return cur;
+        };
+        const iso = (d) => (d instanceof Date ? d.toISOString() : d);
+        const miners = {};
+        for (const [peer, m] of Object.entries(state.miners)) {
+            miners[peer] = { ...m, lastSeen: iso(m.lastSeen) };
+        }
+        localStorage.setItem(STATE_KEY, JSON.stringify({
+            v: 1,
+            savedAt: Date.now(),
+            names: keep(state.names, prev.names),
+            miners: keep(miners, prev.miners),
+            clocks: keep(state.clocks, prev.clocks),
+            protocols: keep(state.protocols, prev.protocols),
+            chains: keep(state.chains, prev.chains),
+            messages: keep(
+                state.messages.slice(0, MAX_FEED).map((m) => ({ ...m, when: iso(m.when) })),
+                prev.messages),
+            nodes: keep(state.nodes, prev.nodes),
+            edges: keep(state.edges, prev.edges),
+            topicPeers: keep(state.topicPeers, prev.topicPeers),
+            mempool: state.lastMempool || prev.mempool || null,
+            mpHistory: mp.history.length ? mp.history.slice(-MP_MAX_HISTORY) : (prev.mpHistory || []),
+        }));
+    } catch { /* private mode / quota */ }
+}
+
+function loadState() {
+    let snap = null;
+    try { snap = JSON.parse(localStorage.getItem(STATE_KEY) || "null"); } catch { /* ignore */ }
+    if (!snap || snap.v !== 1) return;
+    state.names = snap.names || {};
+    state.clocks = snap.clocks || {};
+    state.protocols = snap.protocols || {};
+    state.chains = snap.chains || {};
+    for (const [peer, m] of Object.entries(snap.miners || {})) {
+        state.miners[peer] = { ...m, lastSeen: new Date(m.lastSeen || Date.now()) };
+    }
+    state.messages = (snap.messages || [])
+        .slice(0, MAX_FEED)
+        .map((m) => ({ ...m, when: new Date(m.when || Date.now()) }));
+    state.nodes = snap.nodes || {};
+    state.edges = snap.edges || {};
+    state.topicPeers = snap.topicPeers || {};
+    if (VIEW === "mempool") {
+        mp.history = Array.isArray(snap.mpHistory) ? snap.mpHistory.slice(-MP_MAX_HISTORY) : [];
+        if (snap.mempool) handleMempool(snap.mempool);
+        else if (mp.history.length) drawMpSparkline();
+    }
+    // Re-render whatever this page displays from the hydrated state; each
+    // renderer guards against pages that lack its panel.
+    renderMiners();
+    renderFeed();
+    drawMesh();
+}
+
+// ---------------------------------------------------------------------------
 // API helpers
 // ---------------------------------------------------------------------------
 
@@ -338,6 +418,28 @@ async function refreshPeers() {
     renderPeers();
 }
 
+// The whole Swarm Peers panel folds away, giving the Pool Mesh graph the
+// room. State persists across reloads; mousedown so a re-render can never
+// swallow the gesture (same reason as the message groups).
+(function () {
+    const head = el("peers-head");
+    const list = el("peer-list");
+    if (!head || !list) return;
+    let open = true;
+    try { open = localStorage.getItem("swarmPeersOpen") !== "0"; } catch { /* private mode */ }
+    const paint = () => {
+        head.classList.toggle("closed", !open);
+        list.style.display = open ? "" : "none";
+    };
+    paint();
+    head.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        open = !open;
+        try { localStorage.setItem("swarmPeersOpen", open ? "1" : "0"); } catch { /* ignore */ }
+        paint();
+    });
+})();
+
 function renderPeers() {
     el("peer-count").textContent = state.peers.length;
     const list = el("peer-list");
@@ -391,19 +493,25 @@ function renderPeers() {
 }
 
 async function refreshTopicMesh() {
-    const box = el("topic-mesh");
-    box.innerHTML = "";
+    const box = el("topic-mesh"); // only topics.html has the rows; the
+    // network view still needs state.topicPeers + the drawMesh below.
     // Deep-link target: topics.html?topic=gnostr-pool/blocks/v1 highlights
     // that row and scrolls it into view once.
     const focusTopic = new URLSearchParams(location.search).get("topic");
     let focused = false;
-    for (const topic of POOL_TOPICS) {
-        let peers = [];
+    // Query all topics in parallel — five sequential round trips were the
+    // visible first-load delay on the network view.
+    const results = await Promise.all(POOL_TOPICS.map(async (topic) => {
         try {
             const res = await apiJson("/pubsub/peers?arg=" + encodeTopic(topic));
-            peers = res.Strings || [];
-        } catch { /* pubsub disabled or topic unknown */ }
+            return res.Strings || [];
+        } catch { return []; }
+    }));
+    if (box) box.innerHTML = "";
+    POOL_TOPICS.forEach((topic, i) => {
+        const peers = results[i];
         state.topicPeers[topic] = peers;
+        if (!box) return;
 
         const row = document.createElement("div");
         row.className = "topic-row" + (topic === focusTopic ? " topic-focus" : "");
@@ -421,7 +529,7 @@ async function refreshTopicMesh() {
             focused = true;
             row.scrollIntoView({ block: "center" });
         }
-    }
+    });
     drawMesh();
 }
 
@@ -456,7 +564,7 @@ function apiPortForName(name) {
 
 async function peerApi(port, path) {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 3000);
+    const t = setTimeout(() => ctrl.abort(), 1200);
     try {
         const resp = await fetch("http://127.0.0.1:" + port + "/api/v0" + path, {
             method: "POST",
@@ -515,19 +623,23 @@ async function refreshTopology() {
                 const id = await peerApi(n.api, "/id");
                 const pid = id.ID;
                 nodes[pid] = { api: n.api };
-                const sw = await peerApi(n.api, "/swarm/peers");
+                // Peers and all topic memberships in parallel — sequential
+                // round trips made a dead node cost ~20s per walk round.
+                const [sw, ...topicResults] = await Promise.all([
+                    peerApi(n.api, "/swarm/peers"),
+                    ...POOL_TOPICS.map((t) =>
+                        peerApi(n.api, "/pubsub/peers?arg=" + encodeTopic(t)).catch(() => null)),
+                ]);
                 for (const sp of sw.Peers || []) {
                     edge(pid, sp.Peer);
                     enqueue(sp.Peer, sp.Addr);
                 }
-                for (const topic of POOL_TOPICS) {
-                    try {
-                        const tp = await peerApi(n.api, "/pubsub/peers?arg=" + encodeTopic(topic));
-                        for (const member of tp.Strings || []) {
-                            edge(pid, member).topics[topic] = true;
-                        }
-                    } catch { /* pubsub off on that node */ }
-                }
+                POOL_TOPICS.forEach((topic, i) => {
+                    const tp = topicResults[i];
+                    for (const member of (tp && tp.Strings) || []) {
+                        edge(pid, member).topics[topic] = true;
+                    }
+                });
             } catch { /* node unreachable or CORS off; it stays a leaf */ }
         }));
     }
@@ -536,6 +648,24 @@ async function refreshTopology() {
     state.edges = edges;
     drawMesh();
 }
+
+function drawMeshLegend() {
+    const legend = el("mesh-legend");
+    if (!legend) return;
+    legend.innerHTML = Object.entries(TOPIC_COLORS)
+        .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
+        .join("") +
+        "<span><span class='swatch' style='background:#2a3038'></span>swarm link</span>";
+}
+
+// Pool Mesh placeholder: the gnostr logo sits in the canvas, dimmed, until
+// there is a graph to draw (first-ever load without a snapshot, or a mesh
+// walk that found nothing yet).
+const meshLogo = new Image();
+meshLogo.src = "gnostr.svg";
+meshLogo.onload = () => {
+    if (Object.keys(state.nodes).length < 2) drawMesh();
+};
 
 function drawMesh() {
     const cv = el("mesh-graph");
@@ -547,6 +677,18 @@ function drawMesh() {
     const ids = Object.keys(state.nodes);
     const cx = W / 2, cy = H / 2;
     const R = Math.min(W, H) / 2 - 46;
+    state.meshSpots = []; // clickable node positions for copy-to-clipboard
+
+    if (ids.length < 2) {
+        if (meshLogo.complete && meshLogo.naturalWidth) {
+            const s = Math.min(W, H) * 0.55;
+            ctx.globalAlpha = 0.22;
+            ctx.drawImage(meshLogo, cx - s / 2, cy - s / 2, s, s);
+            ctx.globalAlpha = 1;
+        }
+        drawMeshLegend();
+        return;
+    }
 
     // Circle layout; self sits in the circle like any other node.
     const pos = {};
@@ -629,11 +771,7 @@ function drawMesh() {
     });
 
     // Legend.
-    const legend = el("mesh-legend");
-    legend.innerHTML = Object.entries(TOPIC_COLORS)
-        .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
-        .join("") +
-        "<span><span class='swatch' style='background:#2a3038'></span>swarm link</span>";
+    drawMeshLegend();
 }
 
 // Click a peer node in the mesh graph to copy its full peer ID.
@@ -923,6 +1061,7 @@ function handleMempool(m) {
     if (VIEW !== "mempool") return;
     if (m.ts && m.ts <= mp.lastTs) return; // duplicate/stale feed message
     mp.lastTs = m.ts || 0;
+    state.lastMempool = m; // kept for the persisted snapshot
 
     el("mp-txs").textContent = m.size ?? "—";
     el("mp-bytes").textContent = humanBytes(m.bytes);
@@ -1096,6 +1235,12 @@ function poll(fn, ms) {
     tick();
     setInterval(tick, ms);
 }
+
+// Hydrate from the last saved snapshot so panels are not empty while the
+// first polls/heartbeats arrive, then keep the snapshot fresh.
+loadState();
+setInterval(saveState, 2000);
+window.addEventListener("beforeunload", saveState);
 
 if (VIEW === "local") {
     poll(refreshIdentity, 10000);
