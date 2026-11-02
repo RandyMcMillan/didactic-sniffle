@@ -32,6 +32,8 @@ header {
 }
 
 h1 { font-size: 18px; margin: 0; color: var(--accent); letter-spacing: 0.5px; }
+h1 .brand { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 8px; }
+h1 .logo { width: 22px; height: 22px; }
 
 nav { display: flex; gap: 4px; }
 
@@ -274,3 +276,10 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
 .msg-group.open .msg-group-head .fold::before { content: "▾"; }
 .msg-group-head .group-latest { margin-left: auto; color: var(--dim); font-size: 11px; }
 .msg-group .msg { border-top: 1px solid var(--border); border-bottom: none; }
+
+/* Whole-panel fold (network view: Swarm Peers collapses to give the Pool
+   Mesh graph the room). Same chevron idiom as the message groups. */
+.foldable-head { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 8px; }
+.foldable-head .fold { width: 14px; color: var(--dim); }
+.foldable-head .fold::before { content: "▾"; }
+.foldable-head.closed .fold::before { content: "▸"; }
