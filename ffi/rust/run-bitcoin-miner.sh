@@ -235,11 +235,24 @@ if ! bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 
     done
 fi
 
-bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner" >/dev/null 2>&1 || true
-ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getnewaddress)"
-HEIGHT="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount)"
-if [[ "$HEIGHT" -lt 101 ]]; then
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
+# Detect the network from the node itself (main, test, testnet4, signet,
+# regtest) instead of assuming regtest. Reported in every heartbeat so the
+# dashboard shows which chain the pool mines on.
+CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo | \
+    sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
+CHAIN="${CHAIN:-unknown}"
+echo "Bitcoin node chain: $CHAIN"
+
+# The block bootstrap (throwaway wallet + generatetoaddress to mature
+# coinbases) only makes sense on regtest — on any other chain there is
+# nothing to generate, so leave the node's wallet alone.
+if [[ "$CHAIN" == "regtest" ]]; then
+    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner" >/dev/null 2>&1 || true
+    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getnewaddress)"
+    HEIGHT="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount)"
+    if [[ "$HEIGHT" -lt 101 ]]; then
+        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
+    fi
 fi
 
 # --- IPFS nodes ------------------------------------------------------------
@@ -356,8 +369,8 @@ heartbeat() {
             [[ "$shares" =~ ^[0-9]+$ ]] || shares=0
             extra="$extra,\"shares\":$shares"
         fi
-        printf '{"type":"health","pool":"%s","peer":"%s","proto":"%s","ts":%s%s}' \
-            "$pool_id" "$peer_id" "$PROTO_ID" "$(date +%s)" "$extra" | \
+        printf '{"type":"health","pool":"%s","peer":"%s","proto":"%s","chain":"%s","ts":%s%s}' \
+            "$pool_id" "$peer_id" "$PROTO_ID" "$CHAIN" "$(date +%s)" "$extra" | \
             curl -sf -X POST -F file=@- \
                 "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$CONTROL_TOPIC_ENC" \
                 >/dev/null 2>&1 || true
