@@ -1365,6 +1365,38 @@ function drawMempool() {
     requestAnimationFrame(drawMempool);
 }
 
+// Mempool mini mode: when the Live Mempool card scrolls far enough that the
+// bubble canvas would slide under the pinned header, the canvas leaves the
+// flow (its slot keeps the space, so nothing jumps), shrinks to a slim strip
+// and fixes itself directly under the header while the header stays pinned.
+// Scrolling back up — or the card scrolling past — returns it to the flow.
+(function () {
+    const cv = el("mempool-canvas");
+    if (!cv) return; // not the mempool page
+    const slot = cv.parentElement;
+    const card = slot.closest(".mempool-live");
+    const h2 = card.querySelector("h2");
+    const main = document.querySelector("main");
+    const update = () => {
+        const h2b = h2.getBoundingClientRect().bottom;
+        const sr = slot.getBoundingClientRect();
+        const cardB = card.getBoundingClientRect().bottom;
+        const mini = sr.top < h2b - 1 && cardB > h2b + 10;
+        card.classList.toggle("mp-mini", mini);
+        if (mini) {
+            cv.style.top = h2b + "px";
+            cv.style.left = sr.left + "px";
+            cv.style.width = sr.width + "px";
+        } else {
+            cv.style.top = "";
+            cv.style.left = "";
+            cv.style.width = "";
+        }
+    };
+    main.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+})();
+
 // Click any .copyable element to copy its full text (peer IDs etc.).
 document.addEventListener("click", (ev) => {
     const t = ev.target.closest(".copyable");

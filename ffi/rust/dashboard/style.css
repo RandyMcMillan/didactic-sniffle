@@ -239,7 +239,23 @@ body[data-view="mempool"] .mempool-live h2 {
     margin: -16px -20px 12px;
     padding: 16px 20px 12px;
 }
-body[data-view="mempool"] #mempool-canvas { height: clamp(160px, 30vh, 340px); }
+/* The slot holds the canvas's full height in the flow, so toggling mini
+   mode never shifts the page. The canvas fills the slot normally; in mini
+   mode (class set by JS when the slot scrolls under the pinned header) it
+   leaves the flow, shrinks to a slim strip, and rides directly under the
+   header until the card scrolls past. drawMempool resyncs the buffer to
+   whatever CSS box the canvas currently has. */
+body[data-view="mempool"] .mp-canvas-slot { height: clamp(160px, 30vh, 340px); }
+body[data-view="mempool"] #mempool-canvas { height: 100%; }
+body[data-view="mempool"] .mp-mini #mempool-canvas {
+    position: fixed;
+    z-index: 2;
+    height: 80px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
 
 /* Peers & topics pages: a single card fills the viewport; the list scrolls
    inside the card, keeping the panel header on screen. */
