@@ -25,13 +25,21 @@ const POOL_TOPICS: [&str; 4] = [
 
 // Pool node config: GossipSub on, no public bootstrap, loopback swarm on an
 // ephemeral port, no DHT (peers are connected explicitly), mDNS on for LAN.
+// Version.AgentSuffix identifies pool nodes as kubo/<ver>/gnostr/pool/v1 on
+// /api/v0/id and libp2p identify. __AGENT_SUFFIX__ is substituted at startup.
 const POOL_CONFIG: &str = r#"{
     "Pubsub": { "Enabled": true, "Router": "gossipsub" },
     "Bootstrap": [],
     "Addresses": { "Swarm": ["/ip4/127.0.0.1/tcp/0"] },
     "Routing": { "Type": "none" },
-    "Discovery": { "MDNS": { "Enabled": true } }
+    "Discovery": { "MDNS": { "Enabled": true } },
+    "Version": { "AgentSuffix": "__AGENT_SUFFIX__" }
 }"#;
+
+// Agent suffix identifying pool nodes (kubo's Version.AgentSuffix knob —
+// the "kubo/" prefix stays because the transport still is kubo). Keep in
+// sync with gnostr_pool's AGENT_SUFFIX / the run script's PROTO_ID.
+const AGENT_SUFFIX: &str = "gnostr/pool/v1";
 
 fn main() {
     println!("kubo version: {}", gnostr_pool::version());
@@ -44,13 +52,21 @@ fn main() {
     });
 
     if !std::path::Path::new(&repo).join("config").exists() {
-        if let Err(e) = gnostr_pool::init_repo_with_config(&repo, POOL_CONFIG) {
+        if let Err(e) =
+            gnostr_pool::init_repo_with_config(&repo, &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX))
+        {
             eprintln!("init repo failed: {e}");
             return;
         }
         println!("initialized pool repo at {repo}");
     } else {
         println!("reusing repo at {repo}");
+        // Existing repos predate the suffix in POOL_CONFIG; apply it now so
+        // the agent identity is right regardless of when the repo was made.
+        match gnostr_pool::run_command(&repo, &format!("config Version.AgentSuffix {AGENT_SUFFIX}")) {
+            Ok(_) => {}
+            Err(e) => eprintln!("warning: could not set agent suffix: {e}"),
+        }
     }
 
     let node = match Node::start(&repo, true) {

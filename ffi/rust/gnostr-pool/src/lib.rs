@@ -41,6 +41,14 @@ pub const DEFAULT_TOPIC_PREFIX: &str = "gnostr-pool";
 /// Default topic version suffix.
 pub const DEFAULT_PROTOCOL_VERSION: &str = "v1";
 
+/// AgentVersion suffix identifying pool nodes on /api/v0/id and the libp2p
+/// identify protocol: kubo/0.43.1[/<commit>]/gnostr/pool/v1. This uses
+/// kubo's supported `Version.AgentSuffix` config knob — the "kubo/" prefix
+/// stays because the transport still is kubo (and kubo tooling keys on
+/// that prefix). Literal like the TOPIC_* consts: concat!() cannot compose
+/// consts on stable Rust; tests pin the version to DEFAULT_PROTOCOL_VERSION.
+pub const AGENT_SUFFIX: &str = "gnostr/pool/v1";
+
 /// The four pubsub topic families (plan §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TopicKind {
@@ -233,6 +241,9 @@ pub fn pool_repo_config_json() -> serde_json::Value {
         },
         "Routing": { "Type": "none" },
         "Discovery": { "MDNS": { "Enabled": true } },
+        // Identify pool nodes: AgentVersion becomes
+        // kubo/<ver>[/<commit>]/gnostr/pool/v1.
+        "Version": { "AgentSuffix": AGENT_SUFFIX },
         "Swarm": {
             "DisableNatPortMap": true,
             "Transports": {
@@ -451,6 +462,19 @@ mod tests {
         assert_eq!(cfg.topic(TopicKind::Templates), TOPIC_TEMPLATES);
         assert_eq!(cfg.topic(TopicKind::Blocks), TOPIC_BLOCKS);
         assert_eq!(cfg.topic(TopicKind::Control), TOPIC_CONTROL);
+    }
+
+    #[test]
+    fn agent_suffix_tracks_protocol_version() {
+        // AGENT_SUFFIX is a literal (concat! can't compose consts); pin it.
+        assert!(AGENT_SUFFIX.ends_with(DEFAULT_PROTOCOL_VERSION));
+        assert!(AGENT_SUFFIX.starts_with("gnostr/pool/"));
+        let cfg = pool_repo_config_json();
+        assert_eq!(
+            cfg["Version"]["AgentSuffix"].as_str(),
+            Some(AGENT_SUFFIX),
+            "pool repo config must carry the agent suffix"
+        );
     }
 
     #[test]

@@ -147,6 +147,12 @@ DASHBOARD_PORT=8199
 # heartbeat so the dashboard can detect which protocol the mesh speaks.
 PROTO_ID="gnostr-pool/v1"
 
+# AgentVersion suffix identifying pool nodes: they announce themselves as
+# kubo/<ver>[/<commit>]/gnostr/pool/v1 on /api/v0/id and libp2p identify.
+# Uses kubo's supported Version.AgentSuffix knob — the "kubo/" prefix stays
+# because the transport still is kubo (kubo tooling keys on that prefix).
+AGENT_SUFFIX="gnostr/pool/v1"
+
 PIDS=()
 PIDFILES=()
 CLAIMED_LOCKS=()
@@ -273,6 +279,8 @@ ipfs_node_init() {
     IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap '[]'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Routing.Type '"none"'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Discovery.MDNS.Enabled true
+    # Identify as a pool node on /api/v0/id and libp2p identify.
+    IPFS_PATH="$path" "$IPFS_BIN" config Version.AgentSuffix "$AGENT_SUFFIX"
     # Allow the dashboard page (origin http://127.0.0.1:8199) to query this
     # node's API cross-origin, so the network view can walk the mesh and
     # draw the real peer-to-peer topology.
@@ -678,6 +686,12 @@ if [[ "$IPFS_POOL" == "1" ]]; then
                 if [[ ! -x "$DASH_BIN" ]]; then
                     echo "warning: dashboard binary not built; skipping dashboard." >&2
                 else
+                    # Existing dashboard repos predate the suffix baked into
+                    # the example's init config; set it here when present.
+                    if [[ -f "$IPFS_HOME/dashboard/config" ]]; then
+                        IPFS_PATH="$IPFS_HOME/dashboard" "$IPFS_BIN" \
+                            config Version.AgentSuffix "$AGENT_SUFFIX" 2>/dev/null || true
+                    fi
                     POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
                     POOL_DASHBOARD_PORT="$DASHBOARD_PORT" \
                     "$DASH_BIN" >"$IPFS_HOME/dashboard.log" 2>&1 &
