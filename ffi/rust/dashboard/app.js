@@ -928,6 +928,12 @@ function closeMeshDetail() {
         }
     });
     window.addEventListener("resize", drawMesh);
+    // Redraw on ANY canvas box change — window resize, detail panel
+    // open/close, flex redistribution — so the buffer always matches the
+    // CSS size and the graph always respects the space it actually has.
+    if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => drawMesh()).observe(cv);
+    }
 })();
 
 // ---------------------------------------------------------------------------
