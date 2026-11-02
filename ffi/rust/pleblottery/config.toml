@@ -23,9 +23,16 @@ cert_validity = 3600
 # Idle connection timeout, in seconds.
 inactivity_limit = 3600
 
-# Bitcoin address that receives the block reward.
-# Example (regtest/testnet): tb1q...
-coinbase_output_address = "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82"
+# Bitcoin network the pool mines on: main, test, testnet4, signet or
+# regtest. When set, the coinbase output address below is validated against
+# it at load time, and pool_server warns when the connected bitcoind reports
+# a different chain (getblockchaininfo). Comment out to skip validation.
+network = "regtest"
+
+# Bitcoin address that receives the block reward. Must match the network
+# declared above: bc1.../1.../3... on main, tb1.../m.../2... on
+# test/testnet4/signet, bcrt1... on regtest.
+coinbase_output_address = "bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl"
 
 # Short tag embedded in the coinbase transaction. Max 8 characters.
 coinbase_tag = "username"
