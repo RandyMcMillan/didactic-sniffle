@@ -132,6 +132,18 @@ async fn collect(api: &str, state: &SharedStateHandle) -> Result<(), String> {
     Err("pubsub/sub stream ended".to_string())
 }
 
+/// Extracts and decodes the payload of a pubsub/sub NDJSON message. Kubo
+/// encodes payloads as multibase base64url ("u" prefix).
+pub fn decode_pubsub_payload(message: &serde_json::Value) -> Result<Vec<u8>, String> {
+    let data = message
+        .get("data")
+        .and_then(|d| d.as_str())
+        .ok_or("pubsub message has no data")?;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(data.strip_prefix('u').unwrap_or(data))
+        .map_err(|e| format!("pubsub data: {e}"))
+}
+
 /// Handles one NDJSON line from the pubsub subscription.
 async fn handle_message(
     api: &str,
@@ -141,13 +153,7 @@ async fn handle_message(
 ) -> Result<(), String> {
     let message: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| format!("pubsub message: {e}"))?;
-    let data = message
-        .get("data")
-        .and_then(|d| d.as_str())
-        .ok_or("pubsub message has no data")?;
-    let payload = base64::engine::general_purpose::STANDARD
-        .decode(data)
-        .map_err(|e| format!("pubsub data: {e}"))?;
+    let payload = decode_pubsub_payload(&message)?;
     let Some(announcement) = parse_share_announcement(&payload) else {
         return Err("not a share announcement".to_string());
     };
@@ -216,13 +222,20 @@ async fn fetch_and_append(
         s.share_dag_len
     };
     // println as well as tracing: pool_server's log only shows println output.
+    // Regtest share difficulties are far below 1, so use scientific notation
+    // for small values.
+    let difficulty = if announcement.share_difficulty < 0.01 {
+        format!("{:.2e}", announcement.share_difficulty)
+    } else {
+        format!("{:.2}", announcement.share_difficulty)
+    };
     println!(
-        "⛓️ share DAG: #{len} from {} (difficulty {:.2}) chained at {tip}",
-        announcement.miner_id, announcement.share_difficulty
+        "⛓️ share DAG: #{len} from {} (difficulty {difficulty}) chained at {tip}",
+        announcement.miner_id
     );
     info!(
-        "share DAG: #{} from {} (difficulty {:.2}) chained at {}",
-        len, announcement.miner_id, announcement.share_difficulty, tip
+        "share DAG: #{} from {} (difficulty {}) chained at {}",
+        len, announcement.miner_id, difficulty, tip
     );
     Ok(())
 }
@@ -276,5 +289,19 @@ mod tests {
             encode_topic("gnostr-pool/shares/v1"),
             "uZ25vc3RyLXBvb2wvc2hhcmVzL3Yx"
         );
+    }
+
+    #[test]
+    fn decodes_a_kubo_pubsub_payload() {
+        // Kubo's pubsub/sub NDJSON wraps the payload in multibase base64url.
+        let inner = br#"{"type":"share","cid":"bafy-share","miner_id":"miner-1","share_difficulty":2.5,"ts":1762000000}"#;
+        let encoded = format!(
+            "u{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(inner)
+        );
+        let line = serde_json::json!({"from": "12D3KooWPeer", "data": encoded});
+        let payload = decode_pubsub_payload(&line).unwrap();
+        assert_eq!(payload, inner);
+        assert!(parse_share_announcement(&payload).is_some());
     }
 }
