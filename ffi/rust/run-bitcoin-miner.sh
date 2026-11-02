@@ -8,6 +8,14 @@ CONF="$ROOT/bitcoin.conf"
 DATADIR="$ROOT/data"
 LOG="$ROOT/pool_server.log"
 
+# Main node network/ports — passed to bitcoind explicitly on the command
+# line (a conf could be edited; the CLI wins and is visible in ps). The conf
+# may still override via port=/rpcport=.
+BTC_P2P_PORT="$(sed -n 's/^port=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
+BTC_P2P_PORT="${BTC_P2P_PORT:-18444}"
+BTC_RPC_PORT="$(sed -n 's/^rpcport=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
+BTC_RPC_PORT="${BTC_RPC_PORT:-18443}"
+
 # --- args ------------------------------------------------------------------
 
 POOLS=1
@@ -264,7 +272,11 @@ trap cleanup EXIT INT TERM
 
 if ! bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1; then
     mkdir -p "$DATADIR"
-    bitcoind -conf="$CONF" -datadir="$DATADIR" -daemon
+    # Network, datadir and ports all explicit on the command line (CLI wins
+    # over the conf) so the node can never boot onto the wrong chain/ports.
+    bitcoind -regtest -datadir="$DATADIR" -conf="$CONF" \
+        -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" -daemon
+    echo "bitcoind launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
     for _ in $(seq 1 30); do
         if bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1; then
             break
@@ -935,8 +947,7 @@ fi
 # on a fresh chain; connecting it right after boot — before it has any
 # work of its own — syncs it onto the main chain, and pool-found blocks
 # (SubmitSolution -> TP -> its bitcoind) then propagate to the main node.
-BTC_P2P_PORT="$(sed -n 's/^port=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
-BTC_P2P_PORT="${BTC_P2P_PORT:-18444}"
+# BTC_P2P_PORT was resolved at the top of the script.
 TP_SV2_PORT="$(sed -n 's/.*Template Provider running at 127.0.0.1:\([0-9]*\).*/\1/p' "$LOG" | head -1)"
 if [[ -n "$TP_SV2_PORT" ]]; then
     TP_DIR="$ROOT/pleblottery/template-provider/.bitcoin-$TP_SV2_PORT"
