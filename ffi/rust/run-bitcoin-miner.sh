@@ -17,6 +17,7 @@ GAPS_SPEC=""
 MINERS_TOTAL=1
 NONCE_START=0
 NO_MINE=0
+TX_SPAM=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -36,6 +37,10 @@ while [[ $# -gt 0 ]]; do
             MINERS_TOTAL="${2:?--miners requires an integer}"
             shift 2
             ;;
+        --tx-spam)
+            TX_SPAM="${2:?--tx-spam requires seconds between transactions}"
+            shift 2
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -46,7 +51,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -62,6 +67,13 @@ fi
 if [[ "${NONCE_START_GIVEN:-0}" == "1" ]] &&
     { ! [[ "$NONCE_START" =~ ^[0-9]+$ ]] || [[ "$NONCE_START" -ge 4294967296 ]]; }; then
     echo "--nonce-start must be an integer between 0 and 2^32-1" >&2
+    exit 1
+fi
+# Decimal seconds allowed (e.g. 0.2) — on regtest the pool mines several
+# blocks per second, so sub-second intervals are what actually builds a
+# visible mempool backlog. 0 (the default) disables the filler.
+if [[ "$TX_SPAM" != "0" ]] && ! [[ "$TX_SPAM" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "--tx-spam must be a positive number of seconds" >&2
     exit 1
 fi
 
@@ -115,6 +127,12 @@ fi
 #   --nonce-start K        override the derived nonce_start (useful when the
 #                          claimed mesh index does not match the partition
 #                          slot you want this miner to fill).
+#
+# Demo traffic:
+#   --tx-spam SECS         (regtest only) self-send 0.001 BTC from the miner
+#                          wallet to a fresh address every SECS seconds, so
+#                          pool templates carry real transactions. Sub-second
+#                          values (e.g. 0.2) build a visible mempool backlog.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -266,6 +284,25 @@ if [[ "$CHAIN" == "regtest" ]]; then
     elif [[ -z "$ADDR" ]]; then
         echo "warning: no regtest wallet available; skipping block bootstrap" >&2
     fi
+fi
+
+# Optional mempool filler (--tx-spam N): self-send 0.001 BTC to a fresh
+# wallet address every N seconds so pool templates carry real transactions
+# and fee revenue. Regtest-only; self-sends keep the wallet funded (only
+# fees are burned). Note the pool mines several regtest blocks per second,
+# so the mempool drains almost instantly unless N is sub-second.
+if [[ "$TX_SPAM" != "0" && "$CHAIN" == "regtest" ]]; then
+    (
+        while true; do
+            A="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet=miner \
+                getnewaddress 2>/dev/null)" && \
+                bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet=miner \
+                    sendtoaddress "$A" 0.001 >/dev/null 2>&1 || true
+            sleep "$TX_SPAM"
+        done
+    ) &
+    PIDS+=($!)
+    echo "mempool filler: self-sending 0.001 BTC every ${TX_SPAM}s"
 fi
 
 # --- IPFS nodes ------------------------------------------------------------
