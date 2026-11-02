@@ -247,11 +247,17 @@ echo "Bitcoin node chain: $CHAIN"
 # coinbases) only makes sense on regtest — on any other chain there is
 # nothing to generate, so leave the node's wallet alone.
 if [[ "$CHAIN" == "regtest" ]]; then
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner" >/dev/null 2>&1 || true
-    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getnewaddress)"
+    # The wallet survives bitcoind restarts on disk: create it the first
+    # time, load it on later runs. If neither works, skip the bootstrap
+    # instead of dying — mining still works, just without fresh blocks.
+    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner" >/dev/null 2>&1 || \
+        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" loadwallet "miner" >/dev/null 2>&1 || true
+    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getnewaddress 2>/dev/null || true)"
     HEIGHT="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount)"
-    if [[ "$HEIGHT" -lt 101 ]]; then
+    if [[ -n "$ADDR" ]] && [[ "$HEIGHT" -lt 101 ]]; then
         bitcoin-cli -conf="$CONF" -datadir="$DATADIR" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
+    elif [[ -z "$ADDR" ]]; then
+        echo "warning: no regtest wallet available; skipping block bootstrap" >&2
     fi
 fi
 
