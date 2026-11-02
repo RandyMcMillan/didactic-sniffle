@@ -302,8 +302,12 @@ async function refreshTopics() {
         ul.innerHTML = "";
         topics.forEach((t) => {
             const li = document.createElement("li");
-            li.textContent = t;
-            li.style.color = TOPIC_COLORS[t] || "";
+            const a = document.createElement("a");
+            a.href = "topics.html?topic=" + encodeURIComponent(t);
+            a.textContent = t;
+            a.style.color = TOPIC_COLORS[t] || "";
+            a.title = "open in Topic Mesh";
+            li.appendChild(a);
             ul.appendChild(li);
         });
     } catch {
@@ -389,6 +393,10 @@ function renderPeers() {
 async function refreshTopicMesh() {
     const box = el("topic-mesh");
     box.innerHTML = "";
+    // Deep-link target: topics.html?topic=gnostr-pool/blocks/v1 highlights
+    // that row and scrolls it into view once.
+    const focusTopic = new URLSearchParams(location.search).get("topic");
+    let focused = false;
     for (const topic of POOL_TOPICS) {
         let peers = [];
         try {
@@ -398,7 +406,8 @@ async function refreshTopicMesh() {
         state.topicPeers[topic] = peers;
 
         const row = document.createElement("div");
-        row.className = "topic-row";
+        row.className = "topic-row" + (topic === focusTopic ? " topic-focus" : "");
+        row.dataset.topic = topic;
         const color = TOPIC_COLORS[topic] || "#7d8794";
         row.innerHTML =
             "<div class='topic-name' style='color:" + color + "'>" + topic + "</div>" +
@@ -408,6 +417,10 @@ async function refreshTopicMesh() {
                 : "<span class='p'>no peers</span>") +
             "</div>";
         box.appendChild(row);
+        if (topic === focusTopic && !focused) {
+            focused = true;
+            row.scrollIntoView({ block: "center" });
+        }
     }
     drawMesh();
 }
@@ -612,16 +625,6 @@ function drawMesh() {
         ctx.textAlign = "center";
         ctx.fillText(label, p.x, p.y - 16);
 
-        // BFT clock status dot (from heartbeats): green synced, yellow
-        // slewing, red unreliable, gray unknown.
-        const clk = state.clocks[id];
-        if (clk) {
-            const dot = { synced: "#00e676", slewing: "#ffd740", unreliable: "#ff5252" }[clk.status] || "#8b949e";
-            ctx.fillStyle = dot;
-            ctx.beginPath();
-            ctx.arc(p.x + ctx.measureText(label).width / 2 + 8, p.y - 20, 4, 0, 2 * Math.PI);
-            ctx.fill();
-        }
         state.meshSpots.push({ id, x: p.x, y: p.y });
     });
 

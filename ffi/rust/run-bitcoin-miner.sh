@@ -146,14 +146,16 @@ fi
 #                          wallet to a fresh address every SECS seconds, so
 #                          pool templates carry real transactions. Sub-second
 #                          values (e.g. 0.2) build a visible mempool backlog.
-#   --gui                  also launch a Bitcoin Qt node (bitcoin-gui-qml
-#                          build by default; override with BITCOIN_QT_BIN)
-#                          pre-wired to join this regtest network via
-#                          bitcoin-qt-node.conf. Pool rewards are paid to a
-#                          fresh address from the GUI's own "miner" wallet so
-#                          they show up in the window. Part of the run: it
-#                          shuts down when this script exits, like the
-#                          dashboard.
+#   --gui                  the regtest node itself runs as the Bitcoin Qt GUI
+#                          (bitcoin-gui-qml build by default; override with
+#                          BITCOIN_QT_BIN) instead of headless bitcoind, on
+#                          this repo's datadir (ffi/rust/data) — the GUI shows
+#                          the same chain, mempool and "miner" wallet the pool
+#                          mines into, and pool rewards land in that wallet.
+#                          If a headless bitcoind already holds the datadir,
+#                          the script stops it and relaunches it as the GUI.
+#                          Part of the run: it shuts down when this script
+#                          exits, like the dashboard.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -267,22 +269,69 @@ cleanup() {
     done
     [[ -n "${GENERATED_CONF:-}" ]] && rm -f "$GENERATED_CONF"
     [[ -n "${POOL_GENERATED_CONF:-}" ]] && rm -f "$POOL_GENERATED_CONF"
+    [[ -n "${TP_ADDR_FILE:-}" ]] && rm -f "$TP_ADDR_FILE"
 }
 trap cleanup EXIT INT TERM
 
-if ! bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1; then
-    mkdir -p "$DATADIR"
-    # Network, datadir and ports all explicit on the command line (CLI wins
-    # over the conf) so the node can never boot onto the wrong chain/ports.
-    bitcoind -regtest -datadir="$DATADIR" -conf="$CONF" \
-        -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" -daemon
-    echo "bitcoind launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
-    for _ in $(seq 1 30); do
-        if bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1; then
-            break
-        fi
+# The chain node: headless bitcoind, or bitcoin-qt when --gui is given. Both
+# serve the same RPC on $BTC_RPC_PORT, so everything below (wallet bootstrap,
+# tx-spam, mempool feed, pool) is identical either way. Network, datadir and
+# ports are always explicit on the command line (CLI wins over the conf) so
+# the node can never boot onto the wrong chain/ports/datadir.
+QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
+if [[ "$GUI" == "1" && ! -x "$QT_BIN" ]]; then
+    echo "warning: bitcoin-qt not found at $QT_BIN" >&2
+    echo "         set BITCOIN_QT_BIN to your build's bitcoin-qt path; running headless." >&2
+    GUI=0
+fi
+
+launch_node() {
+    if [[ "$GUI" == "1" ]]; then
+        "$QT_BIN" -regtest -datadir="$DATADIR" -conf="$CONF" \
+            -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" \
+            >"$ROOT/qt-node.log" 2>&1 &
+        PIDS+=($!)
+        echo "bitcoin-qt launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
+    else
+        bitcoind -regtest -datadir="$DATADIR" -conf="$CONF" \
+            -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" -daemon
+        echo "bitcoind launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
+    fi
+}
+
+node_rpc_up() {
+    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1
+}
+
+wait_for_node() {
+    for _ in $(seq 1 90); do
+        node_rpc_up && return 0
         sleep 1
     done
+    return 1
+}
+
+# Is the running node our GUI (bitcoin-qt on this datadir) or a headless
+# bitcoind? Match on the datadir arg so a GUI on some other datadir doesn't
+# count.
+gui_owns_datadir() {
+    pgrep -f "bitcoin-qt.*-datadir=$DATADIR" >/dev/null 2>&1
+}
+
+if ! node_rpc_up; then
+    mkdir -p "$DATADIR"
+    launch_node
+    wait_for_node || echo "warning: node RPC did not come up in 90s" >&2
+elif [[ "$GUI" == "1" ]] && ! gui_owns_datadir; then
+    # A headless bitcoind holds the datadir; swap it for the GUI so the GUI
+    # shows the pool's chain and wallet (two processes can never share one
+    # datadir, and the user asked for the GUI on ffi/rust/data).
+    echo "headless bitcoind is running on $DATADIR — restarting it as the GUI node..."
+    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
+    for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
+    while pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1; do sleep 1; done
+    launch_node
+    wait_for_node || echo "warning: GUI node RPC did not come up in 90s" >&2
 fi
 
 # Detect the network from the node itself (main, test, testnet4, signet,
@@ -293,16 +342,56 @@ CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo | \
 CHAIN="${CHAIN:-unknown}"
 echo "Bitcoin node chain: $CHAIN"
 
-# The block bootstrap (throwaway wallet + generatetoaddress to mature
+# The block bootstrap (deterministic HD wallet + generatetoaddress to mature
 # coinbases) only makes sense on regtest — on any other chain there is
 # nothing to generate, so leave the node's wallet alone.
+#
+# The wallet is deterministic: the well-known BIP39 test mnemonic
+#   abandon abandon abandon abandon abandon abandon abandon abandon
+#   abandon abandon abandon abandon abandon abandon abandon abandon
+#   abandon abandon abandon abandon abandon abandon abandon art
+# BIP32 root key below, BIP44 account m/44'/1'/0'. Hardcoded so every run on
+# every machine pays the same keys — demo/test only, never real funds.
+HD_WALLET="miner-hd"
+HD_ROOT_XPRV="tprv8hJX9z3mbffPbh5VZC3GpSP7sDdY7c7NDP4UbPVzph1wbPMMzPxaDbqGF8WxszWdyJFGGamtL4ZFJmcNcw9BiKz7igFuDzh2RM41u5prwUq"
+
+# hd_desc <body>: resolve the descriptor checksum through the node.
+hd_desc() {
+    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getdescriptorinfo "$1" 2>/dev/null | \
+        sed -n 's/.*"descriptor": *"\([^"]*\)".*/\1/p'
+}
+
 if [[ "$CHAIN" == "regtest" ]]; then
-    # The wallet survives bitcoind restarts on disk: create it the first
-    # time, load it on later runs. If neither works, skip the bootstrap
-    # instead of dying — mining still works, just without fresh blocks.
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" createwallet "miner" >/dev/null 2>&1 || \
-        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" loadwallet "miner" >/dev/null 2>&1 || true
-    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getnewaddress 2>/dev/null || true)"
+    # Create the descriptor wallet the first time, load it on later runs.
+    # If neither works, skip the bootstrap instead of dying — mining still
+    # works, just without fresh blocks.
+    if bitcoin-cli -conf="$CONF" -datadir="$DATADIR" \
+        createwallet "$HD_WALLET" false false "" false true true >/dev/null 2>&1; then
+        # Fresh wallet: import the BIP44 receive/change chains as active
+        # descriptors, legacy pkh (the m/n… test-vector addresses) and
+        # bech32 wpkh (the bcrt1… pool payout addresses). timestamp 0
+        # rescans the chain so existing coinbases to these keys are found.
+        D1="$(hd_desc "pkh($HD_ROOT_XPRV/44h/1h/0h/0/*)")"
+        D2="$(hd_desc "pkh($HD_ROOT_XPRV/44h/1h/0h/1/*)")"
+        D3="$(hd_desc "wpkh($HD_ROOT_XPRV/44h/1h/0h/0/*)")"
+        D4="$(hd_desc "wpkh($HD_ROOT_XPRV/44h/1h/0h/1/*)")"
+        if [[ -n "$D1" && -n "$D2" && -n "$D3" && -n "$D4" ]]; then
+            bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+                importdescriptors '[
+                  {"desc":"'"$D1"'","timestamp":0,"active":true,"internal":false,"range":[0,999]},
+                  {"desc":"'"$D2"'","timestamp":0,"active":true,"internal":true,"range":[0,999]},
+                  {"desc":"'"$D3"'","timestamp":0,"active":true,"internal":false,"range":[0,999]},
+                  {"desc":"'"$D4"'","timestamp":0,"active":true,"internal":true,"range":[0,999]}
+                ]' >/dev/null 2>&1 || true
+            echo "deterministic HD wallet '$HD_WALLET' created from hardcoded BIP39 test mnemonic"
+        else
+            echo "warning: getdescriptorinfo failed; HD descriptors not imported" >&2
+        fi
+    else
+        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" loadwallet "$HD_WALLET" >/dev/null 2>&1 || true
+    fi
+    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+        getnewaddress "" bech32 2>/dev/null || true)"
     HEIGHT="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount)"
     if [[ -n "$ADDR" ]] && [[ "$HEIGHT" -lt 101 ]]; then
         bitcoin-cli -conf="$CONF" -datadir="$DATADIR" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
@@ -329,67 +418,15 @@ fi
 if [[ "$TX_SPAM" != "0" && "$CHAIN" == "regtest" ]]; then
     (
         while true; do
-            A="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet=miner \
+            A="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
                 getnewaddress 2>/dev/null)" && \
-                bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet=miner \
+                bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
                     sendtoaddress "$A" 0.001 >/dev/null 2>&1 || true
             sleep "$TX_SPAM"
         done
     ) &
     PIDS+=($!)
     echo "mempool filler: self-sending 0.001 BTC every ${TX_SPAM}s"
-fi
-
-# --gui: launch a Bitcoin Qt node pre-wired to join this regtest network
-# (bitcoin-qt-node.conf: own datadir/ports, addnode to the pool node).
-# Tracked like the dashboard: it shuts down when this script exits (its
-# datadir and wallet persist on disk for the next run). Override the binary
-# with BITCOIN_QT_BIN=/path/to/bitcoin-qt.
-if [[ "$GUI" == "1" ]]; then
-    QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
-    QT_CONF="$ROOT/bitcoin-qt-node.conf"
-    # The datadir is passed explicitly (not only via the conf) so the GUI can
-    # never fall back to the default ~/Library/Application Support/Bitcoin.
-    QT_DATADIR="${BITCOIN_QT_DATADIR:-$HOME/Library/Application Support/Bitcoin2}"
-    QT_PAYOUT_ADDR=""
-    if [[ ! -x "$QT_BIN" ]]; then
-        echo "warning: bitcoin-qt not found at $QT_BIN" >&2
-        echo "         set BITCOIN_QT_BIN to your build's bitcoin-qt path." >&2
-    else
-        if port_in_use 18543; then
-            echo "Qt node RPC port 18543 already in use — attaching to the running GUI."
-        else
-            "$QT_BIN" -datadir="$QT_DATADIR" -conf="$QT_CONF" \
-                >"$ROOT/qt-node.log" 2>&1 &
-            PIDS+=($!)
-            echo "Qt node launching: $QT_BIN"
-            echo "  datadir: $QT_DATADIR (explicit, overrides any default)"
-        fi
-        # Pay pool rewards to a fresh address from a "miner" wallet in the
-        # Qt node's own datadir, so they show up in the GUI. A wallet dir
-        # can only be loaded by one node, so the GUI cannot share the main
-        # node's miner wallet — it gets its own.
-        for _ in $(seq 1 90); do
-            bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
-                getblockchaininfo >/dev/null 2>&1 && break
-            sleep 1
-        done
-        if bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1; then
-            bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
-                createwallet "miner" >/dev/null 2>&1 || \
-                bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
-                    loadwallet "miner" >/dev/null 2>&1 || true
-            QT_PAYOUT_ADDR="$(bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
-                -rpcwallet=miner getnewaddress 2>/dev/null || true)"
-            if [[ -n "$QT_PAYOUT_ADDR" ]]; then
-                echo "Qt miner wallet loaded; pool payout address: $QT_PAYOUT_ADDR"
-            else
-                echo "warning: could not get a Qt wallet address; pool pays the main node's wallet." >&2
-            fi
-        else
-            echo "warning: Qt node RPC did not come up; pool pays the main node's wallet." >&2
-        fi
-    fi
 fi
 
 # --- IPFS nodes ------------------------------------------------------------
@@ -928,31 +965,38 @@ if [[ "${IPFS_MESH_ONLY:-0}" == "1" ]]; then
 fi
 
 : > "$LOG"
+# The pool binds a fixed sv2 port and every run truncates the same log; a
+# second pool_server races the first for the port (the loser spawns a stray
+# TP bitcoind mining a private chain) and clobbers the log the peering step
+# below depends on. Refuse to start a duplicate.
+if netstat -an -p tcp 2>/dev/null | grep LISTEN | grep -qE "[.*]\\.${POOL_PORT}\\s"; then
+    echo "error: a pool_server is already listening on $POOL_ADDR." >&2
+    echo "       stop it first: pkill -f 'examples/pool_server'" >&2
+    exit 1
+fi
+TP_ADDR_FILE="$ROOT/.tp-address.$$"
+rm -f "$TP_ADDR_FILE"
 cd "$ROOT/pleblottery"
 # The pool collects gossiped shares into the share DAG through the first
 # pool node's Kubo RPC (Phase 1 of GNOSTR_POOL_PLAN.md).
-pool_env=()
+pool_env=("PLEBLOTTERY_TP_ADDR_FILE=$TP_ADDR_FILE")
 if [[ "${IPFS_POOL}" == "1" && -n "${NODE_PORTS[0]:-}" ]]; then
     pool_env+=("PLEBLOTTERY_IPFS_API=127.0.0.1:${NODE_PORTS[0]}")
 fi
-# On regtest the pool pays block rewards to a wallet the user can watch:
-# with --gui, a fresh address from the Qt node's own miner wallet; otherwise
-# the main node's miner wallet (ADDR was generated at boot above). Inject it
-# via a generated copy of the config so the committed config.toml stays
-# untouched. On other networks both are empty and the pool uses config.toml
-# as-is.
+# On regtest the pool pays block rewards to the "miner" wallet of the chain
+# node started above (ADDR was generated at boot) — with --gui that node IS
+# the bitcoin-qt window, so rewards show up in the GUI's miner wallet.
+# Injected via a generated copy of the config so the committed config.toml
+# stays untouched. On other networks ADDR is empty and the pool uses
+# config.toml as-is.
 POOL_CONF="$ROOT/pleblottery/config.toml"
-PAYOUT_ADDR="${QT_PAYOUT_ADDR:-${ADDR:-}}"
+PAYOUT_ADDR="${ADDR:-}"
 if [[ -n "$PAYOUT_ADDR" ]]; then
     POOL_GENERATED_CONF="$ROOT/pleblottery/.generated-pool-config.$$.toml"
     sed "s|^coinbase_output_address = \".*\"|coinbase_output_address = \"$PAYOUT_ADDR\"|" \
         "$POOL_CONF" > "$POOL_GENERATED_CONF"
     pool_env+=("PLEBLOTTERY_CONFIG=$POOL_GENERATED_CONF")
-    if [[ -n "${QT_PAYOUT_ADDR:-}" ]]; then
-        echo "Pool pays the Qt node's miner wallet: $PAYOUT_ADDR"
-    else
-        echo "Pool pays regtest wallet: $PAYOUT_ADDR"
-    fi
+    echo "Pool pays regtest miner wallet: $PAYOUT_ADDR"
 fi
 env ${pool_env[@]+"${pool_env[@]}"} cargo run --example pool_server >"$LOG" 2>&1 &
 POOL_PID=$!
@@ -982,29 +1026,55 @@ fi
 # on a fresh chain; connecting it right after boot — before it has any
 # work of its own — syncs it onto the main chain, and pool-found blocks
 # (SubmitSolution -> TP -> its bitcoind) then propagate to the main node.
-# BTC_P2P_PORT was resolved at the top of the script.
-TP_SV2_PORT="$(sed -n 's/.*Template Provider running at 127.0.0.1:\([0-9]*\).*/\1/p' "$LOG" | head -1)"
-if [[ -n "$TP_SV2_PORT" ]]; then
-    TP_DIR="$ROOT/pleblottery/template-provider/.bitcoin-$TP_SV2_PORT"
-    TP_RPC_PORT=$((TP_SV2_PORT + 1))
-    for _ in $(seq 1 30); do [[ -f "$TP_DIR/regtest/.cookie" ]] && break; sleep 1; done
-    if [[ -f "$TP_DIR/regtest/.cookie" ]] && \
-        bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
-            addnode "127.0.0.1:$BTC_P2P_PORT" add 2>/dev/null; then
-        echo "TP bitcoind peered with main node — pool blocks land on the main chain."
-        # Wait until the TP has synced the main chain so the miner starts
-        # on the real tip instead of a stale private chain (best effort).
-        TARGET="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null || echo 0)"
-        for _ in $(seq 1 60); do
-            H="$(bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
-                getblockcount 2>/dev/null || echo 0)"
-            [[ "$H" =~ ^[0-9]+$ ]] && [[ "$H" -ge "${TARGET:-0}" ]] && break
-            sleep 1
+# The TP address comes from a file written by pool_server (grepping the
+# shared, truncated log raced with overlapping runs). On regtest an
+# unpeered TP means the pool mines a void private fork — fatal, not a
+# warning. BTC_P2P_PORT was resolved at the top of the script.
+TP_SV2_PORT=""
+for _ in $(seq 1 60); do [[ -s "$TP_ADDR_FILE" ]] && break; sleep 1; done
+TP_SV2_PORT="$(sed -n 's/.*:\([0-9]*\)$/\1/p' "$TP_ADDR_FILE" 2>/dev/null)"
+if [[ -z "$TP_SV2_PORT" ]]; then
+    echo "error: pool_server did not report its Template Provider address." >&2
+    exit 1
+fi
+TP_DIR="$ROOT/pleblottery/template-provider/.bitcoin-$TP_SV2_PORT"
+TP_RPC_PORT=$((TP_SV2_PORT + 1))
+for _ in $(seq 1 30); do [[ -f "$TP_DIR/regtest/.cookie" ]] && break; sleep 1; done
+TP_PEERED=0
+if [[ -f "$TP_DIR/regtest/.cookie" ]] && \
+    bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+        addnode "127.0.0.1:$BTC_P2P_PORT" add 2>/dev/null; then
+    echo "TP bitcoind peered with main node — pool blocks land on the main chain."
+    # Wait until the TP has synced the main chain so the miner starts
+    # on the real tip instead of a stale private chain.
+    TARGET="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null || echo 0)"
+    for _ in $(seq 1 120); do
+        H="$(bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+            getblockcount 2>/dev/null || echo 0)"
+        [[ "$H" =~ ^[0-9]+$ ]] && [[ "$H" -ge "${TARGET:-0}" ]] && break
+        sleep 1
+    done
+    if [[ "${H:-0}" -ge "${TARGET:-0}" ]]; then
+        TP_PEERED=1
+        # Mempool txs created before the peering never relay on their own
+        # (Bitcoin does not sync mempools on connect); replay them into the
+        # TP node so pool templates include them and mining drains them.
+        REPLAYED=0
+        for TXID in $(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getrawmempool 2>/dev/null | \
+            sed -n 's/.*"\([0-9a-f]\{64\}\)".*/\1/p'); do
+            RAW="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" \
+                getrawtransaction "$TXID" 2>/dev/null)" && \
+                bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+                    sendrawtransaction "$RAW" >/dev/null 2>&1 && REPLAYED=$((REPLAYED + 1)) || true
         done
-    else
-        echo "warning: could not peer TP bitcoind with the main node;" >&2
-        echo "         pool-mined blocks will not reach the miner wallet's chain." >&2
+        [[ "$REPLAYED" -gt 0 ]] && \
+            echo "replayed $REPLAYED pre-existing mempool tx(s) into the TP node."
     fi
+fi
+if [[ "$TP_PEERED" != "1" && "$CHAIN" == "regtest" ]]; then
+    echo "error: could not peer/sync TP bitcoind with the main node —" >&2
+    echo "       pool-mined blocks would land on a private fork. Aborting." >&2
+    exit 1
 fi
 
 echo "Pool is live. Starting miner (Ctrl-C to stop)..."

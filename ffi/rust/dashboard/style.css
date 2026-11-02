@@ -249,6 +249,8 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
 .role-icon { display: inline-block; vertical-align: -2px; margin-right: 5px; }
 .role-icon.pool { color: #00b0ff; }
 .role-icon.miner { color: #00e676; }
+/* Deep-linked topic row (topics.html?topic=...) gets a persistent outline. */
+.topic-row.topic-focus { outline: 1px solid var(--accent2); outline-offset: 2px; border-radius: 4px; }
 .feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
 .msg-group-head {
     display: flex;

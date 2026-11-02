@@ -137,6 +137,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 1. Start the upstream SV2 Template Provider server dynamically (None = auto-assign port)
     let (_tp, tp_address) = start_template_provider(None);
     println!("📦 Upstream SV2 Template Provider running at {}", tp_address);
+    // Hand the TP address to the launcher script through a file: grepping it
+    // out of the log races with log truncation when runs overlap.
+    if let Ok(path) = std::env::var("PLEBLOTTERY_TP_ADDR_FILE") {
+        if let Err(e) = std::fs::write(&path, tp_address.to_string()) {
+            eprintln!("⚠️ could not write TP address file {path}: {e}");
+        }
+    }
 
     // 2. Load config (PLEBLOTTERY_CONFIG overrides the path; the run script
     // points it at a generated copy that pays the node's own regtest wallet)
