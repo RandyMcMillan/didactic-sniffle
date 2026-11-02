@@ -1,3 +1,5 @@
+pub mod bft_time;
+
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;
 use std::slice;

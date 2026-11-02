@@ -184,3 +184,9 @@ td.empty { color: var(--dim); }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* BFT clock status badge (miners panel + mesh graph) */
+.clock-ok { color: var(--accent); }
+.clock-slew { color: #ffd740; }
+.clock-bad { color: #ff5252; }
+.clock-none { color: var(--dim); }

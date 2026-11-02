@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Local Miner — gnostr-pool</title>
-    <link rel="stylesheet" href="style.css?v=6">
+    <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body data-view="local">
     <header>
@@ -22,10 +22,10 @@
             <h2>Pool Miners <span id="miner-count" class="badge">0</span></h2>
             <table class="miner-table">
                 <thead>
-                    <tr><th>Miner</th><th>Peer</th><th>Nonce Window</th><th>Shares</th><th>Last Seen</th></tr>
+                    <tr><th>Miner</th><th>Peer</th><th>Nonce Window</th><th>Shares</th><th>Clock</th><th>Last Seen</th></tr>
                 </thead>
                 <tbody id="miner-table-body">
-                    <tr><td colspan="5" class="empty">Waiting for miner heartbeats&hellip;</td></tr>
+                    <tr><td colspan="6" class="empty">Waiting for miner heartbeats&hellip;</td></tr>
                 </tbody>
             </table>
         </div>
@@ -76,6 +76,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=8"></script>
+    <script src="app.js?v=9"></script>
 </body>
 </html>

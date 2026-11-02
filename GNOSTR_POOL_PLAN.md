@@ -83,6 +83,11 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 | `gnostr-pool/blocks/v1` | `{block_cid, signature, submitter}` | on block found |
 | `gnostr-pool/control/v1` | `{type, ...}` | config/health |
 
+The control topic doubles as the time-agreement plane: every heartbeat carries
+a `ts`, and each node's time-sync sidecar turns peer `ts` values into BFT
+clock estimates (Phase 1.5). Clock alerts (`{"type":"clock-alert", ...}`) ride
+the same topic — no separate time topic is needed.
+
 All payloads are small; heavy data fetched by CID via Bitswap.
 
 ## 6. Phased Implementation Plan
@@ -96,6 +101,34 @@ All payloads are small; heavy data fetched by CID via Bitswap.
 - [ ] In `sv2-cpu-miner`: after computing a share, serialize to DAG-CBOR, `ipfs add`, publish CID to `shares/v1`.
 - [ ] In `pleblottery`: subscribe to `shares/v1`, fetch share by CID, validate, append to share DAG.
 - [ ] Tests: regtest multi-miner share propagation; verify CID integrity.
+
+### Phase 1.5 — Mesh Time Agreement (BFT) (prerequisite for Phase 2)
+
+Share and template ordering (and therefore PPLNS windows) is meaningless if
+nodes disagree on time. Before content-addressed templates ship, every mesh
+node runs a Byzantine fault-tolerant logical clock.
+
+Reference: `ffi/rust/docs/BFT_TIME.md` (algorithm from gnostr-p2p's
+`src/time.rs`). Note: the reference doc's §3.2 window-index expressions swap
+the lower/upper bound roles — evaluated literally the consensus window is
+empty for any agreeing quorum with nonzero accuracy bounds. The
+implementation uses the Marzullo selection the surrounding text describes
+(window covered by at least `n - f` estimate intervals).
+
+- [x] `gnostr_pool::bft_time`: dependency-free `SyncState` — monotonic
+      logical UTC clock, `2f + 1` quorum, Marzullo consensus window, clamped
+      slew correction (±0.5%), disk checkpoint, `Init/Synced/Slewing/
+      Unreliable` status. Unit tests mirror the reference doc's five
+      properties plus window collapse and checkpoint roundtrip.
+- [x] `examples/bft_time_sync.rs` sidecar: samples peer heartbeat `ts` values
+      over `gnostr-pool/control/v1`, builds `(d, a)` estimates from sample
+      staleness, syncs every 5s, writes `<node>.clock` state, gossips
+      `clock-alert` on consensus loss.
+- [x] Orchestrators (`run-bitcoin-miner.sh` + `examples/run-bitcoin-miner.rs`)
+      launch one sidecar per node; heartbeats embed the clock state.
+- [x] Dashboard: clock badge per miner row, status dot per mesh node.
+- [ ] Use the agreed logical time (not wall-clock `ts`) in share and template
+      messages once Phase 1/2 payloads carry timestamps.
 
 ### Phase 2 — Content-Addressed Block Templates (2-3 weeks)
 - [ ] Coordinator: `getblocktemplate` -> chunk transactions -> Merkle DAG -> pin -> publish template CID.
