@@ -204,8 +204,10 @@ body[data-view="messages"] .card.wide {
 body[data-view="messages"] .feed { max-height: none; flex: 1; }
 
 /* Foldable message groups (messages page): closed by default, click the
-   header to open; open state persists via localStorage. */
-.msg-group { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
+   header to open; open state persists via localStorage. overflow: clip
+   keeps rounded corners without creating a scroll container, which would
+   break the sticky group headers. */
+.msg-group { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: clip; }
 .msg-group-head {
     display: flex;
     align-items: center;
@@ -213,9 +215,16 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
     padding: 10px 12px;
     cursor: pointer;
     user-select: none;
-    background: rgba(255, 255, 255, 0.02);
+    /* Sticky within its own group: while an open group is scrolled, the
+       header stays pinned at the top of the feed so it is always one
+       click away. Solid background so messages don't show through. */
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: #181e26;
+    border-bottom: 1px solid var(--border);
 }
-.msg-group-head:hover, .msg-group.open .msg-group-head { background: rgba(255, 255, 255, 0.05); }
+.msg-group-head:hover, .msg-group.open .msg-group-head { background: #1d242e; }
 .msg-group-head .fold { width: 14px; color: var(--dim); }
 .msg-group-head .fold::before { content: "▸"; }
 .msg-group.open .msg-group-head .fold::before { content: "▾"; }
