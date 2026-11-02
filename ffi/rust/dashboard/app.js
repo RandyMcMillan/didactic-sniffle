@@ -129,6 +129,17 @@ function fmtNonce(n) {
     return String(n);
 }
 
+// Role glyphs: droplet = pool node, pickaxe = miner node. Classification
+// comes from heartbeat-learned names (pool-N / miner-N).
+const ICON_POOL = "<span class='role-icon pool' title='pool node'><svg viewBox='0 0 16 16' width='13' height='13' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linejoin='round'><path d='M8 2 C8 2 3.5 7 3.5 10 a4.5 4.5 0 0 0 9 0 C12.5 7 8 2 8 2 Z'/></svg></span>";
+const ICON_MINER = "<span class='role-icon miner' title='miner node'><svg viewBox='0 0 16 16' width='13' height='13' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M3 13 L9 7'/><path d='M6.5 8.5 C7 5 10 2.8 13.5 2.5 C13 6 10.5 8.7 7.2 9.3 Z'/></svg></span>";
+function roleIcon(peer) {
+    const name = state.names[peer] || "";
+    if (name.startsWith("pool-")) return ICON_POOL;
+    if (name.startsWith("miner-")) return ICON_MINER;
+    return "";
+}
+
 // BFT clock status (gnostr-pool/bft_time): offset only, color encodes status.
 function clockBadge(peer) {
     const c = state.clocks[peer];
@@ -165,7 +176,7 @@ function renderMiners() {
         const ago = Math.max(0, Math.round((Date.now() - m.lastSeen.getTime()) / 1000));
         const tr = document.createElement("tr");
         tr.innerHTML =
-            "<td>" + m.name + "</td>" +
+            "<td>" + roleIcon(m.peer) + m.name + "</td>" +
             "<td class='mono copyable' title='click to copy'>" + m.peer + "</td>" +
             "<td class='mono'>" + window_ + "</td>" +
             "<td class='mono'>" + m.shares + "</td>" +
@@ -354,6 +365,7 @@ function renderPeers() {
         head.className = "msg-group-head";
         head.innerHTML =
             "<span class='fold'></span>" +
+            roleIcon(p.Peer) +
             "<span class='mono' title='" + p.Peer + "'>" + p.Peer + "</span>" +
             "<span class='group-latest'>" + (p.Latency || "—") + "</span>";
         group.appendChild(head);
@@ -392,7 +404,7 @@ async function refreshTopicMesh() {
             "<div class='topic-name' style='color:" + color + "'>" + topic + "</div>" +
             "<div class='topic-peers'>" +
             (peers.length
-                ? peers.map((p) => "<span class='p copyable'>" + p + "</span>").join("")
+                ? peers.map((p) => "<span class='p copyable'>" + roleIcon(p) + p + "</span>").join("")
                 : "<span class='p'>no peers</span>") +
             "</div>";
         box.appendChild(row);
@@ -561,7 +573,10 @@ function drawMesh() {
         });
     });
 
-    // Nodes on top of edges.
+    // Nodes on top of edges. Pool/miner nodes get their role glyph stroked
+    // inside the circle (same path data as the inline SVG icons).
+    const POOL_PATH = new Path2D("M8 2 C8 2 3.5 7 3.5 10 a4.5 4.5 0 0 0 9 0 C12.5 7 8 2 8 2 Z");
+    const MINER_PATH = new Path2D("M3 13 L9 7 M6.5 8.5 C7 5 10 2.8 13.5 2.5 C13 6 10.5 8.7 7.2 9.3 Z");
     ids.forEach((id) => {
         const p = pos[id];
         const isSelf = state.self && id === state.self.ID;
@@ -575,6 +590,21 @@ function drawMesh() {
         ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
+
+        const nodeName = state.names[id] || "";
+        const icon = nodeName.startsWith("pool-") ? POOL_PATH
+            : nodeName.startsWith("miner-") ? MINER_PATH : null;
+        if (icon) {
+            const s = (isSelf ? 13 : 10.5) / 16;
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.scale(s, s);
+            ctx.translate(-8, -8);
+            ctx.strokeStyle = nodeName.startsWith("pool-") ? "#00b0ff" : "#00e676";
+            ctx.lineWidth = 1.6 / s;
+            ctx.stroke(icon);
+            ctx.restore();
+        }
 
         const label = state.names[id] || (isSelf ? "THIS NODE" : shortPeer(id));
         ctx.fillStyle = isSelf ? "#00e676" : "#c9d4e3";
