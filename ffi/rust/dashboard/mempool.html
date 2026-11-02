@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mempool — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=30">
+    <link rel="stylesheet" href="style.css?v=31">
 </head>
 <body data-view="mempool">
     <header>
@@ -46,8 +46,10 @@
         </div>
 
         <div class="card wide mempool-live">
-            <h2>Live Mempool <span id="mp-bubble-count" class="badge">0</span></h2>
-            <canvas id="mempool-canvas" width="1060" height="340"></canvas>
+            <div class="mp-pin">
+                <h2>Live Mempool <span id="mp-bubble-count" class="badge">0</span></h2>
+                <canvas id="mempool-canvas" width="1060" height="340"></canvas>
+            </div>
             <div class="legend">
                 <span><span class="swatch" style="background:#00e676"></span>new arrival</span>
                 <span><span class="swatch" style="background:#00b0ff"></span>waiting</span>
@@ -72,6 +74,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=34"></script>
+    <script src="app.js?v=35"></script>
 </body>
 </html>
