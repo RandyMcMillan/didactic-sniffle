@@ -693,8 +693,13 @@ function renderFeed() {
     let clause = [], buf = "", inQ = false, quoted = false;
     const pushTerm = () => {
         const t = (quoted ? buf : buf.trim()).toLowerCase();
-        if (t) clause.push(t);
         buf = ""; quoted = false;
+        if (!t) return;
+        // field:value scopes the term: topic: and from: hit message
+        // metadata, anything else looks up the key (dot path allowed) in
+        // the JSON body, e.g. chain:"regtest".
+        const fm = t.match(/^([a-z_][\w.]*):(.*)$/s);
+        clause.push(fm ? { f: fm[1], t: fm[2] } : { t });
     };
     const pushClause = () => { pushTerm(); if (clause.length) clauses.push(clause); clause = []; };
     for (const ch of feedCtl.q) {
@@ -705,11 +710,30 @@ function renderFeed() {
         buf += ch;
     }
     pushClause();
-    const visible = clauses.length
-        ? state.messages.filter((m) => {
+    const bodyField = (body, path) => {
+        try {
+            let v = JSON.parse(body);
+            for (const k of path.split(".")) {
+                if (v === null || typeof v !== "object") return undefined;
+                v = v[k];
+            }
+            return v;
+        } catch { return undefined; }
+    };
+    const termHit = (m, term) => {
+        if (!term.f) {
             const hay = (m.topic + " " + m.from + " " + m.body).toLowerCase();
-            return clauses.every((c) => c.some((t) => hay.includes(t)));
-        })
+            return hay.includes(term.t);
+        }
+        if (term.f === "topic") return m.topic.toLowerCase().includes(term.t);
+        if (term.f === "from") return m.from.toLowerCase().includes(term.t);
+        const v = bodyField(m.body, term.f);
+        if (v === undefined) return false;
+        const s = (v !== null && typeof v === "object") ? JSON.stringify(v) : String(v);
+        return s.toLowerCase().includes(term.t);
+    };
+    const visible = clauses.length
+        ? state.messages.filter((m) => clauses.every((c) => c.some((t) => termHit(m, t))))
         : state.messages;
     if (clauses.length) mc.textContent = visible.length + "/" + state.messages.length;
     if (!visible.length) {
