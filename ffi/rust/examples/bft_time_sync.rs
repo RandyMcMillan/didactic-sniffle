@@ -1,9 +1,11 @@
 //! bft_time_sync — BFT time-agreement sidecar for one gnostr-pool mesh node.
 //!
 //! Subscribes to the `gnostr-pool/control/v1` heartbeat topic through the
-//! node's kubo CLI, turns each peer heartbeat's `ts` into a clock estimate
-//! (difference + accuracy bound from sample staleness), and runs the BFT
-//! consensus from `gnostr_pool::bft_time` (see docs/BFT_TIME.md).
+//! node's kubo HTTP API (streaming ndjson envelopes; the `ipfs pubsub sub`
+//! CLI buffers stdout when piped and cannot be used here), turns each peer
+//! heartbeat's `ts` into a clock estimate (difference + accuracy bound from
+//! sample staleness), and runs the BFT consensus from
+//! `gnostr_pool::bft_time` (see docs/BFT_TIME.md).
 //!
 //! Every sync round writes a JSON clock state to `--clock-file`
 //! (`{"offset_ms", "slew_rate", "status", "logical_ts", "samples"}`), which
@@ -59,10 +61,6 @@ const CONTROL_TOPIC: &str = "gnostr-pool/control/v1";
 /// Base accuracy bound (seconds) for a fresh sample; grows with staleness.
 const BASE_ACCURACY: f64 = 0.5;
 
-fn ipfs_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../cmd/ipfs/ipfs")
-}
-
 fn system_unix() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -92,27 +90,69 @@ fn encode_topic(t: &str) -> String {
     out
 }
 
-/// Spawn `ipfs --api ... pubsub sub <control topic>` and stream payload
-/// lines (one raw message per line) into the returned channel.
+/// Decode a multibase base64url ("u"-prefixed, unpadded) string.
+fn decode_base64url(s: &str) -> Option<Vec<u8>> {
+    let s = s.strip_prefix('u').unwrap_or(s);
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'-' => Some(62),
+            b'_' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for &c in s.as_bytes() {
+        acc = (acc << 6) | val(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Spawn a streaming HTTP pubsub subscription on the control topic and feed
+/// decoded payload lines into the returned channel.
 fn spawn_subscription(api: u16) -> (Child, mpsc::Receiver<String>) {
-    let mut child = Command::new(ipfs_bin())
+    let mut child = Command::new("curl")
         .args([
-            "--api",
-            &format!("/ip4/127.0.0.1/tcp/{api}"),
-            "pubsub",
-            "sub",
-            &encode_topic(CONTROL_TOPIC),
+            "-sfN",
+            "-X",
+            "POST",
+            &format!(
+                "http://127.0.0.1:{api}/api/v0/pubsub/sub?arg={}",
+                encode_topic(CONTROL_TOPIC)
+            ),
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .expect("failed to start ipfs pubsub sub");
+        .expect("failed to start pubsub subscription");
     let stdout = child.stdout.take().expect("subscription stdout");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
+        // kubo streams one JSON envelope per line; the message payload is the
+        // base64url "data" field.
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                return;
+            let Ok(env) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Some(data) = env["data"].as_str() else {
+                continue;
+            };
+            let Some(bytes) = decode_base64url(data) else {
+                continue;
+            };
+            if let Ok(text) = String::from_utf8(bytes) {
+                if tx.send(text).is_err() {
+                    return;
+                }
             }
         }
     });
