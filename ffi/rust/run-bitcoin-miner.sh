@@ -141,9 +141,11 @@ fi
 #   --gui                  also launch a Bitcoin Qt node (bitcoin-gui-qml
 #                          build by default; override with BITCOIN_QT_BIN)
 #                          pre-wired to join this regtest network via
-#                          bitcoin-qt-node.conf. Detached: keeps running
-#                          after this script exits — use its GUI to watch
-#                          the chain and create transactions.
+#                          bitcoin-qt-node.conf. Pool rewards are paid to a
+#                          fresh address from the GUI's own "miner" wallet so
+#                          they show up in the window. Part of the run: it
+#                          shuts down when this script exits, like the
+#                          dashboard.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -295,6 +297,16 @@ if [[ "$CHAIN" == "regtest" ]]; then
     elif [[ -z "$ADDR" ]]; then
         echo "warning: no regtest wallet available; skipping block bootstrap" >&2
     fi
+    # Regtest halves every 150 blocks, and the 50 BTC subsidy shifts to zero
+    # at halving 33 (height 4950) — a long-lived demo chain then pays 0 BTC
+    # coinbases. Warn instead of silently mining worthless blocks.
+    if [[ "$HEIGHT" -ge 4950 ]]; then
+        echo "warning: regtest chain is at height $HEIGHT — the block subsidy has" >&2
+        echo "         halved to 0 BTC (halving every 150 blocks), so pool coinbases" >&2
+        echo "         pay nothing. For visible rewards, reset the chain:" >&2
+        echo "           stop this script and bitcoind, then remove" >&2
+        echo "           $DATADIR/regtest/{blocks,chainstate}" >&2
+    fi
 fi
 
 # Optional mempool filler (--tx-spam N): self-send 0.001 BTC to a fresh
@@ -317,21 +329,46 @@ if [[ "$TX_SPAM" != "0" && "$CHAIN" == "regtest" ]]; then
 fi
 
 # --gui: launch a Bitcoin Qt node pre-wired to join this regtest network
-# (bitcoin-qt-node.conf: own datadir/ports/wallet, addnode to the pool
-# node). Detached on purpose — the GUI is for watching and transacting,
-# so it keeps running after this script exits. Override the binary with
-# BITCOIN_QT_BIN=/path/to/bitcoin-qt.
+# (bitcoin-qt-node.conf: own datadir/ports, addnode to the pool node).
+# Tracked like the dashboard: it shuts down when this script exits (its
+# datadir and wallet persist on disk for the next run). Override the binary
+# with BITCOIN_QT_BIN=/path/to/bitcoin-qt.
 if [[ "$GUI" == "1" ]]; then
     QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
+    QT_CONF="$ROOT/bitcoin-qt-node.conf"
+    QT_PAYOUT_ADDR=""
     if [[ ! -x "$QT_BIN" ]]; then
         echo "warning: bitcoin-qt not found at $QT_BIN" >&2
         echo "         set BITCOIN_QT_BIN to your build's bitcoin-qt path." >&2
-    elif port_in_use 18543; then
-        echo "Qt node RPC port 18543 already in use — bitcoin-qt already running?"
     else
-        nohup "$QT_BIN" -conf="$ROOT/bitcoin-qt-node.conf" \
-            >"$ROOT/qt-node.log" 2>&1 &
-        echo "Qt node launching (bitcoin-qt-node.conf): $QT_BIN"
+        if port_in_use 18543; then
+            echo "Qt node RPC port 18543 already in use — attaching to the running GUI."
+        else
+            "$QT_BIN" -conf="$QT_CONF" >"$ROOT/qt-node.log" 2>&1 &
+            PIDS+=($!)
+            echo "Qt node launching (bitcoin-qt-node.conf): $QT_BIN"
+        fi
+        # Pay pool rewards to a fresh address from a "miner" wallet in the
+        # Qt node's own datadir, so they show up in the GUI. A wallet dir
+        # can only be loaded by one node, so the GUI cannot share the main
+        # node's miner wallet — it gets its own.
+        for _ in $(seq 1 90); do
+            bitcoin-cli -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1 && break
+            sleep 1
+        done
+        if bitcoin-cli -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1; then
+            bitcoin-cli -conf="$QT_CONF" createwallet "miner" >/dev/null 2>&1 || \
+                bitcoin-cli -conf="$QT_CONF" loadwallet "miner" >/dev/null 2>&1 || true
+            QT_PAYOUT_ADDR="$(bitcoin-cli -conf="$QT_CONF" -rpcwallet=miner \
+                getnewaddress 2>/dev/null || true)"
+            if [[ -n "$QT_PAYOUT_ADDR" ]]; then
+                echo "Qt miner wallet loaded; pool payout address: $QT_PAYOUT_ADDR"
+            else
+                echo "warning: could not get a Qt wallet address; pool pays the main node's wallet." >&2
+            fi
+        else
+            echo "warning: Qt node RPC did not come up; pool pays the main node's wallet." >&2
+        fi
     fi
 fi
 
@@ -804,17 +841,24 @@ pool_env=()
 if [[ "${IPFS_POOL}" == "1" && -n "${NODE_PORTS[0]:-}" ]]; then
     pool_env+=("PLEBLOTTERY_IPFS_API=127.0.0.1:${NODE_PORTS[0]}")
 fi
-# On regtest the pool pays block rewards to the node's own miner wallet
-# (ADDR was generated at boot above): inject it via a generated copy of the
-# config so the committed config.toml stays untouched. On other networks
-# ADDR is empty and the pool uses config.toml as-is.
+# On regtest the pool pays block rewards to a wallet the user can watch:
+# with --gui, a fresh address from the Qt node's own miner wallet; otherwise
+# the main node's miner wallet (ADDR was generated at boot above). Inject it
+# via a generated copy of the config so the committed config.toml stays
+# untouched. On other networks both are empty and the pool uses config.toml
+# as-is.
 POOL_CONF="$ROOT/pleblottery/config.toml"
-if [[ -n "${ADDR:-}" ]]; then
+PAYOUT_ADDR="${QT_PAYOUT_ADDR:-${ADDR:-}}"
+if [[ -n "$PAYOUT_ADDR" ]]; then
     POOL_GENERATED_CONF="$ROOT/pleblottery/.generated-pool-config.$$.toml"
-    sed "s|^coinbase_output_address = \".*\"|coinbase_output_address = \"$ADDR\"|" \
+    sed "s|^coinbase_output_address = \".*\"|coinbase_output_address = \"$PAYOUT_ADDR\"|" \
         "$POOL_CONF" > "$POOL_GENERATED_CONF"
     pool_env+=("PLEBLOTTERY_CONFIG=$POOL_GENERATED_CONF")
-    echo "Pool pays regtest wallet: $ADDR"
+    if [[ -n "${QT_PAYOUT_ADDR:-}" ]]; then
+        echo "Pool pays the Qt node's miner wallet: $PAYOUT_ADDR"
+    else
+        echo "Pool pays regtest wallet: $PAYOUT_ADDR"
+    fi
 fi
 env ${pool_env[@]+"${pool_env[@]}"} cargo run --example pool_server >"$LOG" 2>&1 &
 POOL_PID=$!
