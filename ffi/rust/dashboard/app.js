@@ -646,10 +646,18 @@ function bindFeedControls() {
     const q = el("msg-filter"), gs = el("msg-group-sort"), mo = el("msg-order");
     if (!q || q.dataset.bound) return;
     q.dataset.bound = "1";
-    q.value = feedCtl.q; gs.value = feedCtl.groupSort; mo.value = feedCtl.msgOrder;
+    q.value = feedCtl.q; gs.value = feedCtl.groupSort;
     q.addEventListener("input", () => { feedCtl.q = q.value; saveFeedCtl(); renderFeed(); });
     gs.addEventListener("change", () => { feedCtl.groupSort = gs.value; saveFeedCtl(); renderFeed(); });
-    mo.addEventListener("change", () => { feedCtl.msgOrder = mo.value; saveFeedCtl(); renderFeed(); });
+    // Chevron-only toggle: up = oldest first, down = newest first. The
+    // glyph comes from CSS so the button carries no text.
+    const paintOrder = () => mo.classList.toggle("desc", feedCtl.msgOrder === "newest");
+    paintOrder();
+    mo.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        feedCtl.msgOrder = feedCtl.msgOrder === "newest" ? "oldest" : "newest";
+        saveFeedCtl(); paintOrder(); renderFeed();
+    });
 }
 
 function renderFeed() {

@@ -232,6 +232,18 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
     padding: 6px 8px;
     font: inherit;
 }
+.sort-toggle {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--dim);
+    padding: 6px 10px;
+    font: inherit;
+    cursor: pointer;
+}
+.sort-toggle::before { content: "\25B2"; }
+.sort-toggle.desc::before { content: "\25BC"; }
+.sort-toggle:hover { color: var(--fg); }
 .feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
 .msg-group-head {
     display: flex;
