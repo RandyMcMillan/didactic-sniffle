@@ -244,6 +244,7 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
 .sort-toggle::before { content: "\25B2"; }
 .sort-toggle.desc::before { content: "\25BC"; }
 .sort-toggle:hover { color: var(--fg); }
+.peer-detail { padding: 10px 12px; }
 .feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
 .msg-group-head {
     display: flex;
