@@ -38,6 +38,7 @@ const state = {
     edges: {},           // "a|b" -> {a, b, topics: {}} (network view)
     names: {},           // peerId -> node name learned from heartbeats
     miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
+    clocks: {},          // peerId -> {offset_ms, slew_rate, status, samples} from heartbeats
     protocols: {},       // pool protocol namespace -> heartbeat count
     chains: {},          // bitcoin network (from heartbeats) -> heartbeat count
     messages: [],        // newest-first feed, capped
@@ -128,6 +129,16 @@ function fmtNonce(n) {
     return String(n);
 }
 
+// BFT clock status (gnostr-pool/bft_time): color + short label per status.
+function clockBadge(peer) {
+    const c = state.clocks[peer];
+    if (!c) return "<span class='clock-none'>—</span>";
+    const cls = { synced: "clock-ok", slewing: "clock-slew", unreliable: "clock-bad" }[c.status] || "clock-none";
+    const off = (c.offset_ms >= 0 ? "+" : "") + c.offset_ms + "ms";
+    return "<span class='" + cls + "' title='slew " + c.slew_rate.toFixed(6) +
+        " · " + (c.samples || 0) + " samples'>" + c.status + " " + off + "</span>";
+}
+
 function renderMiners() {
     const tb = el("miner-table-body");
     if (!tb) return; // network view has no miners panel
@@ -137,7 +148,7 @@ function renderMiners() {
     el("miner-count").textContent = rows.length;
     tb.innerHTML = "";
     if (!rows.length) {
-        tb.innerHTML = "<tr><td colspan='5' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
+        tb.innerHTML = "<tr><td colspan='6' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
         return;
     }
     for (const m of rows) {
@@ -158,6 +169,7 @@ function renderMiners() {
             "<td class='mono copyable' title='click to copy'>" + m.peer + "</td>" +
             "<td class='mono'>" + window_ + "</td>" +
             "<td class='mono'>" + m.shares + "</td>" +
+            "<td class='mono'>" + clockBadge(m.peer) + "</td>" +
             "<td>" + ago + "s ago</td>";
         tb.appendChild(tr);
     }
@@ -521,6 +533,17 @@ function drawMesh() {
         ctx.font = (isSelf ? "bold " : "") + "11px ui-monospace, Menlo, monospace";
         ctx.textAlign = "center";
         ctx.fillText(label, p.x, p.y - 16);
+
+        // BFT clock status dot (from heartbeats): green synced, yellow
+        // slewing, red unreliable, gray unknown.
+        const clk = state.clocks[id];
+        if (clk) {
+            const dot = { synced: "#00e676", slewing: "#ffd740", unreliable: "#ff5252" }[clk.status] || "#8b949e";
+            ctx.fillStyle = dot;
+            ctx.beginPath();
+            ctx.arc(p.x + ctx.measureText(label).width / 2 + 8, p.y - 20, 4, 0, 2 * Math.PI);
+            ctx.fill();
+        }
         state.meshSpots.push({ id, x: p.x, y: p.y });
     });
 
@@ -573,6 +596,7 @@ function pushMessage(topic, msg) {
     // carry the run's nonce partition and share count for the miners panel.
     if (obj && obj.peer && obj.pool) {
         state.names[obj.peer] = obj.pool;
+        if (obj.clock) state.clocks[obj.peer] = obj.clock;
         if (obj.proto) {
             const isNew = !(obj.proto in state.protocols);
             state.protocols[obj.proto] = (state.protocols[obj.proto] || 0) + 1;

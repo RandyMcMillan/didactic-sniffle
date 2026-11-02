@@ -674,16 +674,24 @@ fn control_topic_enc() -> String {
 }
 
 /// Publish a health heartbeat every 5s. Miner nodes additionally carry their
-/// nonce partition and a live share count maintained in sidecar files.
+/// nonce partition and a live share count maintained in sidecar files; every
+/// node embeds its BFT clock state when the time-sync sidecar is running.
 fn heartbeat(name: String, api: u16, peer: String, chain: String) {
     let nonce_file = ipfs_home().join(format!("{name}.nonce"));
     let share_file = ipfs_home().join(format!("{name}.shares"));
+    let clock_file = ipfs_home().join(format!("{name}.clock"));
     let topic = control_topic_enc();
     std::thread::spawn(move || loop {
         let mut extra = std::fs::read_to_string(&nonce_file).unwrap_or_default();
         if let Ok(shares) = std::fs::read_to_string(&share_file) {
             let n: u64 = shares.trim().parse().unwrap_or(0);
             extra.push_str(&format!(",\"shares\":{n}"));
+        }
+        if let Ok(clock) = std::fs::read_to_string(&clock_file) {
+            let clock = clock.trim();
+            if !clock.is_empty() {
+                extra.push_str(&format!(",\"clock\":{clock}"));
+            }
         }
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -771,6 +779,48 @@ fn start_mempool_feed(api: u16) {
         std::thread::sleep(Duration::from_secs(2));
     });
     println!("mempool feed: publishing gnostr-pool/mempool/v1 every 2s");
+}
+
+/// Launch the BFT time-sync sidecar for a node: samples peer heartbeats on
+/// the control topic, runs the Marzullo/BFT consensus, and writes the clock
+/// state to `$IPFS_HOME/<name>.clock` for the heartbeat to embed.
+fn start_time_sync(node: &MeshNode) {
+    // Build once (no-op after the first call), then exec the binary directly.
+    let _ = Command::new("cargo")
+        .args(["build", "--example", "bft_time_sync"])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let bin = target_dir(root()).join("debug/examples/bft_time_sync");
+    if !bin.exists() {
+        eprintln!("warning: bft_time_sync not built; node runs on system time.");
+        return;
+    }
+    let logf = match std::fs::File::create(ipfs_home().join(format!("{}.clock.log", node.name))) {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    match Command::new(bin)
+        .args([
+            "--api",
+            &node.api.to_string(),
+            "--name",
+            &node.name,
+            "--peer",
+            &node.peer,
+            "--clock-file",
+            &ipfs_home().join(format!("{}.clock", node.name)).to_string_lossy(),
+        ])
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            track(&child);
+        }
+        Err(e) => eprintln!("warning: could not start time sync for {}: {e}", node.name),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1199,6 +1249,7 @@ fn main() {
             println!("connected via {target}");
         }
         subscribe_pool_topics(node.api);
+        start_time_sync(&node);
         heartbeat(node.name.clone(), node.api, node.peer.clone(), btc_node.chain.clone());
         start_mempool_feed(node.api);
 
@@ -1281,11 +1332,12 @@ fn main() {
             }
         }
 
-        // Join every topic mesh, then heartbeat + mempool feed.
+        // Join every topic mesh, then time sync, heartbeats + mempool feed.
         for n in &all {
             subscribe_pool_topics(n.api);
         }
         for n in &all {
+            start_time_sync(n);
             heartbeat(n.name.clone(), n.api, n.peer.clone(), btc_node.chain.clone());
         }
         start_mempool_feed(nodes[0].api);

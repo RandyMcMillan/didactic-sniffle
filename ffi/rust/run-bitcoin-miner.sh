@@ -494,12 +494,14 @@ claim_and_start() {
 # which the script sidecars maintain:
 #   $IPFS_HOME/<name>.nonce  — JSON fragment: ,"nonce":{"start":K,...}
 #   $IPFS_HOME/<name>.shares — integer, incremented per submitted share
+#   $IPFS_HOME/<name>.clock  — JSON object from the BFT time-sync sidecar
 CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
     local pool_id="$1" api_port="$2" peer_id="$3"
     local nonce_file="$IPFS_HOME/$pool_id.nonce"
     local share_file="$IPFS_HOME/$pool_id.shares"
-    local extra shares
+    local clock_file="$IPFS_HOME/$pool_id.clock"
+    local extra shares clock
     while true; do
         extra=""
         [[ -f "$nonce_file" ]] && extra="$(cat "$nonce_file")"
@@ -508,6 +510,10 @@ heartbeat() {
             [[ "$shares" =~ ^[0-9]+$ ]] || shares=0
             extra="$extra,\"shares\":$shares"
         fi
+        if [[ -f "$clock_file" ]]; then
+            clock="$(cat "$clock_file" 2>/dev/null)"
+            [[ -n "$clock" ]] && extra="$extra,\"clock\":$clock"
+        fi
         printf '{"type":"health","pool":"%s","peer":"%s","proto":"%s","chain":"%s","ts":%s%s}' \
             "$pool_id" "$peer_id" "$PROTO_ID" "$CHAIN" "$(date +%s)" "$extra" | \
             curl -sf -X POST -F file=@- \
@@ -515,6 +521,32 @@ heartbeat() {
                 >/dev/null 2>&1 || true
         sleep 5
     done
+}
+
+# BFT time sync (docs/BFT_TIME.md): the bft_time_sync example subscribes to
+# the control topic through this node's API, turns peer heartbeats into clock
+# estimates, runs the Marzullo consensus (f=1, quorum 2f+1), and writes the
+# clock state to $IPFS_HOME/<name>.clock for the heartbeat to embed.
+TIME_SYNC_BIN=""
+start_time_sync() {
+    local pool_id="$1" api_port="$2" peer_id="$3"
+    if [[ -z "$TIME_SYNC_BIN" ]]; then
+        (cd "$ROOT" && cargo build --example bft_time_sync >/dev/null 2>&1)
+        local target_dir
+        target_dir="$(cd "$ROOT" && cargo metadata --no-deps --format-version 1 2>/dev/null | \
+            sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+        TIME_SYNC_BIN="${target_dir:-$ROOT/target}/debug/examples/bft_time_sync"
+        if [[ ! -x "$TIME_SYNC_BIN" ]]; then
+            echo "warning: bft_time_sync not built; nodes run on system time." >&2
+            TIME_SYNC_BIN="unavailable"
+            return 0
+        fi
+    fi
+    [[ "$TIME_SYNC_BIN" == "unavailable" ]] && return 0
+    "$TIME_SYNC_BIN" --api "$api_port" --name "$pool_id" --peer "$peer_id" \
+        --clock-file "$IPFS_HOME/$pool_id.clock" \
+        >"$IPFS_HOME/$pool_id.clock.log" 2>&1 &
+    PIDS+=($!)
 }
 
 # Mempool feed on gnostr-pool/mempool/v1 for the dashboard's mempool tab:
@@ -707,6 +739,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     fi
 
     subscribe_pool_topics "$M_API"
+    start_time_sync "$M_NAME" "$M_API" "$M_PEER"
     heartbeat "$M_NAME" "$M_API" "$M_PEER" &
     PIDS+=($!)
     start_mempool_feed "$M_API"
@@ -812,8 +845,10 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             subscribe_pool_topics "$port"
         done
 
-        # Health heartbeats make the mesh observable on the dashboard.
+        # Health heartbeats make the mesh observable on the dashboard; the
+        # time-sync sidecar feeds each node's BFT clock into its heartbeat.
         for idx in "${!NODE_IDS[@]}"; do
+            start_time_sync "${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" "${PEER_IDS[$idx]}"
             heartbeat "${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" "${PEER_IDS[$idx]}" &
             PIDS+=($!)
         done
