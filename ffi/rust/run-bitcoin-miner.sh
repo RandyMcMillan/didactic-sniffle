@@ -583,6 +583,7 @@ claim_and_start() {
 # which the script sidecars maintain:
 #   $IPFS_HOME/<name>.nonce  — JSON fragment: ,"nonce":{"start":K,...}
 #   $IPFS_HOME/<name>.shares — integer, incremented per submitted share
+#   $IPFS_HOME/<name>.hashrate — JSON fragment: ,"hashrate":N (H/s, measured)
 #   $IPFS_HOME/<name>.clock  — JSON object from the BFT time-sync sidecar
 CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
@@ -590,10 +591,12 @@ heartbeat() {
     local nonce_file="$IPFS_HOME/$pool_id.nonce"
     local share_file="$IPFS_HOME/$pool_id.shares"
     local clock_file="$IPFS_HOME/$pool_id.clock"
+    local hr_file="$IPFS_HOME/$pool_id.hashrate"
     local extra shares clock
     while true; do
         extra=""
         [[ -f "$nonce_file" ]] && extra="$(cat "$nonce_file")"
+        [[ -f "$hr_file" ]] && extra="$extra$(cat "$hr_file")"
         if [[ -f "$share_file" ]]; then
             shares="$(cat "$share_file" 2>/dev/null)"
             [[ "$shares" =~ ^[0-9]+$ ]] || shares=0
@@ -780,9 +783,11 @@ start_cpu_miner() {
     # Heartbeat sidecars (gaps TOML like [[a, b], ...] is also valid JSON).
     local nonce_file="$IPFS_HOME/$m_name.nonce"
     local share_file="$IPFS_HOME/$m_name.shares"
+    local hr_file="$IPFS_HOME/$m_name.hashrate"
     printf ',"nonce":{"start":%s,"stride":%s,"gaps":%s}' \
         "$m_start" "$m_stride" "${m_gaps:-null}" > "$nonce_file"
     : > "$share_file"
+    rm -f "$hr_file"
     echo "[$m_name] CPU miner nonce partition: start $m_start stride $m_stride${m_gaps:+ gaps $m_gaps}"
     env "${miner_env[@]}" cargo run -- -c "$conf" 2>&1 | while IFS= read -r line; do
         printf '[%s] %s\n' "$m_name" "$line"
@@ -791,6 +796,14 @@ start_cpu_miner() {
                 n=$(cat "$share_file" 2>/dev/null)
                 [[ "$n" =~ ^[0-9]+$ ]] || n=0
                 echo $((n + 1)) > "$share_file"
+                ;;
+            # The miner measures its CPU hashrate at startup; publish it in
+            # the heartbeat so the dashboard can show it.
+            *"total available CPU hashrate: "*)
+                hr="${line##*CPU hashrate: }"
+                hr="${hr% H/s*}"
+                hr="${hr//_/}"
+                [[ "$hr" =~ ^[0-9]+$ ]] && printf ',"hashrate":%s' "$hr" > "$hr_file"
                 ;;
         esac
     done
@@ -814,7 +827,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     CLAIMED_LOCKS+=("$M_NAME")
     M_PATH="$IPFS_HOME/$M_NAME"
     # Drop heartbeat sidecars from a dead run that used this node name.
-    rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares"
+    rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares" "$IPFS_HOME/$M_NAME.hashrate"
     MINER_NODE_NAME="$M_NAME"
     MINER_API_PORT="$M_API"
     M_PEER="$(curl -sf -X POST "http://127.0.0.1:$M_API/api/v0/id" | \
@@ -889,7 +902,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         for ((m = 1; m <= MINERS_TOTAL; m++)); do
             info="$(claim_and_start miner)" || { echo "error: could not start miner node $m" >&2; exit 1; }
             read -r name api swarm <<< "$info"
-            rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares"
+            rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares" "$IPFS_HOME/$name.hashrate"
             MINER_NAMES+=("$name")
             MINER_APIS+=("$api")
             NODE_IDS+=("$name")
