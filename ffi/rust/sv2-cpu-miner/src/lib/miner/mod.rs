@@ -5,13 +5,13 @@
 pub mod extended;
 pub mod standard;
 
+use std::ops::Range;
 use stratum_apps::stratum_core::bitcoin::{
     CompactTarget,
     blockdata::block::{Header, Version},
     hashes::sha256d::Hash,
 };
 use stratum_apps::stratum_core::channels_sv2::target::u256_to_block_hash;
-use std::ops::Range;
 use tokio::time::Duration;
 use tracing::{error, info};
 
@@ -99,7 +99,9 @@ impl NoncePartition {
         }
         let space = self.space();
         // A nonce outside the gaps should not occur here; restart at start.
-        let index = self.index_of(nonce).unwrap_or(u64::from(self.start) % space);
+        let index = self
+            .index_of(nonce)
+            .unwrap_or(u64::from(self.start) % space);
         self.nonce_at((index + u64::from(self.stride)) % space)
     }
 }

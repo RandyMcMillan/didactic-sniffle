@@ -71,10 +71,7 @@ fn multipart_body(data: Vec<u8>, file_name: &str) -> (Vec<u8>, String) {
     );
     body.extend_from_slice(&data);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    (
-        body,
-        format!("multipart/form-data; boundary={boundary}"),
-    )
+    (body, format!("multipart/form-data; boundary={boundary}"))
 }
 
 /// Publishes shares to the mesh through a Kubo RPC API. Cheap to clone; every
@@ -136,7 +133,9 @@ impl SharePublisher {
             .await
             .map_err(|e| format!("dag/put: {e}"))?;
         if !resp.status().is_success() {
-            return Err(format!("dag/put: HTTP {}", resp.status()));
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("dag/put: HTTP {status}: {body}"));
         }
         let resp_bytes = resp.bytes().await.map_err(|e| format!("dag/put: {e}"))?;
         let resp_json: serde_json::Value =
@@ -161,14 +160,19 @@ impl SharePublisher {
             multipart_body(announcement.to_string().into_bytes(), "announcement.json");
         let resp = self
             .client
-            .post(format!("{}/api/v0/pubsub/pub?arg={}", self.api, self.topic_arg))
+            .post(format!(
+                "{}/api/v0/pubsub/pub?arg={}",
+                self.api, self.topic_arg
+            ))
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .body(body)
             .send()
             .await
             .map_err(|e| format!("pubsub/pub: {e}"))?;
         if !resp.status().is_success() {
-            return Err(format!("pubsub/pub: HTTP {}", resp.status()));
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("pubsub/pub: HTTP {status}: {body}"));
         }
         Ok(cid)
     }
@@ -253,10 +257,8 @@ mod tests {
                     let n = socket.read(&mut chunk).await.unwrap();
                     assert!(n > 0, "connection closed mid-request");
                     buf.extend_from_slice(&chunk[..n]);
-                    let Some(headers_end) = buf
-                        .windows(4)
-                        .position(|w| w == b"\r\n\r\n")
-                        .map(|p| p + 4)
+                    let Some(headers_end) =
+                        buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
                     else {
                         continue;
                     };
@@ -290,8 +292,14 @@ mod tests {
                         .unwrap();
                 } else {
                     assert!(headers.starts_with("POST /api/v0/pubsub/pub?"), "{headers}");
-                    assert!(headers.contains("arg=uZ25vc3RyLXBvb2wvc2hhcmVzL3Yx"), "{headers}");
-                    tx.take().unwrap().send(String::from_utf8(body).unwrap()).unwrap();
+                    assert!(
+                        headers.contains("arg=uZ25vc3RyLXBvb2wvc2hhcmVzL3Yx"),
+                        "{headers}"
+                    );
+                    tx.take()
+                        .unwrap()
+                        .send(String::from_utf8(body).unwrap())
+                        .unwrap();
                     let reply = "{}";
                     socket
                         .write_all(

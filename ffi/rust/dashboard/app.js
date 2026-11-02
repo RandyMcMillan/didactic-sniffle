@@ -19,6 +19,15 @@ const TOPIC_COLORS = {
     "gnostr-pool/control/v1": "#e040fb",
 };
 
+// Default pool protocol namespace, derived from the topic list:
+// "gnostr-pool/shares/v1" -> "gnostr-pool/v1". Heartbeats carrying a
+// "proto" field override this — the dashboard detects the namespace the
+// mesh actually speaks; several distinct values mean a mixed mesh.
+const PROTOCOL_DEFAULT = (() => {
+    const parts = (POOL_TOPICS[0] || "").split("/");
+    return parts.length >= 3 ? parts[0] + "/" + parts[2] : "gnostr-pool/v1";
+})();
+
 const state = {
     self: null,          // /api/v0/id response
     peers: [],           // swarm peers
@@ -27,6 +36,7 @@ const state = {
     edges: {},           // "a|b" -> {a, b, topics: {}} (network view)
     names: {},           // peerId -> node name learned from heartbeats
     miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
+    protocols: {},       // pool protocol namespace -> heartbeat count
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -158,7 +168,7 @@ async function refreshIdentity() {
     const id = await apiJson("/id");
     state.self = id;
     el("local-peer-id").textContent = id.ID || "—";
-    el("local-agent").textContent = (id.AgentVersion || "—") + "  (protocol " + (id.ProtocolVersion || "?") + ")";
+    renderProtocol();
     el("local-pubkey").textContent = id.PublicKey || "—";
     el("local-pubkey").title = id.PublicKey || "";
     const ul = el("local-addrs");
@@ -168,6 +178,22 @@ async function refreshIdentity() {
         li.textContent = a;
         ul.appendChild(li);
     });
+}
+
+// The pool protocol namespace: detected from heartbeats carrying "proto"
+// when seen, otherwise the default derived from our topic list. A mesh
+// speaking several namespaces is reported as mixed.
+function poolProtocol() {
+    const seen = Object.keys(state.protocols);
+    if (seen.length === 1) return seen[0];
+    if (seen.length > 1) return PROTOCOL_DEFAULT + " (mixed: " + seen.join(", ") + ")";
+    return PROTOCOL_DEFAULT;
+}
+
+function renderProtocol() {
+    const a = el("local-agent");
+    if (!a || !state.self) return;
+    a.textContent = (state.self.AgentVersion || "—") + "  (protocol " + poolProtocol() + ")";
 }
 
 async function refreshRepo() {
@@ -531,6 +557,11 @@ function pushMessage(topic, msg) {
     // carry the run's nonce partition and share count for the miners panel.
     if (obj && obj.peer && obj.pool) {
         state.names[obj.peer] = obj.pool;
+        if (obj.proto) {
+            const isNew = !(obj.proto in state.protocols);
+            state.protocols[obj.proto] = (state.protocols[obj.proto] || 0) + 1;
+            if (isNew) renderProtocol();
+        }
         if (obj.nonce) {
             state.miners[obj.peer] = {
                 name: obj.pool,
