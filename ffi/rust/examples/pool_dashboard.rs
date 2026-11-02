@@ -16,11 +16,12 @@ use gnostr_pool::{self, Node};
 use std::thread;
 use std::time::Duration;
 
-const POOL_TOPICS: [&str; 4] = [
+const POOL_TOPICS: [&str; 5] = [
     "gnostr-pool/shares/v1",
     "gnostr-pool/templates/v1",
     "gnostr-pool/blocks/v1",
     "gnostr-pool/control/v1",
+    "gnostr-pool/mempool/v1",
 ];
 
 // Pool node config: GossipSub on, no public bootstrap, loopback swarm on an
