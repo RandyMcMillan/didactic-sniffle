@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mempool — gnostr-pool</title>
+    <link rel="stylesheet" href="style.css?v=6">
+</head>
+<body data-view="mempool">
+    <header>
+        <h1>&#9889; gnostr-pool</h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab" href="network.html">Network</a>
+            <a class="tab active" href="mempool.html">Mempool</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div class="stats">
+            <div class="stat">
+                <div class="stat-value" id="mp-txs">&mdash;</div>
+                <div class="stat-label">Transactions</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="mp-bytes">&mdash;</div>
+                <div class="stat-label">Mempool Size</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="mp-fees">&mdash;</div>
+                <div class="stat-label">Total Fees</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="mp-minfee">&mdash;</div>
+                <div class="stat-label">Min Relay Fee</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="mp-height">&mdash;</div>
+                <div class="stat-label">Chain Height</div>
+            </div>
+        </div>
+
+        <div class="card wide">
+            <h2>Live Mempool <span id="mp-bubble-count" class="badge">0</span></h2>
+            <canvas id="mempool-canvas" width="1060" height="340"></canvas>
+            <div class="legend">
+                <span><span class="swatch" style="background:#00e676"></span>new arrival</span>
+                <span><span class="swatch" style="background:#00b0ff"></span>waiting</span>
+                <span><span class="swatch" style="background:#ffab40"></span>mined (leaving)</span>
+                <span>bubble size = tx vsize</span>
+            </div>
+        </div>
+
+        <div class="grid">
+            <div class="card">
+                <h2>Mempool Size History</h2>
+                <canvas id="mp-spark" width="520" height="80"></canvas>
+            </div>
+
+            <div class="card">
+                <h2>Recent Transactions <span id="mp-feed-count" class="badge">0</span></h2>
+                <table class="mono">
+                    <thead><tr><th>TxID</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
+                    <tbody id="mp-tx-table">
+                        <tr><td colspan="4" class="empty">Waiting for mempool feed&hellip;</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <script src="app.js?v=8"></script>
+</body>
+</html>

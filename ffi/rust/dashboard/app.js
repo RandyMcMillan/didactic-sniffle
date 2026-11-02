@@ -10,6 +10,7 @@ const POOL_TOPICS = [
     "gnostr-pool/templates/v1",
     "gnostr-pool/blocks/v1",
     "gnostr-pool/control/v1",
+    "gnostr-pool/mempool/v1",
 ];
 
 const TOPIC_COLORS = {
@@ -17,6 +18,7 @@ const TOPIC_COLORS = {
     "gnostr-pool/templates/v1": "#00b0ff",
     "gnostr-pool/blocks/v1": "#ffab40",
     "gnostr-pool/control/v1": "#e040fb",
+    "gnostr-pool/mempool/v1": "#ffd740",
 };
 
 // Default pool protocol namespace, derived from the topic list:
@@ -591,6 +593,11 @@ function pushMessage(topic, msg) {
             renderMiners();
         }
     }
+    // Mempool feed (gnostr-pool/mempool/v1): the run script's sidecar
+    // publishes getmempoolinfo + the newest txs every 2s.
+    if (obj && obj.type === "mempool") {
+        handleMempool(obj);
+    }
 
     const from = decodeTopic(msg.from || "?");
     state.messages.unshift({ topic, from, when: new Date(), body: pretty });
@@ -648,6 +655,174 @@ async function streamTopic(topic) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Mempool view — fed by gnostr-pool/mempool/v1 messages published by the run
+// script's bitcoind sidecar: {type:"mempool", height, size, bytes, usage,
+// total_fee, min_fee, txs:[{txid,vsize,fee,time}], ts}.
+// ---------------------------------------------------------------------------
+
+const mp = {
+    bubbles: new Map(),   // txid -> {vsize, fee, time, x, y, vx, vy, r, state, stateAt}
+    history: [],          // mempool tx-count samples for the sparkline
+    lastTs: 0,
+    animStarted: false,
+};
+
+const MP_MAX_HISTORY = 90;
+const MP_NEW_MS = 3000;      // a tx glows "new" for this long
+const MP_MINED_MS = 1400;    // mined txs flash and float away, then vanish
+
+function fmtBtc(n) {
+    if (n == null || isNaN(n)) return "—";
+    return Number(n).toFixed(8).replace(/\.?0+$/, "") + " BTC";
+}
+
+function handleMempool(m) {
+    if (VIEW !== "mempool") return;
+    if (m.ts && m.ts <= mp.lastTs) return; // duplicate/stale feed message
+    mp.lastTs = m.ts || 0;
+
+    el("mp-txs").textContent = m.size ?? "—";
+    el("mp-bytes").textContent = humanBytes(m.bytes);
+    el("mp-fees").textContent = fmtBtc(m.total_fee);
+    el("mp-minfee").textContent = fmtBtc(m.min_fee) + "/kvB";
+    el("mp-height").textContent = m.height ?? "—";
+
+    mp.history.push(m.size || 0);
+    if (mp.history.length > MP_MAX_HISTORY) mp.history.shift();
+    drawMpSparkline();
+
+    // Diff the tx set: new txids spawn bubbles, vanished txids were mined.
+    const now = Date.now();
+    const seen = new Set();
+    const cv = el("mempool-canvas");
+    for (const t of m.txs || []) {
+        seen.add(t.txid);
+        if (!mp.bubbles.has(t.txid)) {
+            mp.bubbles.set(t.txid, {
+                vsize: t.vsize || 0,
+                fee: t.fee || 0,
+                time: (t.time || 0) * 1000,
+                x: cv.width / 2 + (Math.random() - 0.5) * cv.width * 0.6,
+                y: -20,
+                vx: (Math.random() - 0.5) * 0.4,
+                vy: 0.6 + Math.random() * 0.6,
+                r: Math.max(4, Math.min(22, Math.sqrt(t.vsize || 100) * 0.9)),
+                state: "new",
+                stateAt: now,
+            });
+        }
+    }
+    for (const [txid, b] of mp.bubbles) {
+        if (!seen.has(txid) && b.state !== "mined") {
+            b.state = "mined";
+            b.stateAt = now;
+            b.vy = -1.6;   // float up and out
+            b.vx = 0;
+        }
+    }
+    el("mp-bubble-count").textContent = m.size ?? 0;
+    renderTxTable(m.txs || []);
+    if (!mp.animStarted) {
+        mp.animStarted = true;
+        requestAnimationFrame(drawMempool);
+    }
+}
+
+function renderTxTable(txs) {
+    const tb = el("mp-tx-table");
+    tb.innerHTML = "";
+    if (!txs.length) {
+        tb.innerHTML = "<tr><td colspan='4' class='empty'>Mempool is empty</td></tr>";
+        el("mp-feed-count").textContent = 0;
+        return;
+    }
+    el("mp-feed-count").textContent = txs.length;
+    const now = Date.now();
+    for (const t of txs.slice(0, 25)) {
+        const age = t.time ? Math.max(0, Math.round(now / 1000 - t.time)) : "—";
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+            "<td class='copyable' title='click to copy'>" + t.txid + "</td>" +
+            "<td>" + (t.vsize ?? "—") + " vB</td>" +
+            "<td>" + fmtBtc(t.fee) + "</td>" +
+            "<td>" + age + (age === "—" ? "" : "s") + "</td>";
+        tb.appendChild(tr);
+    }
+}
+
+function drawMpSparkline() {
+    const cv = el("mp-spark");
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const hist = mp.history;
+    if (hist.length < 2) return;
+    const max = Math.max(1, ...hist);
+    ctx.strokeStyle = "#ffd740";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    hist.forEach((v, i) => {
+        const x = (i / (MP_MAX_HISTORY - 1)) * W;
+        const y = H - 4 - (v / max) * (H - 8);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+}
+
+function drawMempool() {
+    const cv = el("mempool-canvas");
+    if (!cv) return; // navigated away
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const now = Date.now();
+
+    for (const [txid, b] of mp.bubbles) {
+        // Drift; soft-bounce off the walls.
+        b.x += b.vx;
+        b.y += b.vy;
+        if (b.state !== "mined") {
+            b.vx += (Math.random() - 0.5) * 0.08;
+            b.vy += (Math.random() - 0.5) * 0.08;
+            b.vx = Math.max(-0.6, Math.min(0.6, b.vx));
+            b.vy = Math.max(-0.6, Math.min(0.6, b.vy));
+            if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); }
+            if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
+            if (b.y < b.r) { b.y = b.r; b.vy = Math.abs(b.vy); }
+            if (b.y > H - b.r) { b.y = H - b.r; b.vy = -Math.abs(b.vy); }
+        } else if (now - b.stateAt > MP_MINED_MS) {
+            mp.bubbles.delete(txid);
+            continue;
+        }
+
+        let color = "#00b0ff";
+        let alpha = 0.85;
+        if (b.state === "new" && now - b.stateAt < MP_NEW_MS) {
+            color = "#00e676";
+            alpha = 0.6 + 0.4 * Math.abs(Math.sin(now / 180)); // pulse
+        } else if (b.state === "mined") {
+            color = "#ffab40";
+            alpha = Math.max(0, 0.9 * (1 - (now - b.stateAt) / MP_MINED_MS));
+        }
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, 2 * Math.PI);
+        ctx.fill();
+        if (b.r >= 8) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "#04140a";
+            ctx.font = "8px ui-monospace, Menlo, monospace";
+            ctx.textAlign = "center";
+            ctx.fillText(txid.slice(0, 4), b.x, b.y + 3);
+        }
+        ctx.globalAlpha = 1;
+    }
+    requestAnimationFrame(drawMempool);
+}
+
 // Click any .copyable element to copy its full text (peer IDs etc.).
 document.addEventListener("click", (ev) => {
     const t = ev.target.closest(".copyable");
@@ -655,7 +830,7 @@ document.addEventListener("click", (ev) => {
 });
 
 // ---------------------------------------------------------------------------
-// Boot — each page declares its view via <body data-view="local|network">.
+// Boot — each page declares its view via <body data-view="local|network|mempool">.
 // ---------------------------------------------------------------------------
 
 const VIEW = document.body.dataset.view || "local";
@@ -677,6 +852,10 @@ if (VIEW === "local") {
     poll(refreshTopics, 5000);
     // Heartbeats on the control topic feed the miners panel.
     streamTopic("gnostr-pool/control/v1");
+} else if (VIEW === "mempool") {
+    // fetchSelf just drives the connection status light here.
+    poll(fetchSelf, 15000);
+    streamTopic("gnostr-pool/mempool/v1");
 } else {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);

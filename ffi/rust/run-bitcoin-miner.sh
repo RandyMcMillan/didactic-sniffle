@@ -497,10 +497,47 @@ heartbeat() {
     done
 }
 
+# Mempool feed on gnostr-pool/mempool/v1 for the dashboard's mempool tab:
+# every 2s publish getmempoolinfo stats plus the 40 newest mempool txs
+# (txid, vsize, fee, time) so the tab can animate arrivals and block drains.
+# Requires jq; publishes through the given node's API. Works on any chain.
+MEMPOOL_TOPIC_ENC="u$(printf 'gnostr-pool/mempool/v1' | base64 | tr '+/' '-_' | tr -d '=')"
+start_mempool_feed() {
+    local api_port="$1"
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "warning: jq not found; mempool feed disabled (dashboard mempool tab stays empty)." >&2
+        return 0
+    fi
+    (
+        while true; do
+            INFO="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getmempoolinfo 2>/dev/null)" || {
+                sleep 5; continue;
+            }
+            TXS="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getrawmempool true 2>/dev/null | \
+                jq -c '[to_entries | sort_by(.value.time) | reverse | .[0:40][] |
+                        {txid: .key, vsize: .value.vsize, fee: .value.fees.base, time: .value.time}]' \
+                2>/dev/null)" || TXS="[]"
+            HEIGHT_NOW="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null)" \
+                || HEIGHT_NOW=0
+            jq -cn --argjson info "$INFO" --argjson txs "${TXS:-[]}" \
+                --argjson height "${HEIGHT_NOW:-0}" --argjson ts "$(date +%s)" \
+                '{type:"mempool", height:$height, size:$info.size, bytes:$info.bytes,
+                  usage:$info.usage, total_fee:$info.total_fee, min_fee:$info.mempoolminfee,
+                  txs:$txs, ts:$ts}' | \
+                curl -sf -X POST -F file=@- \
+                    "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$MEMPOOL_TOPIC_ENC" \
+                    >/dev/null 2>&1 || true
+            sleep 2
+        done
+    ) &
+    PIDS+=($!)
+    echo "mempool feed: publishing gnostr-pool/mempool/v1 every 2s"
+}
+
 subscribe_pool_topics() {
     local api_port="$1"
     local t te
-    for t in shares templates blocks control; do
+    for t in shares templates blocks control mempool; do
         te="u$(printf "gnostr-pool/%s/v1" "$t" | base64 | tr '+/' '-_' | tr -d '=')"
         curl -sf -N -X POST "http://127.0.0.1:$api_port/api/v0/pubsub/sub?arg=$te" \
             >/dev/null 2>&1 &
@@ -652,6 +689,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     subscribe_pool_topics "$M_API"
     heartbeat "$M_NAME" "$M_API" "$M_PEER" &
     PIDS+=($!)
+    start_mempool_feed "$M_API"
 
     echo "$M_NAME up: peer $M_PEER"
     echo "  swarm /ip4/127.0.0.1/tcp/$M_SWARM  api http://127.0.0.1:$M_API"
@@ -747,7 +785,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             echo "branched onto mesh via $TARGET"
         fi
 
-        # Subscribe every node to all four pool topics. Without this the
+        # Subscribe every node to all five pool topics. Without this the
         # nodes only publish heartbeats and never join the GossipSub mesh, so
         # pubsub peers (and the dashboard mesh graph) would stay empty.
         for port in "${NODE_PORTS[@]}"; do
@@ -759,6 +797,7 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             heartbeat "${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" "${PEER_IDS[$idx]}" &
             PIDS+=($!)
         done
+        start_mempool_feed "${NODE_PORTS[0]}"
 
         echo "IPFS pool cluster up (${#NODE_IDS[@]} nodes):"
         for idx in "${!NODE_IDS[@]}"; do
