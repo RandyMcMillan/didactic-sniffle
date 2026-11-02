@@ -627,6 +627,11 @@ function pushMessage(topic, msg) {
     state.messages.unshift({ topic, from, when: new Date(), body: pretty });
     if (state.messages.length > MAX_FEED) state.messages.pop();
 
+    renderFeed();
+}
+
+// The message feed: grouped by topic, groups unfold on hover (CSS-driven).
+function renderFeed() {
     const mc = el("msg-count");
     const feed = el("msg-feed");
     if (!mc || !feed) return; // local view streams heartbeats but has no feed
@@ -636,22 +641,44 @@ function pushMessage(topic, msg) {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
         return;
     }
-    // Oldest first, newest at the bottom; the view stays pinned to the
-    // newest message unless the user has scrolled up (feedPinned).
-    for (let i = state.messages.length - 1; i >= 0; i--) {
-        const m = state.messages[i];
-        const div = document.createElement("div");
-        div.className = "msg";
-        const color = TOPIC_COLORS[m.topic] || "#7d8794";
-        div.innerHTML =
-            "<div class='head'>" +
-            "<span class='topic-tag' style='color:" + color + "'>" + shortTopic(m.topic) + "</span>" +
-            "<span class='copyable'>from " + m.from + "</span>" +
-            "<span>" + m.when.toLocaleTimeString() + "</span>" +
-            "</div><pre></pre>";
-        div.querySelector("pre").textContent = m.body;
-        feed.appendChild(div);
+    // Group by topic (state.messages is newest-first). Groups fold open on
+    // hover (pure CSS, so hover survives the live re-render).
+    const groups = {};
+    for (const m of state.messages) (groups[m.topic] ||= []).push(m);
+    for (const topic of POOL_TOPICS) {
+        const msgs = groups[topic];
+        if (!msgs || !msgs.length) continue;
+        const color = TOPIC_COLORS[topic] || "#7d8794";
+        const group = document.createElement("div");
+        group.className = "msg-group";
+        const head = document.createElement("div");
+        head.className = "msg-group-head";
+        head.innerHTML =
+            "<span class='fold'></span>" +
+            "<span class='topic-tag' style='color:" + color + "'>" + shortTopic(topic) + "</span>" +
+            "<span class='badge'>" + msgs.length + "</span>" +
+            "<span class='group-latest'>" + msgs[0].when.toLocaleTimeString() + " latest</span>";
+        group.appendChild(head);
+        const body = document.createElement("div");
+        body.className = "msgs";
+        // Oldest first, newest at the bottom of the group.
+        for (let i = msgs.length - 1; i >= 0; i--) {
+            const m = msgs[i];
+            const div = document.createElement("div");
+            div.className = "msg";
+            div.innerHTML =
+                "<div class='head'>" +
+                "<span class='copyable'>from " + m.from + "</span>" +
+                "<span>" + m.when.toLocaleTimeString() + "</span>" +
+                "</div><pre></pre>";
+            div.querySelector("pre").textContent = m.body;
+            body.appendChild(div);
+        }
+        group.appendChild(body);
+        feed.appendChild(group);
     }
+    // The view stays pinned to the newest message unless the user has
+    // scrolled up (feedPinned).
     if (feedPinned) feed.scrollTop = feed.scrollHeight;
 }
 
