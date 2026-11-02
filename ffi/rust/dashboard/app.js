@@ -636,7 +636,10 @@ function pushMessage(topic, msg) {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
         return;
     }
-    for (const m of state.messages) {
+    // Oldest first, newest at the bottom; the view stays pinned to the
+    // newest message unless the user has scrolled up (feedPinned).
+    for (let i = state.messages.length - 1; i >= 0; i--) {
+        const m = state.messages[i];
         const div = document.createElement("div");
         div.className = "msg";
         const color = TOPIC_COLORS[m.topic] || "#7d8794";
@@ -649,6 +652,7 @@ function pushMessage(topic, msg) {
         div.querySelector("pre").textContent = m.body;
         feed.appendChild(div);
     }
+    if (feedPinned) feed.scrollTop = feed.scrollHeight;
 }
 
 async function streamTopic(topic) {
@@ -859,6 +863,16 @@ document.addEventListener("click", (ev) => {
 // ---------------------------------------------------------------------------
 
 const VIEW = document.body.dataset.view || "local";
+
+// Message feed follow-state: pinned to the newest message (bottom) until the
+// user scrolls up; re-pins when they scroll back to the bottom.
+let feedPinned = true;
+const feedEl = el("msg-feed");
+if (feedEl) {
+    feedEl.addEventListener("scroll", () => {
+        feedPinned = feedEl.scrollTop + feedEl.clientHeight >= feedEl.scrollHeight - 40;
+    });
+}
 
 function poll(fn, ms) {
     const tick = async () => {
