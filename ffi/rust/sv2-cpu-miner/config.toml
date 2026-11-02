@@ -45,6 +45,13 @@ single_submit = false
 # CPU usage percentage. Valid: 1..=100.
 cpu_usage_percent = 100
 
+# Fixed delay between hash attempts, in milliseconds. Unlike
+# cpu_usage_percent (a duty cycle), this caps the absolute hash rate: on
+# regtest roughly every other hash is a valid block, so 1000 slows block
+# discovery to about one block every two seconds. The --delay CLI flag
+# (e.g. --delay 500ms, --delay 2s) overrides this. Default 0: no delay.
+# hash_delay_ms = 0
+
 # First nonce tried on each job. Together with nonce_stride this partitions
 # the nonce space, so several miners on one channel (same extranonce) cover
 # disjoint ranges instead of duplicating hashes: miner k of n uses

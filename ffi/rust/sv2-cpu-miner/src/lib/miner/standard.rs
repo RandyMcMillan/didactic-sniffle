@@ -34,6 +34,7 @@ pub struct StandardChannelMiner {
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
 }
@@ -42,6 +43,7 @@ impl StandardChannelMiner {
     pub fn new(
         standard_channel: StandardChannel,
         cpu_usage_percent: u64,
+        hash_delay: Duration,
         nonce_partition: NoncePartition,
         single_submit: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
@@ -61,6 +63,7 @@ impl StandardChannelMiner {
             miner_cancellation_token,
             single_submit_cancellation_token,
             cpu_usage_percent,
+            hash_delay,
             nonce_partition,
             share_publisher,
         }
@@ -139,6 +142,7 @@ impl StandardChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let standard_channel = self.standard_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
+        let hash_delay = self.hash_delay;
         let nonce_partition = self.nonce_partition.clone();
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
         let share_publisher = self.share_publisher.clone();
@@ -151,6 +155,7 @@ impl StandardChannelMiner {
                 miner_cancellation_token,
                 single_submit_cancellation_token,
                 cpu_usage_percent,
+                hash_delay,
                 nonce_partition,
                 share_publisher,
             )
@@ -250,6 +255,7 @@ async fn mine_job(
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
 ) {
@@ -317,6 +323,11 @@ async fn mine_job(
                         tokio::time::sleep(Duration::from_millis(sleep_duration_ms)).await;
                         window_start = std::time::Instant::now(); // Reset window
                     }
+                }
+                // Fixed per-hash delay (config hash_delay_ms): unlike the
+                // duty-cycle throttle above, this caps the absolute hash rate.
+                if !hash_delay.is_zero() {
+                    tokio::time::sleep(hash_delay).await;
                 }
                 // A block header timestamp claims when the header was built, so it may only
                 // advance as real seconds pass.
@@ -456,6 +467,7 @@ mod tests {
         let mut miner = StandardChannelMiner::new(
             channel(channel_target),
             100,
+            Duration::ZERO,
             NoncePartition::default(),
             false,
             upstream_sender,
@@ -591,6 +603,7 @@ mod tests {
         let mut miner = StandardChannelMiner::new(
             channel(Target::from_le_bytes([0xff; 32])),
             100,
+            Duration::ZERO,
             NoncePartition::default(),
             false,
             upstream_sender,

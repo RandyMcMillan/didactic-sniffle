@@ -27,6 +27,7 @@ NONCE_START=0
 NO_MINE=0
 TX_SPAM=0
 GUI=0
+DELAY=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -50,6 +51,10 @@ while [[ $# -gt 0 ]]; do
             TX_SPAM="${2:?--tx-spam requires seconds between transactions}"
             shift 2
             ;;
+        --delay)
+            DELAY="${2:?--delay requires a value like 250, 250ms or 2s}"
+            shift 2
+            ;;
         --gui)
             GUI=1
             shift
@@ -64,7 +69,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--gui] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -88,6 +93,20 @@ fi
 if [[ "$TX_SPAM" != "0" ]] && ! [[ "$TX_SPAM" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     echo "--tx-spam must be a positive number of seconds" >&2
     exit 1
+fi
+
+# --delay accepts a bare millisecond count, a 250ms form, or (fractional)
+# seconds; normalize to milliseconds for CPU_MINER__HASH_DELAY_MS.
+DELAY_MS=""
+if [[ -n "$DELAY" ]]; then
+    if [[ "$DELAY" =~ ^([0-9]+)(ms)?$ ]]; then
+        DELAY_MS="${BASH_REMATCH[1]}"
+    elif [[ "$DELAY" =~ ^([0-9]+(\.[0-9]+)?)s$ ]]; then
+        DELAY_MS="$(awk -v s="${BASH_REMATCH[1]}" 'BEGIN{printf "%d", s*1000}')"
+    else
+        echo "error: invalid --delay '$DELAY' (want e.g. 250, 250ms or 2s)" >&2
+        exit 1
+    fi
 fi
 
 # gaps_to_toml <spec>: echo the TOML array for nonce_gaps. The spec is either
@@ -146,6 +165,11 @@ fi
 #                          wallet to a fresh address every SECS seconds, so
 #                          pool templates carry real transactions. Sub-second
 #                          values (e.g. 0.2) build a visible mempool backlog.
+#   --delay <ms|Ns>        fixed delay between hash attempts (bare number or
+#                          250ms = milliseconds, 2s = seconds). On regtest
+#                          roughly every other hash is a valid block, so
+#                          e.g. --delay 1s keeps the chain under the height-4950
+#                          subsidy cliff instead of burning through it.
 #   --gui                  the regtest node itself runs as the Bitcoin Qt GUI
 #                          (bitcoin-gui-qml build by default; override with
 #                          BITCOIN_QT_BIN) instead of headless bitcoind, on
@@ -715,6 +739,7 @@ start_cpu_miner() {
         CPU_MINER__IPFS_API="127.0.0.1:$MINER_API_PORT"
         CPU_MINER__MINER_ID="$MINER_NODE_NAME"
     )
+    [[ -n "$DELAY_MS" ]] && miner_env+=("CPU_MINER__HASH_DELAY_MS=$DELAY_MS")
     local conf="$ROOT/sv2-cpu-miner/config.toml"
     if [[ -n "$GAPS_TOML" ]]; then
         GENERATED_CONF="$ROOT/sv2-cpu-miner/.generated-config.$$.toml"

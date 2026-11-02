@@ -36,6 +36,7 @@ pub struct ExtendedChannelMiner {
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
 }
@@ -44,6 +45,7 @@ impl ExtendedChannelMiner {
     pub fn new(
         extended_channel: ExtendedChannel,
         cpu_usage_percent: u64,
+        hash_delay: Duration,
         nonce_partition: NoncePartition,
         single_submit: bool,
         upstream_sender: async_channel::Sender<OutboundFrame>,
@@ -63,6 +65,7 @@ impl ExtendedChannelMiner {
             miner_cancellation_token,
             single_submit_cancellation_token,
             cpu_usage_percent,
+            hash_delay,
             nonce_partition,
             share_publisher,
         }
@@ -108,6 +111,7 @@ impl ExtendedChannelMiner {
             let miner_cancellation_token = self.miner_cancellation_token.clone();
             let extended_channel = self.extended_channel.clone();
             let cpu_usage_percent = self.cpu_usage_percent;
+            let hash_delay = self.hash_delay;
             let nonce_partition = self.nonce_partition.clone();
             let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
             let share_publisher = self.share_publisher.clone();
@@ -120,6 +124,7 @@ impl ExtendedChannelMiner {
                     miner_cancellation_token,
                     single_submit_cancellation_token,
                     cpu_usage_percent,
+                    hash_delay,
                     nonce_partition,
                     share_publisher,
                 )
@@ -150,6 +155,7 @@ impl ExtendedChannelMiner {
         let miner_cancellation_token = self.miner_cancellation_token.clone();
         let extended_channel = self.extended_channel.clone();
         let cpu_usage_percent = self.cpu_usage_percent;
+        let hash_delay = self.hash_delay;
         let nonce_partition = self.nonce_partition.clone();
         let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
         let share_publisher = self.share_publisher.clone();
@@ -162,6 +168,7 @@ impl ExtendedChannelMiner {
                 miner_cancellation_token,
                 single_submit_cancellation_token,
                 cpu_usage_percent,
+                hash_delay,
                 nonce_partition,
                 share_publisher,
             )
@@ -213,6 +220,7 @@ async fn mine_job(
     miner_cancellation_token: CancellationToken,
     single_submit_cancellation_token: Option<CancellationToken>,
     cpu_usage_percent: u64,
+    hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
 ) {
@@ -293,6 +301,11 @@ async fn mine_job(
                         tokio::time::sleep(Duration::from_millis(sleep_duration_ms)).await;
                         window_start = std::time::Instant::now(); // Reset window
                     }
+                }
+                // Fixed per-hash delay (config hash_delay_ms): unlike the
+                // duty-cycle throttle above, this caps the absolute hash rate.
+                if !hash_delay.is_zero() {
+                    tokio::time::sleep(hash_delay).await;
                 }
 
                 // A block header timestamp claims when the header was built, so it may only
@@ -445,6 +458,7 @@ mod tests {
         let mut miner = ExtendedChannelMiner::new(
             channel,
             100,
+            Duration::ZERO,
             NoncePartition::default(),
             false,
             upstream_sender,
@@ -539,6 +553,7 @@ mod tests {
         let mut miner = ExtendedChannelMiner::new(
             channel,
             100,
+            Duration::ZERO,
             NoncePartition::default(),
             false,
             upstream_sender,

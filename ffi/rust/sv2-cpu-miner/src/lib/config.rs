@@ -22,6 +22,13 @@ pub struct Sv2CpuMinerConfig {
     pub device_id: String,
     pub single_submit: bool,
     pub cpu_usage_percent: u64,
+    /// Fixed delay between hash attempts, in milliseconds. Unlike
+    /// `cpu_usage_percent` (a duty cycle), this caps the absolute hash rate:
+    /// on regtest roughly every other hash is a valid block, so e.g. 1000
+    /// slows block discovery to about one block every two seconds.
+    /// Default 0: no delay.
+    #[serde(default)]
+    pub hash_delay_ms: u64,
     /// First nonce tried on each job. Together with `nonce_stride` this
     /// partitions the nonce space so several miners can share one channel
     /// (same extranonce) without duplicating each other's hashes.
@@ -202,6 +209,7 @@ mod tests {
             device_id: "cpu_miner_sv2".to_string(),
             single_submit: false,
             cpu_usage_percent: 100,
+            hash_delay_ms: 0,
             nonce_start: 0,
             nonce_stride: 1,
             nonce_gaps: None,
