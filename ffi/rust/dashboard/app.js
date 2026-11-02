@@ -1380,6 +1380,7 @@ function drawMempool() {
     const slot = cv.parentElement;
     const card = slot.closest(".mempool-live");
     const h2 = card.querySelector("h2");
+    const legend = card.querySelector(".legend");
     const main = document.querySelector("main");
     const update = () => {
         const h2b = h2.getBoundingClientRect().bottom;
@@ -1392,6 +1393,7 @@ function drawMempool() {
             cv.style.left = "";
             cv.style.width = "";
             cv.style.height = "";
+            legend.classList.remove("hide");
             return;
         }
         const h = Math.max(80, sr.bottom - h2b);
@@ -1399,6 +1401,9 @@ function drawMempool() {
         cv.style.left = sr.left + "px";
         cv.style.width = sr.width + "px";
         cv.style.height = h + "px";
+        // The strip is transparent: fade the legend out (with a small lead)
+        // before it scrolls under the canvas and shows through the bubbles.
+        legend.classList.toggle("hide", legend.getBoundingClientRect().top < h2b + h + 12);
     };
     main.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);

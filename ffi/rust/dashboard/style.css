@@ -255,6 +255,10 @@ body[data-view="mempool"] .mp-mini #mempool-canvas {
     position: fixed;
     z-index: 2;
 }
+/* Faded by JS before it can scroll under the transparent strip and show
+   through between the bubbles. */
+body[data-view="mempool"] .mempool-live .legend { transition: opacity 0.15s; }
+body[data-view="mempool"] .mempool-live .legend.hide { opacity: 0; }
 
 /* Peers & topics pages: a single card fills the viewport; the list scrolls
    inside the card, keeping the panel header on screen. */
