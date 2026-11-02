@@ -22,6 +22,35 @@ pub struct Args {
         help = "Path to the log file. If not set, logs will only be written to stdout."
     )]
     pub log_file: Option<PathBuf>,
+    #[arg(
+        long = "delay",
+        value_name = "DELAY",
+        value_parser = parse_delay_ms,
+        help = "Fixed delay between hash attempts, slowing block discovery: \
+                a bare number or '250ms' is milliseconds, '2s'/'0.5s' seconds. \
+                Overrides hash_delay_ms from the config."
+    )]
+    pub delay_ms: Option<u64>,
+}
+
+/// Parses a `--delay` value into milliseconds: `250`/`250ms` = 250 ms,
+/// `2s`/`0.5s` = 2000/500 ms.
+fn parse_delay_ms(s: &str) -> Result<u64, String> {
+    if let Some(ms) = s.strip_suffix("ms") {
+        return ms
+            .trim()
+            .parse::<u64>()
+            .map_err(|e| format!("invalid milliseconds '{ms}': {e}"));
+    }
+    if let Some(secs) = s.strip_suffix('s') {
+        let secs: f64 = secs
+            .trim()
+            .parse()
+            .map_err(|e| format!("invalid seconds '{secs}': {e}"))?;
+        return Ok((secs * 1000.0) as u64);
+    }
+    s.parse::<u64>()
+        .map_err(|e| format!("invalid delay '{s}' (want e.g. 250, 250ms or 2s): {e}"))
 }
 
 /// Prefix for environment variables that override config file values, e.g.
@@ -46,6 +75,10 @@ pub fn process_cli_args() -> Result<Sv2CpuMinerConfig, Sv2CpuMinerError> {
     // The CLI flag wins over a log_file set in the config.
     if let Some(log_file) = args.log_file {
         config.log_file = Some(log_file);
+    }
+    // So does --delay over hash_delay_ms.
+    if let Some(delay_ms) = args.delay_ms {
+        config.hash_delay_ms = delay_ms;
     }
 
     Ok(config)
@@ -78,5 +111,14 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         unsafe { std::env::remove_var("CPU_MINER__N_STANDARD_CHANNELS") };
         assert_eq!(config.n_standard_channels, 7);
+    }
+
+    #[test]
+    fn delay_parses_milliseconds_and_seconds() {
+        assert_eq!(parse_delay_ms("250"), Ok(250));
+        assert_eq!(parse_delay_ms("250ms"), Ok(250));
+        assert_eq!(parse_delay_ms("2s"), Ok(2000));
+        assert_eq!(parse_delay_ms("0.5s"), Ok(500));
+        assert!(parse_delay_ms("soon").is_err());
     }
 }
