@@ -221,6 +221,7 @@ cleanup() {
         [[ -n "$c" ]] && rm -rf "$IPFS_HOME/.claims/$c"
     done
     [[ -n "${GENERATED_CONF:-}" ]] && rm -f "$GENERATED_CONF"
+    [[ -n "${POOL_GENERATED_CONF:-}" ]] && rm -f "$POOL_GENERATED_CONF"
 }
 trap cleanup EXIT INT TERM
 
@@ -721,6 +722,18 @@ cd "$ROOT/pleblottery"
 pool_env=()
 if [[ "${IPFS_POOL}" == "1" && -n "${NODE_PORTS[0]:-}" ]]; then
     pool_env+=("PLEBLOTTERY_IPFS_API=127.0.0.1:${NODE_PORTS[0]}")
+fi
+# On regtest the pool pays block rewards to the node's own miner wallet
+# (ADDR was generated at boot above): inject it via a generated copy of the
+# config so the committed config.toml stays untouched. On other networks
+# ADDR is empty and the pool uses config.toml as-is.
+POOL_CONF="$ROOT/pleblottery/config.toml"
+if [[ -n "${ADDR:-}" ]]; then
+    POOL_GENERATED_CONF="$ROOT/pleblottery/.generated-pool-config.$$.toml"
+    sed "s|^coinbase_output_address = \".*\"|coinbase_output_address = \"$ADDR\"|" \
+        "$POOL_CONF" > "$POOL_GENERATED_CONF"
+    pool_env+=("PLEBLOTTERY_CONFIG=$POOL_GENERATED_CONF")
+    echo "Pool pays regtest wallet: $ADDR"
 fi
 env ${pool_env[@]+"${pool_env[@]}"} cargo run --example pool_server >"$LOG" 2>&1 &
 POOL_PID=$!
