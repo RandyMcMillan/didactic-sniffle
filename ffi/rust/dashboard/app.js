@@ -641,6 +641,21 @@ function renderFeed() {
     const mc = el("msg-count");
     const feed = el("msg-feed");
     if (!mc || !feed) return; // local view streams heartbeats but has no feed
+    // Delegated toggle, bound once. mousedown (not click) so a re-render
+    // triggered by a streaming message can never swap the DOM between
+    // press and release and swallow the gesture.
+    if (!feed.dataset.foldBound) {
+        feed.dataset.foldBound = "1";
+        feed.addEventListener("mousedown", (e) => {
+            const head = e.target.closest(".msg-group-head");
+            if (!head || !feed.contains(head)) return;
+            const topic = head.parentElement.dataset.topic;
+            if (!topic) return;
+            feedOpen[topic] = !feedOpen[topic];
+            try { localStorage.setItem("msgFeedOpen", JSON.stringify(feedOpen)); } catch { /* ignore */ }
+            renderFeed();
+        });
+    }
     mc.textContent = state.messages.length;
     feed.innerHTML = "";
     if (!state.messages.length) {
@@ -657,6 +672,7 @@ function renderFeed() {
         const color = TOPIC_COLORS[topic] || "#7d8794";
         const group = document.createElement("div");
         group.className = "msg-group" + (open ? " open" : "");
+        group.dataset.topic = topic;
         const head = document.createElement("div");
         head.className = "msg-group-head";
         head.innerHTML =
@@ -664,11 +680,6 @@ function renderFeed() {
             "<span class='topic-tag' style='color:" + color + "'>" + shortTopic(topic) + "</span>" +
             "<span class='badge'>" + msgs.length + "</span>" +
             "<span class='group-latest'>" + msgs[0].when.toLocaleTimeString() + " latest</span>";
-        head.addEventListener("click", () => {
-            feedOpen[topic] = !feedOpen[topic];
-            try { localStorage.setItem("msgFeedOpen", JSON.stringify(feedOpen)); } catch { /* ignore */ }
-            renderFeed();
-        });
         group.appendChild(head);
         if (open) {
             const body = document.createElement("div");
