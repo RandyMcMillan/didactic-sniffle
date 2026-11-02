@@ -28,6 +28,7 @@ NO_MINE=0
 TX_SPAM=0
 GUI=0
 DELAY=""
+MIXED=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -55,6 +56,10 @@ while [[ $# -gt 0 ]]; do
             DELAY="${2:?--delay requires a value like 250, 250ms or 2s}"
             shift 2
             ;;
+        --mixed)
+            MIXED=1
+            shift
+            ;;
         --gui)
             GUI=1
             shift
@@ -69,7 +74,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -109,6 +114,17 @@ if [[ -n "$DELAY" ]]; then
     fi
 fi
 
+# --mixed (cluster mode) splits the run's miners into two classes: even
+# positions hash the full 32-bit nonce range, odd positions hash only the
+# --gaps ranges (defaulting to the 'example' preset when --gaps is absent).
+if [[ "$MIXED" == "1" ]]; then
+    if [[ "$MINERS_TOTAL" -lt 2 ]]; then
+        echo "--mixed requires --miners 2 or more" >&2
+        exit 1
+    fi
+    [[ -z "$GAPS_SPEC" ]] && GAPS_SPEC="example"
+fi
+
 # gaps_to_toml <spec>: echo the TOML array for nonce_gaps. The spec is either
 # the preset name 'example' or comma-separated half-open start-end ranges.
 gaps_to_toml() {
@@ -137,28 +153,35 @@ fi
 # IPFS pool orchestration (Phase 0 of GNOSTR_POOL_PLAN.md).
 #
 # Modes:
-#   --pools N              boot a cluster of N pool nodes + 1 miner node,
-#                          full-mesh connected, plus the pool dashboard.
+#   --pools N              boot a cluster of N pool nodes + --miners N miner
+#                          nodes (default 1), full-mesh connected, plus the
+#                          pool dashboard.
 #   --connect <peer>       boot a single miner node that joins a running
 #                          mesh through that peer only, then mines on the
 #                          pool with its own nonce partition (--no-mine to
 #                          skip mining).
-#   --pools N --connect P  boot a cluster of N pools + 1 miner and branch
+#   --pools N --connect P  boot a cluster of N pools + N miners and branch
 #                          it onto a running mesh through peer P.
 #
 # Nonce-space flags (wherever a CPU miner runs):
 #   --gaps <example|start-end,start-end,...>
-#                          limit this run's CPU miner to the given half-open
+#                          limit this run's CPU miner(s) to the given half-open
 #                          nonce ranges, e.g. --gaps 0-1000000000,2000000000-3000000000
 #                          (--gaps example picks three 0.5G demo windows).
-#   --miners N             declare N cooperating CPU miners in the mesh; this
-#                          run's miner takes nonce_start = <its claimed miner
-#                          index> - 1 and nonce_stride = N, so the miners
-#                          partition the (possibly gap-limited) nonce space
-#                          instead of duplicating each other's hashes.
-#   --nonce-start K        override the derived nonce_start (useful when the
-#                          claimed mesh index does not match the partition
-#                          slot you want this miner to fill).
+#   --miners N             cluster mode: start N miner nodes + N CPU miners;
+#                          the miner at position j gets nonce_start = j and
+#                          nonce_stride = N, so they partition the (possibly
+#                          gap-limited) nonce space instead of duplicating
+#                          each other's hashes. --connect mode: declare N
+#                          cooperating miners in the mesh; this run's miner
+#                          takes slot <its claimed miner index> - 1.
+#   --mixed                (cluster mode, needs --miners >= 2) run a mixed
+#                          fleet: even-positioned miners hash the full nonce
+#                          range, odd-positioned miners hash only the --gaps
+#                          ranges (default: the 'example' preset). Each class
+#                          partitions its own space by class position/size.
+#   --nonce-start K        base of the derived nonce starts: a miner at
+#                          (class) position p uses K + p.
 #
 # Demo traffic:
 #   --tx-spam SECS         (regtest only) self-send 0.001 BTC from the miner
@@ -221,6 +244,9 @@ AGENT_SUFFIX="gnostr/pool/v1"
 PIDS=()
 PIDFILES=()
 CLAIMED_LOCKS=()
+GENERATED_CONFS=()
+MINER_NAMES=()
+MINER_APIS=()
 
 port_in_use() {
     netstat -an -p tcp 2>/dev/null | grep -qE "127\.0\.0\.1\.$1 .*LISTEN"
@@ -291,7 +317,9 @@ cleanup() {
     for c in "${CLAIMED_LOCKS[@]:-}"; do
         [[ -n "$c" ]] && rm -rf "$IPFS_HOME/.claims/$c"
     done
-    [[ -n "${GENERATED_CONF:-}" ]] && rm -f "$GENERATED_CONF"
+    for f in "${GENERATED_CONFS[@]:-}"; do
+        [[ -n "$f" ]] && rm -f "$f"
+    done
     [[ -n "${POOL_GENERATED_CONF:-}" ]] && rm -f "$POOL_GENERATED_CONF"
     [[ -n "${TP_ADDR_FILE:-}" ]] && rm -f "$TP_ADDR_FILE"
 }
@@ -721,41 +749,43 @@ wait_for_pool() {
     return 1
 }
 
-# start_cpu_miner: run the sv2 CPU miner in the foreground with this run's
-# nonce partition (NONCE_START / MINERS_TOTAL) and optional --gaps config
-# (generated file, since nonce_gaps has no env override). Publishes the
-# partition and a live share count via the heartbeat sidecar files, so the
-# dashboard can show each miner's nonce window; MINER_NODE_NAME and
-# MINER_API_PORT must be set (the latter points the share gossip at this
-# node's Kubo RPC).
+# start_cpu_miner <node-name> <api-port> <nonce-start> <nonce-stride> <gaps-toml|"">:
+# run the sv2 CPU miner with the given nonce partition (gaps via a generated
+# config file, since nonce_gaps has no env override). Publishes the partition
+# and a live share count via the heartbeat sidecar files, so the dashboard
+# can show each miner's nonce window; api-port points the share gossip at
+# this node's Kubo RPC. Log lines are prefixed with the miner name so
+# concurrent miners stay readable in one output stream.
 start_cpu_miner() {
+    local m_name="$1" m_api="$2" m_start="$3" m_stride="$4" m_gaps="$5"
     cd "$ROOT/sv2-cpu-miner"
     # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
     local miner_env=(
         CPU_MINER__N_STANDARD_CHANNELS=1
         CPU_MINER__CPU_USAGE_PERCENT=1
-        CPU_MINER__NONCE_START="$NONCE_START"
-        CPU_MINER__NONCE_STRIDE="$MINERS_TOTAL"
-        CPU_MINER__IPFS_API="127.0.0.1:$MINER_API_PORT"
-        CPU_MINER__MINER_ID="$MINER_NODE_NAME"
+        CPU_MINER__NONCE_START="$m_start"
+        CPU_MINER__NONCE_STRIDE="$m_stride"
+        CPU_MINER__IPFS_API="127.0.0.1:$m_api"
+        CPU_MINER__MINER_ID="$m_name"
     )
     [[ -n "$DELAY_MS" ]] && miner_env+=("CPU_MINER__HASH_DELAY_MS=$DELAY_MS")
     local conf="$ROOT/sv2-cpu-miner/config.toml"
-    if [[ -n "$GAPS_TOML" ]]; then
-        GENERATED_CONF="$ROOT/sv2-cpu-miner/.generated-config.$$.toml"
-        cp "$conf" "$GENERATED_CONF"
-        printf '\nnonce_gaps = %s\n' "$GAPS_TOML" >> "$GENERATED_CONF"
-        conf="$GENERATED_CONF"
+    if [[ -n "$m_gaps" ]]; then
+        local gconf="$ROOT/sv2-cpu-miner/.generated-config.$$.$m_name.toml"
+        GENERATED_CONFS+=("$gconf")
+        cp "$conf" "$gconf"
+        printf '\nnonce_gaps = %s\n' "$m_gaps" >> "$gconf"
+        conf="$gconf"
     fi
-    # Heartbeat sidecars (GAPS_TOML like [[a, b], ...] is also valid JSON).
-    local nonce_file="$IPFS_HOME/$MINER_NODE_NAME.nonce"
-    local share_file="$IPFS_HOME/$MINER_NODE_NAME.shares"
+    # Heartbeat sidecars (gaps TOML like [[a, b], ...] is also valid JSON).
+    local nonce_file="$IPFS_HOME/$m_name.nonce"
+    local share_file="$IPFS_HOME/$m_name.shares"
     printf ',"nonce":{"start":%s,"stride":%s,"gaps":%s}' \
-        "$NONCE_START" "$MINERS_TOTAL" "${GAPS_TOML:-null}" > "$nonce_file"
+        "$m_start" "$m_stride" "${m_gaps:-null}" > "$nonce_file"
     : > "$share_file"
-    echo "CPU miner nonce partition: start $NONCE_START stride $MINERS_TOTAL${GAPS_TOML:+ gaps $GAPS_TOML}"
+    echo "[$m_name] CPU miner nonce partition: start $m_start stride $m_stride${m_gaps:+ gaps $m_gaps}"
     env "${miner_env[@]}" cargo run -- -c "$conf" 2>&1 | while IFS= read -r line; do
-        printf '%s\n' "$line"
+        printf '[%s] %s\n' "$m_name" "$line"
         case "$line" in
             *"Submitting share"*)
                 n=$(cat "$share_file" 2>/dev/null)
@@ -823,7 +853,7 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
         NONCE_START=$(( ${M_NAME#miner-} - 1 ))
     fi
     if wait_for_pool; then
-        start_cpu_miner
+        start_cpu_miner "$MINER_NODE_NAME" "$MINER_API_PORT" "$NONCE_START" "$MINERS_TOTAL" "$GAPS_TOML"
     else
         echo "warning: pool not reachable at $POOL_ADDR after 90s;" >&2
         echo "         idling as mesh node only (Ctrl-C to stop)." >&2
@@ -856,20 +886,16 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             NODE_SWARM+=("$swarm")
         done
 
-        info="$(claim_and_start miner)" || { echo "error: could not start a miner node" >&2; exit 1; }
-        read -r name api swarm <<< "$info"
-        # The claimed miner index doubles as this miner's nonce partition:
-        # miner-<i> gets nonce_start = i-1 (see --miners). --nonce-start
-        # overrides the start.
-        if [[ "${NONCE_START_GIVEN:-0}" != "1" ]]; then
-            NONCE_START=$(( ${name#miner-} - 1 ))
-        fi
-        rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares"
-        MINER_NODE_NAME="$name"
-        MINER_API_PORT="$api"
-        NODE_IDS+=("$name")
-        NODE_PORTS+=("$api")
-        NODE_SWARM+=("$swarm")
+        for ((m = 1; m <= MINERS_TOTAL; m++)); do
+            info="$(claim_and_start miner)" || { echo "error: could not start miner node $m" >&2; exit 1; }
+            read -r name api swarm <<< "$info"
+            rm -f "$IPFS_HOME/$name.nonce" "$IPFS_HOME/$name.shares"
+            MINER_NAMES+=("$name")
+            MINER_APIS+=("$api")
+            NODE_IDS+=("$name")
+            NODE_PORTS+=("$api")
+            NODE_SWARM+=("$swarm")
+        done
 
         for idx in "${!NODE_IDS[@]}"; do
             PEER_IDS+=("$(curl -sf -X POST "http://127.0.0.1:${NODE_PORTS[$idx]}/api/v0/id" | \
@@ -1102,5 +1128,38 @@ if [[ "$TP_PEERED" != "1" && "$CHAIN" == "regtest" ]]; then
     exit 1
 fi
 
-echo "Pool is live. Starting miner (Ctrl-C to stop)..."
-start_cpu_miner
+# Miner nonce partitions. Without --mixed the miner at position j hashes
+# start = NONCE_START + j, stride = MINERS_TOTAL over the full (or --gaps)
+# space. With --mixed, even positions run the full range and odd positions
+# the gap ranges; each class partitions its own space (class position as
+# start, class size as stride).
+miner_partition() {
+    local j="$1" f g
+    if [[ "$MIXED" == "1" ]]; then
+        f=$(( (MINERS_TOTAL + 1) / 2 ))   # full-range class size
+        g=$(( MINERS_TOTAL / 2 ))         # gap-limited class size
+        if (( j % 2 == 0 )); then
+            echo "$(( NONCE_START + j / 2 )) $f"
+        else
+            echo "$(( NONCE_START + j / 2 )) $g gaps"
+        fi
+    else
+        echo "$(( NONCE_START + j )) $MINERS_TOTAL ${GAPS_TOML:+gaps}"
+    fi
+}
+
+echo "Pool is live. Starting ${#MINER_NAMES[@]} miner(s) (Ctrl-C to stop)..."
+if [[ "${#MINER_NAMES[@]}" -eq 0 ]]; then
+    # IPFS_POOL=0: no mesh nodes, but the pool still needs a miner.
+    MINER_NAMES=("miner")
+    MINER_APIS=("")
+fi
+for idx in "${!MINER_NAMES[@]}"; do
+    read -r m_start m_stride m_kind <<< "$(miner_partition "$idx")"
+    m_gaps=""
+    [[ "${m_kind:-}" == "gaps" ]] && m_gaps="$GAPS_TOML"
+    start_cpu_miner "${MINER_NAMES[$idx]}" "${MINER_APIS[$idx]}" \
+        "$m_start" "$m_stride" "$m_gaps" &
+    PIDS+=($!)
+done
+wait
