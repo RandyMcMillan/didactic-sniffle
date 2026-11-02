@@ -143,6 +143,10 @@ POOL_MAX_INDEX=60
 MINER_MAX_INDEX=99
 DASHBOARD_PORT=8199
 
+# Default pool protocol namespace (<prefix>/<version>), reported in every
+# heartbeat so the dashboard can detect which protocol the mesh speaks.
+PROTO_ID="gnostr-pool/v1"
+
 PIDS=()
 PIDFILES=()
 CLAIMED_LOCKS=()
@@ -352,8 +356,8 @@ heartbeat() {
             [[ "$shares" =~ ^[0-9]+$ ]] || shares=0
             extra="$extra,\"shares\":$shares"
         fi
-        printf '{"type":"health","pool":"%s","peer":"%s","ts":%s%s}' \
-            "$pool_id" "$peer_id" "$(date +%s)" "$extra" | \
+        printf '{"type":"health","pool":"%s","peer":"%s","proto":"%s","ts":%s%s}' \
+            "$pool_id" "$peer_id" "$PROTO_ID" "$(date +%s)" "$extra" | \
             curl -sf -X POST -F file=@- \
                 "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$CONTROL_TOPIC_ENC" \
                 >/dev/null 2>&1 || true

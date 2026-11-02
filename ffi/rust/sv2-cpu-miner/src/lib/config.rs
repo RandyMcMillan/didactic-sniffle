@@ -228,10 +228,10 @@ mod tests {
     #[test]
     fn rejects_empty_or_overlapping_nonce_gaps() {
         for gaps in [
-            vec![[5, 5]],             // empty range
-            vec![[9, 5]],             // backwards range
-            vec![[0, 10], [5, 15]],   // overlapping
-            vec![[10, 20], [0, 15]],  // overlapping, given unsorted
+            vec![[5, 5]],            // empty range
+            vec![[9, 5]],            // backwards range
+            vec![[0, 10], [5, 15]],  // overlapping
+            vec![[10, 20], [0, 15]], // overlapping, given unsorted
         ] {
             let config = Sv2CpuMinerConfig {
                 nonce_gaps: Some(gaps.clone()),
@@ -250,7 +250,10 @@ mod tests {
     #[test]
     fn nonce_gaps_flow_into_the_partition_sorted() {
         let config = Sv2CpuMinerConfig {
-            nonce_gaps: Some(vec![[3_500_000_000, 4_000_000_000], [1_500_000_000, 2_000_000_000]]),
+            nonce_gaps: Some(vec![
+                [3_500_000_000, 4_000_000_000],
+                [1_500_000_000, 2_000_000_000],
+            ]),
             ..valid_config()
         };
         assert!(config.validate().is_ok());

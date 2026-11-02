@@ -85,6 +85,9 @@ pub fn spawn_share_dag_task(api_addr: &str, state: SharedStateHandle) -> tokio::
     tokio::spawn(async move {
         loop {
             if let Err(e) = collect(&api, &state).await {
+                // println as well as tracing: pool_server's log only shows
+                // println output.
+                println!("⚠️ share DAG subscription dropped ({e}); resubscribing in 2s");
                 warn!("share DAG subscription dropped ({e}); resubscribing in 2s");
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
@@ -106,6 +109,7 @@ async fn collect(api: &str, state: &SharedStateHandle) -> Result<(), String> {
     if !resp.status().is_success() {
         return Err(format!("pubsub/sub: HTTP {}", resp.status()));
     }
+    println!("⛓️ share DAG collector subscribed to {SHARES_TOPIC} via {api}");
     info!("share DAG collector subscribed to {SHARES_TOPIC} via {api}");
 
     // The stream is NDJSON: one pubsub message per line, payload base64 in
@@ -120,6 +124,7 @@ async fn collect(api: &str, state: &SharedStateHandle) -> Result<(), String> {
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
             let line: Vec<u8> = buf.drain(..=pos).collect();
             if let Err(e) = handle_message(api, &client, state, &line).await {
+                println!("⚠️ share announcement skipped: {e}");
                 warn!("share announcement skipped: {e}");
             }
         }
@@ -210,6 +215,11 @@ async fn fetch_and_append(
         s.share_dag_len += 1;
         s.share_dag_len
     };
+    // println as well as tracing: pool_server's log only shows println output.
+    println!(
+        "⛓️ share DAG: #{len} from {} (difficulty {:.2}) chained at {tip}",
+        announcement.miner_id, announcement.share_difficulty
+    );
     info!(
         "share DAG: #{} from {} (difficulty {:.2}) chained at {}",
         len, announcement.miner_id, announcement.share_difficulty, tip
