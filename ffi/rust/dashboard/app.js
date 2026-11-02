@@ -637,10 +637,26 @@ function pushMessage(topic, msg) {
 let feedOpen = {};
 try { feedOpen = JSON.parse(localStorage.getItem("msgFeedOpen") || "{}"); } catch { /* private mode */ }
 
+// Search/sort controls for the feed, persisted across reloads.
+const feedCtl = { q: "", groupSort: "activity", msgOrder: "oldest" };
+try { Object.assign(feedCtl, JSON.parse(localStorage.getItem("msgFeedCtl") || "{}")); } catch { /* ignore */ }
+function saveFeedCtl() { try { localStorage.setItem("msgFeedCtl", JSON.stringify(feedCtl)); } catch { /* ignore */ } }
+
+function bindFeedControls() {
+    const q = el("msg-filter"), gs = el("msg-group-sort"), mo = el("msg-order");
+    if (!q || q.dataset.bound) return;
+    q.dataset.bound = "1";
+    q.value = feedCtl.q; gs.value = feedCtl.groupSort; mo.value = feedCtl.msgOrder;
+    q.addEventListener("input", () => { feedCtl.q = q.value; saveFeedCtl(); renderFeed(); });
+    gs.addEventListener("change", () => { feedCtl.groupSort = gs.value; saveFeedCtl(); renderFeed(); });
+    mo.addEventListener("change", () => { feedCtl.msgOrder = mo.value; saveFeedCtl(); renderFeed(); });
+}
+
 function renderFeed() {
     const mc = el("msg-count");
     const feed = el("msg-feed");
     if (!mc || !feed) return; // local view streams heartbeats but has no feed
+    bindFeedControls();
     // Delegated toggle, bound once. mousedown (not click) so a re-render
     // triggered by a streaming message can never swap the DOM between
     // press and release and swallow the gesture.
@@ -662,10 +678,36 @@ function renderFeed() {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
         return;
     }
-    // Group by topic (state.messages is newest-first), each group foldable.
+    // Filter by search string. "+" separates OR terms (pool-1+pool-2 shows
+    // messages matching either); "quoted" segments are exact literals.
+    // Each term matches topic, sender, or body.
+    const terms = [];
+    const termRe = /"([^"]*)"|([^+"]+)/g;
+    let tm;
+    while ((tm = termRe.exec(feedCtl.q)) !== null) {
+        // Quoted literals keep inner spacing; bare terms are trimmed.
+        const t = (tm[1] !== undefined ? tm[1] : tm[2].trim()).toLowerCase();
+        if (t) terms.push(t);
+    }
+    const visible = terms.length
+        ? state.messages.filter((m) => {
+            const hay = (m.topic + " " + m.from + " " + m.body).toLowerCase();
+            return terms.some((t) => hay.includes(t));
+        })
+        : state.messages;
+    if (terms.length) mc.textContent = visible.length + "/" + state.messages.length;
+    if (!visible.length) {
+        feed.innerHTML = "<div class='empty'>No messages match “" + feedCtl.q.trim() + "”</div>";
+        return;
+    }
     const groups = {};
-    for (const m of state.messages) (groups[m.topic] ||= []).push(m);
-    for (const topic of POOL_TOPICS) {
+    for (const m of visible) (groups[m.topic] ||= []).push(m);
+    // Group order: recent activity (default), message count, or topic name.
+    const topics = Object.keys(groups);
+    if (feedCtl.groupSort === "activity") topics.sort((a, b) => groups[b][0].when - groups[a][0].when);
+    else if (feedCtl.groupSort === "count") topics.sort((a, b) => groups[b].length - groups[a].length);
+    else topics.sort();
+    for (const topic of topics) {
         const msgs = groups[topic];
         if (!msgs || !msgs.length) continue;
         const open = !!feedOpen[topic];
@@ -684,9 +726,11 @@ function renderFeed() {
         if (open) {
             const body = document.createElement("div");
             body.className = "msgs";
-            // Oldest first, newest at the bottom of the group.
-            for (let i = msgs.length - 1; i >= 0; i--) {
-                const m = msgs[i];
+            // msgs is newest-first; "oldest" puts oldest on top, "newest"
+            // keeps newest on top.
+            const newestOnTop = feedCtl.msgOrder === "newest";
+            for (let n = 0; n < msgs.length; n++) {
+                const m = msgs[newestOnTop ? n : msgs.length - 1 - n];
                 const div = document.createElement("div");
                 div.className = "msg";
                 div.innerHTML =

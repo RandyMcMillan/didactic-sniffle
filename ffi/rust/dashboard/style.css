@@ -208,6 +208,31 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
    keeps rounded corners without creating a scroll container, which would
    break the sticky group headers. */
 .msg-group { border: 1px solid var(--border); border-radius: 6px; margin-bottom: 8px; overflow: clip; }
+/* Search / sort controls: sort selects float right on the h2 line, the
+   search field gets its own full-width line below. */
+.feed-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.feed-head-row h2 { margin: 0; }
+.feed-controls { display: flex; gap: 8px; margin-left: auto; }
+.feed-search {
+    display: block;
+    width: 100%;
+    margin-bottom: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--fg, #e6edf3);
+    padding: 6px 10px;
+    font: inherit;
+}
+.feed-controls select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--dim);
+    padding: 6px 8px;
+    font: inherit;
+}
+.feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
 .msg-group-head {
     display: flex;
     align-items: center;
