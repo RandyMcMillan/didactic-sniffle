@@ -1370,6 +1370,9 @@ function drawMempool() {
 // flow (its slot keeps the space, so nothing jumps), shrinks to a slim strip
 // and fixes itself directly under the header while the header stays pinned.
 // Scrolling back up — or the card scrolling past — returns it to the flow.
+// Mode changes FLIP-animate (measure old box, apply new box, animate the
+// transform between them) so the collapse/expand reads as motion, not a
+// snap — position:fixed can't CSS-transition from in-flow layout.
 (function () {
     const cv = el("mempool-canvas");
     if (!cv) return; // not the mempool page
@@ -1377,13 +1380,24 @@ function drawMempool() {
     const card = slot.closest(".mempool-live");
     const h2 = card.querySelector("h2");
     const main = document.querySelector("main");
+    let anim = null;
     const update = () => {
         const h2b = h2.getBoundingClientRect().bottom;
         const sr = slot.getBoundingClientRect();
         const cardB = card.getBoundingClientRect().bottom;
-        const mini = sr.top < h2b - 1 && cardB > h2b + 10;
-        card.classList.toggle("mp-mini", mini);
-        if (mini) {
+        const wantMini = sr.top < h2b - 1 && cardB > h2b + 10;
+        const isMini = card.classList.contains("mp-mini");
+        if (wantMini === isMini) {
+            if (isMini) { // track the pinned header exactly
+                cv.style.top = h2b + "px";
+                cv.style.left = sr.left + "px";
+                cv.style.width = sr.width + "px";
+            }
+            return;
+        }
+        const from = cv.getBoundingClientRect();
+        card.classList.toggle("mp-mini", wantMini);
+        if (wantMini) {
             cv.style.top = h2b + "px";
             cv.style.left = sr.left + "px";
             cv.style.width = sr.width + "px";
@@ -1392,6 +1406,15 @@ function drawMempool() {
             cv.style.left = "";
             cv.style.width = "";
         }
+        const to = cv.getBoundingClientRect();
+        if (anim) anim.cancel();
+        const dy = from.top - to.top;
+        const sy = from.height / Math.max(1, to.height);
+        anim = cv.animate(
+            [{ transform: "translateY(" + dy + "px) scaleY(" + sy + ")", transformOrigin: "top left" },
+             { transform: "none", transformOrigin: "top left" }],
+            { duration: 220, easing: "ease-in-out" }
+        );
     };
     main.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
