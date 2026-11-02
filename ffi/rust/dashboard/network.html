@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Network — gnostr-pool</title>
-    <link rel="stylesheet" href="style.css?v=19">
+    <link rel="stylesheet" href="style.css?v=20">
 </head>
 <body data-view="network">
     <header>
@@ -26,17 +26,13 @@
                 <canvas id="mesh-graph" width="1060" height="380"></canvas>
                 <div id="mesh-legend" class="legend"></div>
             </div>
-
-            <div class="card">
-                <h2>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
-                <table class="mono">
-                    <thead><tr><th>Peer</th><th>Address</th><th>Latency</th></tr></thead>
-                    <tbody id="peer-table"></tbody>
-                </table>
-            </div>
+        </div>
+        <div class="card wide">
+            <h2>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
+            <div id="peer-list" class="mono"></div>
         </div>
     </main>
 
-    <script src="app.js?v=22"></script>
+    <script src="app.js?v=24"></script>
 </body>
 </html>

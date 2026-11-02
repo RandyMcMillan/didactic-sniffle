@@ -311,20 +311,67 @@ async function fetchSelf() {
 // Network view
 // ---------------------------------------------------------------------------
 
+// Swarm peers: foldable per-peer cards (same fold pattern as the messages
+// page). Open state persists across polls and reloads; peers sort by ID so
+// headers never jump as the swarm churns.
+let peerFold = {};
+try { peerFold = JSON.parse(localStorage.getItem("peerFoldOpen") || "{}"); } catch { /* private mode */ }
+
 async function refreshPeers() {
     const res = await apiJson("/swarm/peers");
     state.peers = res.Peers || [];
+    renderPeers();
+}
+
+function renderPeers() {
     el("peer-count").textContent = state.peers.length;
-    const tb = el("peer-table");
-    tb.innerHTML = "";
-    state.peers.forEach((p) => {
-        const tr = document.createElement("tr");
-        tr.innerHTML =
-            "<td class='copyable' title='" + p.Peer + "'>" + p.Peer + "</td>" +
-            "<td>" + (p.Addr || "—") + "</td>" +
-            "<td>" + (p.Latency || "—") + "</td>";
-        tb.appendChild(tr);
-    });
+    const list = el("peer-list");
+    // Delegated mousedown toggle (stream re-renders can't swallow a click).
+    if (!list.dataset.foldBound) {
+        list.dataset.foldBound = "1";
+        list.addEventListener("mousedown", (e) => {
+            const head = e.target.closest(".msg-group-head");
+            if (!head || !list.contains(head)) return;
+            const id = head.parentElement.dataset.peer;
+            if (!id) return;
+            peerFold[id] = !peerFold[id];
+            try { localStorage.setItem("peerFoldOpen", JSON.stringify(peerFold)); } catch { /* ignore */ }
+            renderPeers();
+        });
+    }
+    list.innerHTML = "";
+    const peers = [...state.peers].sort((a, b) => a.Peer.localeCompare(b.Peer));
+    if (!peers.length) {
+        list.innerHTML = "<div class='empty'>No swarm peers</div>";
+        return;
+    }
+    for (const p of peers) {
+        const open = !!peerFold[p.Peer];
+        const group = document.createElement("div");
+        group.className = "msg-group" + (open ? " open" : "");
+        group.dataset.peer = p.Peer;
+        const head = document.createElement("div");
+        head.className = "msg-group-head";
+        head.innerHTML =
+            "<span class='fold'></span>" +
+            "<span class='mono' title='" + p.Peer + "'>" + p.Peer + "</span>" +
+            "<span class='group-latest'>" + (p.Latency || "—") + "</span>";
+        group.appendChild(head);
+        if (open) {
+            const dir = { 1: "inbound", 2: "outbound" }[p.Direction] || (p.Direction !== undefined ? String(p.Direction) : null);
+            const body = document.createElement("div");
+            body.className = "msgs";
+            body.innerHTML = "<dl class='peer-detail'>" +
+                "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + p.Peer + "</dd>" +
+                "<dt>Address</dt><dd class='copyable' title='click to copy'>" + (p.Addr || "—") + "</dd>" +
+                "<dt>Latency</dt><dd>" + (p.Latency || "—") + "</dd>" +
+                (dir ? "<dt>Direction</dt><dd>" + dir + "</dd>" : "") +
+                (p.Muxer ? "<dt>Muxer</dt><dd>" + p.Muxer + "</dd>" : "") +
+                "</dl>";
+            group.appendChild(body);
+        }
+        list.appendChild(group);
+    }
 }
 
 async function refreshTopicMesh() {
