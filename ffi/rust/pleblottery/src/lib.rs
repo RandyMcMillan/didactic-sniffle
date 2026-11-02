@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod config;
+pub mod regtest;
 pub mod service;
 pub mod share_dag;
 pub mod state;

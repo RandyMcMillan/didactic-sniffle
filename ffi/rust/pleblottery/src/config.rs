@@ -107,7 +107,7 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
             priv_key: Secp256k1SecretKey,
             cert_validity: u64,
             inactivity_limit: u64,
-            coinbase_output_address: String,
+            coinbase_output_address: Option<String>,
             coinbase_tag: String,
             share_batch_size: usize,
             expected_shares_per_minute: f32,
@@ -123,11 +123,17 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
             ));
         }
 
-        let address = Address::from_str(&helper.coinbase_output_address)
-            .map_err(|e| serde::de::Error::custom(format!("Invalid coinbase output address: {e}")))?;
         // When the config declares a network, the coinbase address must be
         // valid for it — a testnet address on a regtest pool silently pays
-        // block rewards to a script nobody on that chain controls.
+        // block rewards to a script nobody on that chain controls. With
+        // `network = "regtest"` the address may be omitted entirely: the
+        // deterministic test-vector wallet's default payout address is used
+        // (see crate::regtest).
+        let parse_address = |a: &str| {
+            Address::from_str(a).map_err(|e| {
+                serde::de::Error::custom(format!("Invalid coinbase output address: {e}"))
+            })
+        };
         let (address, bitcoin_network) = match helper.network {
             Some(n) => {
                 let network = parse_bitcoin_network(&n).ok_or_else(|| {
@@ -135,15 +141,31 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
                         "Invalid bitcoin network '{n}' (want main, test, testnet4, signet or regtest)"
                     ))
                 })?;
-                let checked = address.require_network(network).map_err(|_| {
-                    serde::de::Error::custom(format!(
-                        "coinbase output address '{}' is not valid for network '{n}'",
-                        helper.coinbase_output_address
-                    ))
-                })?;
+                let checked = match &helper.coinbase_output_address {
+                    Some(a) => parse_address(a).and_then(|addr| {
+                        addr.require_network(network).map_err(|_| {
+                            serde::de::Error::custom(format!(
+                                "coinbase output address '{a}' is not valid for network '{n}'"
+                            ))
+                        })
+                    })?,
+                    None if network == Network::Regtest => crate::regtest::default_payout_address(),
+                    None => {
+                        return Err(serde::de::Error::custom(
+                            "coinbase_output_address is required (only optional on regtest)",
+                        ))
+                    }
+                };
                 (checked, Some(network))
             }
-            None => (address.assume_checked(), None),
+            None => match &helper.coinbase_output_address {
+                Some(a) => (parse_address(a)?.assume_checked(), None),
+                None => {
+                    return Err(serde::de::Error::custom(
+                        "coinbase_output_address is required when no network is declared",
+                    ))
+                }
+            },
         };
         Ok(PlebLotteryMiningServerConfig {
             listening_port: helper.listening_port,
@@ -285,7 +307,8 @@ mod tests {
     }
 
     // Parses a [mining_server_config] TOML body through the real Deserialize
-    // impl, so the network validation is exercised end to end.
+    // impl, so the network validation is exercised end to end. An empty
+    // address string omits the coinbase_output_address line.
     fn parse_mining_config(
         address: &str,
         network: Option<&str>,
@@ -293,19 +316,40 @@ mod tests {
         let network_line = network
             .map(|n| format!("network = \"{n}\"\n"))
             .unwrap_or_default();
+        let address_line = if address.is_empty() {
+            String::new()
+        } else {
+            format!("coinbase_output_address = \"{address}\"\n")
+        };
         let body = format!(
             "listening_port = 3333\n\
              pub_key = \"9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72\"\n\
              priv_key = \"mkDLTBBRxdBv998612qipDYoTK3YUrqLe8uWw7gu3iXbSrn2n\"\n\
              cert_validity = 3600\n\
              inactivity_limit = 3600\n\
-             coinbase_output_address = \"{address}\"\n\
+             {address_line}\
              {network_line}\
              coinbase_tag = \"test\"\n\
              share_batch_size = 10\n\
              expected_shares_per_minute = 1.0\n"
         );
         toml::from_str(&body)
+    }
+
+    #[test]
+    fn test_regtest_omitted_address_uses_test_vector_default() {
+        let config = parse_mining_config("", Some("regtest")).unwrap();
+        assert_eq!(
+            config.coinbase_output_script,
+            crate::regtest::default_payout_address().script_pubkey()
+        );
+        assert_eq!(config.bitcoin_network, Some(Network::Regtest));
+    }
+
+    #[test]
+    fn test_mainnet_omitted_address_is_an_error() {
+        assert!(parse_mining_config("", Some("main")).is_err());
+        assert!(parse_mining_config("", None).is_err());
     }
 
     #[test]
