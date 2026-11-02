@@ -6,7 +6,7 @@ description = "Async tokio bridge between the Sv2 mining stack and kubo-ffi (IPF
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-kubo-ffi = { path = ".." }
+kubo-ffi = { path = "..", package = "gnostr-pool" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
