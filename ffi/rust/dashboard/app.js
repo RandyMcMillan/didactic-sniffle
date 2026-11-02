@@ -1219,11 +1219,12 @@ function handleMempool(m) {
     for (const t of m.txs || []) {
         seen.add(t.txid);
         if (!mp.bubbles.has(t.txid)) {
+            const W = cv.clientWidth || cv.width; // draw coords are CSS px
             mp.bubbles.set(t.txid, {
                 vsize: t.vsize || 0,
                 fee: t.fee || 0,
                 time: (t.time || 0) * 1000,
-                x: cv.width / 2 + (Math.random() - 0.5) * cv.width * 0.6,
+                x: W / 2 + (Math.random() - 0.5) * W * 0.6,
                 y: -20,
                 vx: (Math.random() - 0.5) * 0.4,
                 vy: 0.6 + Math.random() * 0.6,
@@ -1293,8 +1294,19 @@ function drawMpSparkline() {
 function drawMempool() {
     const cv = el("mempool-canvas");
     if (!cv) return; // navigated away
+    // The CSS height flexes with the viewport (clamped); keep the buffer
+    // matched to the CSS box at the device pixel ratio every frame and
+    // draw in CSS-pixel coordinates via the transform.
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth || cv.width;
+    const H = cv.clientHeight || cv.height;
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (cv.width !== bw || cv.height !== bh) {
+        cv.width = bw;
+        cv.height = bh;
+    }
     const ctx = cv.getContext("2d");
-    const W = cv.width, H = cv.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const now = Date.now();
 
