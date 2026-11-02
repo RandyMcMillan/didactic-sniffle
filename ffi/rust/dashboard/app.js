@@ -700,24 +700,29 @@ function drawMesh() {
     state.meshSpots = []; // clickable node positions for copy-to-clipboard
 
     // Edges: gray thin line for a bare swarm connection, one colored curve
-    // per shared pubsub topic.
+    // per shared pubsub topic. Edges stay dim; hovering a node brightens
+    // exactly the edges that touch it.
+    const hover = state.meshHover || null;
     Object.values(state.edges).forEach((e) => {
         const pa = pos[e.a], pb = pos[e.b];
         if (!pa || !pb) return;
+        const hot = hover && (e.a === hover || e.b === hover);
+        ctx.globalAlpha = hot ? 1 : 0.22;
         const topics = Object.keys(e.topics);
         if (!topics.length) {
-            ctx.strokeStyle = "#2a3038";
-            ctx.lineWidth = 1;
+            ctx.strokeStyle = hot ? "#8b949e" : "#2a3038";
+            ctx.lineWidth = hot ? 1.6 : 1;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
             ctx.lineTo(pb.x, pb.y);
             ctx.stroke();
+            ctx.globalAlpha = 1;
             return;
         }
         let offset = -((topics.length - 1) / 2);
         topics.forEach((t) => {
             ctx.strokeStyle = TOPIC_COLORS[t] || "#2a3038";
-            ctx.lineWidth = 1.6;
+            ctx.lineWidth = hot ? 2.4 : 1.6;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
             const mx = (pa.x + pb.x) / 2 + offset * 6;
@@ -726,6 +731,7 @@ function drawMesh() {
             ctx.stroke();
             offset += 1;
         });
+        ctx.globalAlpha = 1;
     });
 
     // Nodes on top of edges. Pool/miner nodes get their role glyph stroked
@@ -795,6 +801,31 @@ function drawMesh() {
             toast.classList.add("show");
             setTimeout(() => toast.classList.remove("show"), 1800);
         });
+    });
+    // Hovering a node brightens its edges (drawMesh reads state.meshHover).
+    const hoverHit = (ev) => {
+        const r = cv.getBoundingClientRect();
+        const x = ((ev.clientX - r.left) / r.width) * cv.width;
+        const y = ((ev.clientY - r.top) / r.height) * cv.height;
+        const hit = (state.meshSpots || []).find(
+            (s) => Math.hypot(s.x - x, s.y - y) <= 16
+        );
+        return hit ? hit.id : null;
+    };
+    cv.addEventListener("mousemove", (ev) => {
+        const id = hoverHit(ev);
+        if (id !== (state.meshHover || null)) {
+            state.meshHover = id;
+            cv.style.cursor = id ? "pointer" : "";
+            drawMesh();
+        }
+    });
+    cv.addEventListener("mouseleave", () => {
+        if (state.meshHover) {
+            state.meshHover = null;
+            cv.style.cursor = "";
+            drawMesh();
+        }
     });
 })();
 
