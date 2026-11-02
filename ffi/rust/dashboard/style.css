@@ -205,6 +205,30 @@ body[data-view="messages"] .card.wide {
 }
 body[data-view="messages"] .feed { max-height: none; flex: 1; }
 
+/* Network page: the Pool Mesh card fills the viewport below the header,
+   with the (foldable) Swarm Peers card at the bottom. Unfolding peers
+   grows the page (it scrolls); the mesh keeps at least 320px. */
+body[data-view="network"] { display: flex; flex-direction: column; min-height: 100vh; }
+body[data-view="network"] main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+body[data-view="network"] .grid { flex: 1; display: flex; flex-direction: column; min-height: 320px; margin-bottom: 16px; }
+body[data-view="network"] .card.span2 { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+body[data-view="network"] #mesh-wrap { flex: 1; display: flex; min-height: 0; gap: 16px; }
+body[data-view="network"] canvas#mesh-graph { flex: 1; min-width: 0; min-height: 0; }
+
+/* Mesh node detail panel: opens beside the graph when a node circle is
+   pressed; the graph flexes smaller to make room. */
+#mesh-detail { width: 300px; flex: none; overflow-y: auto; border-left: 1px solid var(--border); padding-left: 16px; font-size: 13px; }
+#mesh-detail.hidden { display: none; }
+#mesh-detail .md-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-weight: 600; }
+#mesh-detail .md-head button { background: none; border: none; color: var(--dim); font-size: 18px; cursor: pointer; padding: 0 4px; }
+#mesh-detail .md-head button:hover { color: var(--fg); }
+#mesh-detail .md-link { display: inline-block; margin-top: 12px; color: var(--accent2, #58a6ff); text-decoration: none; font-size: 12px; }
+#mesh-detail .md-link:hover { text-decoration: underline; }
+#mesh-detail #md-addrs { margin-top: 10px; color: var(--dim); font-size: 11px; word-break: break-all; }
+#mesh-detail #md-miner { margin-top: 10px; }
+/* Deep-linked peer card (peers.html?peer=...) gets a persistent outline. */
+.msg-group.peer-focus { outline: 1px solid var(--accent2); outline-offset: 2px; }
+
 /* Foldable message groups (messages page): closed by default, click the
    header to open; open state persists via localStorage. overflow: clip
    keeps rounded corners without creating a scroll container, which would
