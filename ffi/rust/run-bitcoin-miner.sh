@@ -336,6 +336,9 @@ fi
 if [[ "$GUI" == "1" ]]; then
     QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
     QT_CONF="$ROOT/bitcoin-qt-node.conf"
+    # The datadir is passed explicitly (not only via the conf) so the GUI can
+    # never fall back to the default ~/Library/Application Support/Bitcoin.
+    QT_DATADIR="${BITCOIN_QT_DATADIR:-$HOME/Library/Application Support/Bitcoin2}"
     QT_PAYOUT_ADDR=""
     if [[ ! -x "$QT_BIN" ]]; then
         echo "warning: bitcoin-qt not found at $QT_BIN" >&2
@@ -344,23 +347,28 @@ if [[ "$GUI" == "1" ]]; then
         if port_in_use 18543; then
             echo "Qt node RPC port 18543 already in use — attaching to the running GUI."
         else
-            "$QT_BIN" -conf="$QT_CONF" >"$ROOT/qt-node.log" 2>&1 &
+            "$QT_BIN" -datadir="$QT_DATADIR" -conf="$QT_CONF" \
+                >"$ROOT/qt-node.log" 2>&1 &
             PIDS+=($!)
-            echo "Qt node launching (bitcoin-qt-node.conf): $QT_BIN"
+            echo "Qt node launching: $QT_BIN"
+            echo "  datadir: $QT_DATADIR (explicit, overrides any default)"
         fi
         # Pay pool rewards to a fresh address from a "miner" wallet in the
         # Qt node's own datadir, so they show up in the GUI. A wallet dir
         # can only be loaded by one node, so the GUI cannot share the main
         # node's miner wallet — it gets its own.
         for _ in $(seq 1 90); do
-            bitcoin-cli -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1 && break
+            bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
+                getblockchaininfo >/dev/null 2>&1 && break
             sleep 1
         done
-        if bitcoin-cli -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1; then
-            bitcoin-cli -conf="$QT_CONF" createwallet "miner" >/dev/null 2>&1 || \
-                bitcoin-cli -conf="$QT_CONF" loadwallet "miner" >/dev/null 2>&1 || true
-            QT_PAYOUT_ADDR="$(bitcoin-cli -conf="$QT_CONF" -rpcwallet=miner \
-                getnewaddress 2>/dev/null || true)"
+        if bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" getblockchaininfo >/dev/null 2>&1; then
+            bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
+                createwallet "miner" >/dev/null 2>&1 || \
+                bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
+                    loadwallet "miner" >/dev/null 2>&1 || true
+            QT_PAYOUT_ADDR="$(bitcoin-cli -datadir="$QT_DATADIR" -conf="$QT_CONF" \
+                -rpcwallet=miner getnewaddress 2>/dev/null || true)"
             if [[ -n "$QT_PAYOUT_ADDR" ]]; then
                 echo "Qt miner wallet loaded; pool payout address: $QT_PAYOUT_ADDR"
             else
