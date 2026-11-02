@@ -1,0 +1,1338 @@
+//! run-bitcoin-miner — Rust port of run-bitcoin-miner.sh.
+//!
+//! Boots a local gnostr-pool demo mesh: regtest bitcoind, N pool IPFS nodes
+//! + miner nodes (kubo daemons), the pleblottery SV2 pool, the sv2 CPU miner,
+//! the pool dashboard, and optionally a Bitcoin Qt GUI node and a mempool
+//! filler. Heartbeats go to gnostr-pool/control/v1, mempool snapshots to
+//! gnostr-pool/mempool/v1, both over the nodes' Kubo RPC.
+//!
+//! Modes (mirrors the shell script):
+//!   --pools N              cluster of N pool nodes + 1 miner + dashboard
+//!   --connect <peer>       single miner node joining a running mesh
+//!   --pools N --connect P  cluster branched onto a running mesh via P
+//!
+//! Run from anywhere: paths resolve relative to this crate (CARGO_MANIFEST_DIR).
+//! Build: cargo build --example run-bitcoin-miner
+
+use clap::Parser;
+use std::io::Write;
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// CLI (mirrors run-bitcoin-miner.sh flags)
+// ---------------------------------------------------------------------------
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "run-bitcoin-miner",
+    about = "gnostr-pool demo orchestrator (Rust port of run-bitcoin-miner.sh)"
+)]
+struct Args {
+    /// Boot a cluster of N pool nodes + 1 miner node, plus the dashboard.
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=20))]
+    pools: Option<u32>,
+
+    /// Join a running mesh through this peer (multiaddr or bare peer ID).
+    #[arg(long)]
+    connect: Option<String>,
+
+    /// Limit the CPU miner to half-open nonce ranges: "example" or
+    /// start-end,start-end,... (start < end <= 2^32-1).
+    #[arg(long)]
+    gaps: Option<String>,
+
+    /// Declare N cooperating CPU miners in the mesh (nonce stride).
+    #[arg(long, default_value_t = 1)]
+    miners: u32,
+
+    /// Override the derived nonce_start partition.
+    #[arg(long)]
+    nonce_start: Option<u32>,
+
+    /// (regtest) Self-send 0.001 BTC every SECS seconds (decimals allowed).
+    #[arg(long, default_value_t = 0.0)]
+    tx_spam: f64,
+
+    /// Also launch a Bitcoin Qt node wired into this regtest network.
+    #[arg(long)]
+    gui: bool,
+
+    /// Mesh node only, do not mine.
+    #[arg(long)]
+    no_mine: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Constants (keep in sync with run-bitcoin-miner.sh)
+// ---------------------------------------------------------------------------
+
+const POOL_SWARM_BASE: u16 = 4100;
+const POOL_API_BASE: u16 = 5100;
+const POOL_GW_BASE: u16 = 8180;
+const MINER_SWARM_BASE: u16 = 4200;
+const MINER_API_BASE: u16 = 5200;
+const MINER_GW_BASE: u16 = 8280;
+const POOL_MAX_INDEX: u16 = 60;
+const MINER_MAX_INDEX: u16 = 99;
+const DASHBOARD_PORT: u16 = 8199;
+
+const PROTO_ID: &str = "gnostr-pool/v1";
+const AGENT_SUFFIX: &str = "gnostr/pool/v1";
+const POOL_TOPICS: [&str; 5] = [
+    "gnostr-pool/shares/v1",
+    "gnostr-pool/templates/v1",
+    "gnostr-pool/blocks/v1",
+    "gnostr-pool/control/v1",
+    "gnostr-pool/mempool/v1",
+];
+/// Last height with a nonzero regtest subsidy (halving every 150 blocks;
+/// 50 BTC >> 33 == 0).
+const LAST_SUBSIDY_HEIGHT: u64 = 4949;
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+fn conf() -> PathBuf {
+    root().join("bitcoin.conf")
+}
+fn datadir() -> PathBuf {
+    root().join("data")
+}
+fn log_path() -> PathBuf {
+    root().join("pool_server.log")
+}
+fn ipfs_bin() -> PathBuf {
+    root().join("../../cmd/ipfs/ipfs")
+}
+fn ipfs_home() -> PathBuf {
+    root().join("ipfs")
+}
+
+/// Cargo's target directory for builds run in `dir`. Resolved via
+/// `cargo metadata` so CARGO_TARGET_DIR and ~/.cargo/config.toml target-dir
+/// overrides (e.g. a shared cache) are honored; falls back to <dir>/target.
+fn target_dir(dir: &Path) -> PathBuf {
+    let resolved = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .and_then(|v| v["target_directory"].as_str().map(String::from));
+    resolved.map(PathBuf::from).unwrap_or_else(|| dir.join("target"))
+}
+
+// ---------------------------------------------------------------------------
+// Child PID registry — everything we spawn dies with us (SIGTERM first,
+// matching the shell script's cleanup trap).
+// ---------------------------------------------------------------------------
+
+fn kill_all(children: &[u32]) {
+    for pid in children {
+        unsafe {
+            libc::kill(*pid as i32, libc::SIGTERM);
+        }
+    }
+}
+
+/// Global list of child PIDs (tracked processes are killed at exit).
+fn pids() -> &'static Mutex<Vec<u32>> {
+    static PIDS: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+    PIDS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn track(child: &Child) -> u32 {
+    let pid = child.id();
+    pids().lock().unwrap().push(pid);
+    pid
+}
+
+fn pid_alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+/// Run a command to completion; return trimmed stdout on success.
+fn run(cmd: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new(cmd).args(args).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn run_env(cmd: &str, args: &[&str], envs: &[(&str, &str)]) -> Option<String> {
+    let mut c = Command::new(cmd);
+    c.args(args);
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    let out = c.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// bitcoin-cli against the main node.
+fn btc(args: &[&str]) -> Option<String> {
+    let mut a: Vec<String> = vec![
+        format!("-conf={}", conf().display()),
+        format!("-datadir={}", datadir().display()),
+    ];
+    a.extend(args.iter().map(|s| s.to_string()));
+    let aref: Vec<&str> = a.iter().map(String::as_str).collect();
+    run("bitcoin-cli", &aref)
+}
+
+fn port_in_use(port: u16) -> bool {
+    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(200)).is_ok()
+}
+
+/// base64url-encode without padding and add the multibase "u" prefix, the
+/// form kubo's pubsub HTTP commands expect for topic names.
+fn encode_topic(t: &str) -> String {
+    const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::from("u");
+    let b = t.as_bytes();
+    for chunk in b.chunks(3) {
+        let n = chunk
+            .iter()
+            .fold(0u32, |acc, &c| (acc << 8) | c as u32)
+            << (8 * (3 - chunk.len()));
+        let chars = match chunk.len() {
+            3 => 4,
+            2 => 3,
+            _ => 2,
+        };
+        for i in 0..chars {
+            out.push(TBL[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+/// POST to a kubo node's CoreAPI; returns the body on success.
+fn kubo_api(api_port: u16, path: &str) -> Option<String> {
+    run(
+        "curl",
+        &[
+            "-sf",
+            "-X",
+            "POST",
+            &format!("http://127.0.0.1:{api_port}/api/v0{path}"),
+        ],
+    )
+}
+
+/// Publish a payload on a pubsub topic via a node's API (curl -F file=@-).
+fn kubo_pub(api_port: u16, topic_enc: &str, payload: &str) {
+    let child = Command::new("curl")
+        .args([
+            "-sf",
+            "-X",
+            "POST",
+            "-F",
+            "file=@-",
+            &format!("http://127.0.0.1:{api_port}/api/v0/pubsub/pub?arg={topic_enc}"),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Ok(mut c) = child {
+        if let Some(mut stdin) = c.stdin.take() {
+            let _ = stdin.write_all(payload.as_bytes());
+        }
+        let _ = c.wait();
+    }
+}
+
+fn peer_id(api_port: u16) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&kubo_api(api_port, "/id")?).ok()?;
+    Some(v["ID"].as_str()?.to_string())
+}
+
+fn gaps_to_toml(spec: &str) -> Result<String, String> {
+    let spec = if spec == "example" {
+        "1500000000-2000000000,2500000000-3000000000,3500000000-4000000000"
+    } else {
+        spec
+    };
+    let mut parts = Vec::new();
+    for pair in spec.split(',') {
+        let (s, e) = pair
+            .split_once('-')
+            .ok_or_else(|| format!("invalid --gaps range '{pair}' (want start-end)"))?;
+        let s: u64 = s.parse().map_err(|_| format!("invalid --gaps range '{pair}'"))?;
+        let e: u64 = e.parse().map_err(|_| format!("invalid --gaps range '{pair}'"))?;
+        if s >= e || e > u32::MAX as u64 {
+            return Err(format!(
+                "invalid --gaps range '{pair}' (want start < end <= 2^32-1)"
+            ));
+        }
+        parts.push(format!("[{s}, {e}]"));
+    }
+    Ok(format!("[{}]", parts.join(", ")))
+}
+
+// ---------------------------------------------------------------------------
+// bitcoind bootstrap
+// ---------------------------------------------------------------------------
+
+struct BtcNode {
+    chain: String,
+    p2p_port: u16,
+    /// Fresh address from the main node's "miner" wallet (regtest only).
+    regtest_addr: Option<String>,
+}
+
+fn conf_value(key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(conf()).ok()?;
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix(&format!("{key}=")) {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+fn ensure_bitcoind() -> BtcNode {
+    let p2p_port = conf_value("port").and_then(|v| v.parse().ok()).unwrap_or(18444);
+    let rpc_port = conf_value("rpcport")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(18443);
+
+    if btc(&["getblockchaininfo"]).is_none() {
+        let _ = std::fs::create_dir_all(datadir());
+        // Network, datadir and ports explicit on the command line (CLI wins
+        // over the conf) so the node can never boot onto the wrong chain.
+        let status = Command::new("bitcoind")
+            .args([
+                "-regtest",
+                &format!("-datadir={}", datadir().display()),
+                &format!("-conf={}", conf().display()),
+                &format!("-port={p2p_port}"),
+                &format!("-rpcport={rpc_port}"),
+                "-daemon",
+            ])
+            .status();
+        println!(
+            "bitcoind launching: -regtest -datadir={} -port={p2p_port} -rpcport={rpc_port}",
+            datadir().display()
+        );
+        if let Err(e) = status {
+            eprintln!("error: could not launch bitcoind: {e}");
+        }
+        for _ in 0..30 {
+            if btc(&["getblockchaininfo"]).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    let info: serde_json::Value =
+        serde_json::from_str(&btc(&["getblockchaininfo"]).unwrap_or_default())
+            .unwrap_or(serde_json::Value::Null);
+    let chain = info["chain"].as_str().unwrap_or("unknown").to_string();
+    println!("Bitcoin node chain: {chain}");
+
+    let mut regtest_addr = None;
+    if chain == "regtest" {
+        // The wallet survives bitcoind restarts on disk: create it the first
+        // time, load it on later runs.
+        if btc(&["createwallet", "miner"]).is_none() {
+            let _ = btc(&["loadwallet", "miner"]);
+        }
+        regtest_addr = btc(&["-rpcwallet=miner", "getnewaddress"]);
+        let height: u64 = btc(&["getblockcount"])
+            .and_then(|h| h.parse().ok())
+            .unwrap_or(0);
+        if let (Some(addr), true) = (&regtest_addr, height < 101) {
+            let _ = btc(&["generatetoaddress", &(101 - height).to_string(), addr]);
+        }
+        if height > LAST_SUBSIDY_HEIGHT {
+            eprintln!(
+                "warning: regtest chain is at height {height} — the block subsidy has\n\
+                 \x20        halved to 0 BTC (halving every 150 blocks), so pool coinbases\n\
+                 \x20        pay nothing. For visible rewards, reset the chain:\n\
+                 \x20          stop this script and bitcoind, then remove\n\
+                 \x20          {}/regtest/{{blocks,chainstate}}",
+                datadir().display()
+            );
+        }
+    }
+    BtcNode {
+        chain,
+        p2p_port,
+        regtest_addr,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// --tx-spam mempool filler (regtest only)
+// ---------------------------------------------------------------------------
+
+fn start_tx_spam(secs: f64, chain: &str) {
+    if secs <= 0.0 || chain != "regtest" {
+        return;
+    }
+    std::thread::spawn(move || loop {
+        if let Some(a) = btc(&["-rpcwallet=miner", "getnewaddress"]) {
+            let _ = btc(&["-rpcwallet=miner", "sendtoaddress", &a, "0.001"]);
+        }
+        std::thread::sleep(Duration::from_secs_f64(secs));
+    });
+    println!("mempool filler: self-sending 0.001 BTC every {secs}s");
+}
+
+// ---------------------------------------------------------------------------
+// --gui: Qt node + its own miner wallet as the pool payout target
+// ---------------------------------------------------------------------------
+
+fn start_gui() -> Option<String> {
+    let qt_bin = std::env::var("BITCOIN_QT_BIN").unwrap_or_else(|_| {
+        root()
+            .join("../../../bitcoin-gui-qml/build/bin/bitcoin-qt")
+            .to_string_lossy()
+            .to_string()
+    });
+    let qt_conf = root().join("bitcoin-qt-node.conf");
+    let qt_datadir = std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| {
+        format!(
+            "{}/Library/Application Support/Bitcoin2",
+            std::env::var("HOME").unwrap_or_default()
+        )
+    });
+    let cli = |args: &[&str]| -> Option<String> {
+        let mut a: Vec<String> = vec![
+            format!("-datadir={qt_datadir}"),
+            format!("-conf={}", qt_conf.display()),
+        ];
+        a.extend(args.iter().map(|s| s.to_string()));
+        let aref: Vec<&str> = a.iter().map(String::as_str).collect();
+        run("bitcoin-cli", &aref)
+    };
+
+    if !Path::new(&qt_bin).exists() {
+        eprintln!("warning: bitcoin-qt not found at {qt_bin}");
+        eprintln!("         set BITCOIN_QT_BIN to your build's bitcoin-qt path.");
+        return None;
+    }
+    if port_in_use(18543) {
+        println!("Qt node RPC port 18543 already in use — attaching to the running GUI.");
+    } else {
+        let logf = std::fs::File::create(root().join("qt-node.log")).ok()?;
+        match Command::new(&qt_bin)
+            .args([
+                &format!("-datadir={qt_datadir}"),
+                &format!("-conf={}", qt_conf.display()),
+            ])
+            .stdout(logf.try_clone().ok()?)
+            .stderr(logf)
+            .spawn()
+        {
+            Ok(child) => {
+                track(&child);
+                println!("Qt node launching: {qt_bin}");
+                println!("  datadir: {qt_datadir} (explicit, overrides any default)");
+            }
+            Err(e) => {
+                eprintln!("warning: could not launch bitcoin-qt: {e}");
+                return None;
+            }
+        }
+    }
+    // Wait for the GUI's RPC, then create/load its own "miner" wallet and
+    // hand the pool a fresh payout address from it (a wallet dir can only be
+    // loaded by one node, so the GUI cannot share the main node's wallet).
+    for _ in 0..90 {
+        if cli(&["getblockchaininfo"]).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if cli(&["getblockchaininfo"]).is_none() {
+        eprintln!("warning: Qt node RPC did not come up; pool pays the main node's wallet.");
+        return None;
+    }
+    if cli(&["createwallet", "miner"]).is_none() {
+        let _ = cli(&["loadwallet", "miner"]);
+    }
+    let addr = cli(&["-rpcwallet=miner", "getnewaddress"]);
+    match &addr {
+        Some(a) => println!("Qt miner wallet loaded; pool payout address: {a}"),
+        None => eprintln!(
+            "warning: could not get a Qt wallet address; pool pays the main node's wallet."
+        ),
+    }
+    addr
+}
+
+// ---------------------------------------------------------------------------
+// IPFS node lifecycle (claim, init, start, reap)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum NodeKind {
+    Pool,
+    Miner,
+}
+
+impl NodeKind {
+    fn bases(self) -> (u16, u16, u16, u16) {
+        match self {
+            NodeKind::Pool => (POOL_SWARM_BASE, POOL_API_BASE, POOL_GW_BASE, POOL_MAX_INDEX),
+            NodeKind::Miner => (
+                MINER_SWARM_BASE,
+                MINER_API_BASE,
+                MINER_GW_BASE,
+                MINER_MAX_INDEX,
+            ),
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            NodeKind::Pool => "pool",
+            NodeKind::Miner => "miner",
+        }
+    }
+}
+
+/// Lowest index whose swarm and API ports are both free.
+fn claim_index(kind: NodeKind, skip: &[String]) -> Option<u16> {
+    let (swarm_b, api_b, _, max) = kind.bases();
+    for i in 1..=max {
+        if skip.contains(&format!("{}-{i}", kind.label())) {
+            continue;
+        }
+        if !port_in_use(swarm_b + i) && !port_in_use(api_b + i) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Reap daemons from dead runs via $IPFS_HOME/<name>.pid (line 1: daemon
+/// pid, line 2: owning script pid). A live owner is never touched.
+fn reap_orphans() {
+    let Ok(rd) = std::fs::read_dir(ipfs_home()) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("pid") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let mut lines = text.lines();
+        let dpid: Option<u32> = lines.next().and_then(|s| s.trim().parse().ok());
+        let opid: Option<u32> = lines.next().and_then(|s| s.trim().parse().ok());
+        if let Some(o) = opid {
+            if pid_alive(o) {
+                continue; // owned by a live run
+            }
+        }
+        if let Some(d) = dpid {
+            if pid_alive(d) {
+                unsafe {
+                    libc::kill(d as i32, libc::SIGTERM);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16) {
+    let p = path.to_string_lossy().to_string();
+    let envs = [("IPFS_PATH", p.as_str())];
+    let bin = ipfs_bin().to_string_lossy().to_string();
+    if !path.exists() {
+        let _ = run_env(&bin, &["init"], &envs);
+    }
+    for args in [
+        vec!["config", "--json", "Pubsub.Enabled", "true"],
+        vec!["config", "--json", "Bootstrap", "[]"],
+        vec!["config", "--json", "Routing.Type", "\"none\""],
+        vec!["config", "--json", "Discovery.MDNS.Enabled", "true"],
+        // Identify as a pool node on /api/v0/id and libp2p identify.
+        vec!["config", "Version.AgentSuffix", AGENT_SUFFIX],
+        // Allow the dashboard page to query this node's API cross-origin.
+        vec![
+            "config",
+            "--json",
+            "API.HTTPHeaders.Access-Control-Allow-Origin",
+            "[\"*\"]",
+        ],
+    ] {
+        let _ = run_env(&bin, &args, &envs);
+    }
+    let swarm_cfg = format!("[\"/ip4/127.0.0.1/tcp/{swarm}\"]");
+    let _ = run_env(&bin, &["config", "--json", "Addresses.Swarm", &swarm_cfg], &envs);
+    let api_cfg = format!("/ip4/127.0.0.1/tcp/{api}");
+    let _ = run_env(&bin, &["config", "Addresses.API", &api_cfg], &envs);
+    let gw_cfg = format!("/ip4/127.0.0.1/tcp/{gw}");
+    let _ = run_env(&bin, &["config", "Addresses.Gateway", &gw_cfg], &envs);
+}
+
+fn ipfs_node_wait(api: u16) -> bool {
+    for _ in 0..30 {
+        if kubo_api(api, "/id").is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    false
+}
+
+#[derive(Clone)]
+struct MeshNode {
+    name: String,
+    api: u16,
+    swarm: u16,
+    peer: String,
+}
+
+/// Claim the next workable index and start the node, retrying past indices
+/// whose daemons fail to come up (repo lock races with concurrent runs).
+fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<String>) -> Option<MeshNode> {
+    let (swarm_b, api_b, gw_b, _) = kind.bases();
+    for _ in 0..10 {
+        let i = claim_index(kind, skip)?;
+        skip.push(format!("{}-{i}", kind.label()));
+        let name = format!("{}-{i}", kind.label());
+        // Cross-run claim lock (mkdir is atomic); steal if the owner is dead.
+        let lock_dir = ipfs_home().join(".claims").join(&name);
+        let _ = std::fs::create_dir_all(lock_dir.parent().unwrap());
+        if std::fs::create_dir(&lock_dir).is_err() {
+            let owner = std::fs::read_to_string(lock_dir.join("owner"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok());
+            match owner {
+                Some(o) if pid_alive(o) => continue,
+                _ => {
+                    let _ = std::fs::remove_dir_all(&lock_dir);
+                    if std::fs::create_dir(&lock_dir).is_err() {
+                        continue;
+                    }
+                }
+            }
+        }
+        let _ = std::fs::write(lock_dir.join("owner"), std::process::id().to_string());
+
+        let path = ipfs_home().join(&name);
+        let (swarm, api, gw) = (swarm_b + i, api_b + i, gw_b + i);
+        ipfs_node_init(&path, swarm, api, gw);
+        let logf = std::fs::File::create(ipfs_home().join(format!("{name}.log"))).ok()?;
+        let child = Command::new(ipfs_bin())
+            .arg("daemon")
+            .env("IPFS_PATH", &path)
+            .stdout(logf.try_clone().ok()?)
+            .stderr(logf)
+            .spawn()
+            .ok()?;
+        let dpid = track(&child);
+        // Pidfile for cross-run orphan reaping (daemon pid, owner pid).
+        let _ = std::fs::write(
+            ipfs_home().join(format!("{name}.pid")),
+            format!("{dpid}\n{}", std::process::id()),
+        );
+        if ipfs_node_wait(api) {
+            locks.push(name.clone());
+            let peer = peer_id(api).unwrap_or_default();
+            return Some(MeshNode {
+                name,
+                api,
+                swarm,
+                peer,
+            });
+        }
+        let _ = std::fs::remove_dir_all(&lock_dir);
+        eprintln!("{name} failed to start (repo lock or port race); trying next index");
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Pubsub sidecars: heartbeats, topic subscriptions, mempool feed
+// ---------------------------------------------------------------------------
+
+fn control_topic_enc() -> String {
+    encode_topic("gnostr-pool/control/v1")
+}
+
+/// Publish a health heartbeat every 5s. Miner nodes additionally carry their
+/// nonce partition and a live share count maintained in sidecar files.
+fn heartbeat(name: String, api: u16, peer: String, chain: String) {
+    let nonce_file = ipfs_home().join(format!("{name}.nonce"));
+    let share_file = ipfs_home().join(format!("{name}.shares"));
+    let topic = control_topic_enc();
+    std::thread::spawn(move || loop {
+        let mut extra = std::fs::read_to_string(&nonce_file).unwrap_or_default();
+        if let Ok(shares) = std::fs::read_to_string(&share_file) {
+            let n: u64 = shares.trim().parse().unwrap_or(0);
+            extra.push_str(&format!(",\"shares\":{n}"));
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = format!(
+            "{{\"type\":\"health\",\"pool\":\"{name}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
+        );
+        kubo_pub(api, &topic, &payload);
+        std::thread::sleep(Duration::from_secs(5));
+    });
+}
+
+/// Keep this node in every topic mesh (long-lived subscription processes).
+fn subscribe_pool_topics(api: u16) {
+    for t in POOL_TOPICS {
+        let te = encode_topic(t);
+        if let Ok(child) = Command::new("curl")
+            .args([
+                "-sf",
+                "-N",
+                "-X",
+                "POST",
+                &format!("http://127.0.0.1:{api}/api/v0/pubsub/sub?arg={te}"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            track(&child);
+        }
+    }
+}
+
+/// Publish getmempoolinfo + the 40 newest txs on gnostr-pool/mempool/v1
+/// every 2s for the dashboard's mempool tab.
+fn start_mempool_feed(api: u16) {
+    let topic = encode_topic("gnostr-pool/mempool/v1");
+    std::thread::spawn(move || loop {
+        let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let Some(info) = info else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        let txs: serde_json::Value = btc(&["getrawmempool", "true"])
+            .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&s).ok())
+            .map(|m| {
+                let mut v: Vec<_> = m.into_iter().collect();
+                v.sort_by_key(|(_, e)| e["time"].as_u64().unwrap_or(0));
+                v.reverse();
+                v.truncate(40);
+                v.into_iter()
+                    .map(|(txid, e)| {
+                        serde_json::json!({
+                            "txid": txid,
+                            "vsize": e["vsize"].as_u64().unwrap_or(0),
+                            "fee": e["fees"]["base"].as_f64().unwrap_or(0.0),
+                            "time": e["time"].as_u64().unwrap_or(0),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map(serde_json::Value::Array)
+            .unwrap_or(serde_json::json!([]));
+        let height: u64 = btc(&["getblockcount"])
+            .and_then(|h| h.parse().ok())
+            .unwrap_or(0);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = serde_json::json!({
+            "type": "mempool",
+            "height": height,
+            "size": info["size"].as_u64().unwrap_or(0),
+            "bytes": info["bytes"].as_u64().unwrap_or(0),
+            "usage": info["usage"].as_u64().unwrap_or(0),
+            "total_fee": info["total_fee"].as_f64().unwrap_or(0.0),
+            "min_fee": info["mempoolminfee"].as_f64().unwrap_or(0.0),
+            "txs": txs,
+            "ts": ts,
+        });
+        kubo_pub(api, &topic, &payload.to_string());
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    println!("mempool feed: publishing gnostr-pool/mempool/v1 every 2s");
+}
+
+// ---------------------------------------------------------------------------
+// Swarm connect / peer resolution
+// ---------------------------------------------------------------------------
+
+fn connect_node(api: u16, addr: &str) -> bool {
+    for _ in 0..3 {
+        if kubo_api(api, &format!("/swarm/connect?arg={addr}")).is_some() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    false
+}
+
+/// Echo a dialable multiaddr for the peer. Accepts a full multiaddr, one
+/// without the leading slash, or a bare peer ID (probes loopback pool/miner
+/// swarm ports, which also connects the probing node).
+fn resolve_target(api: u16, target: &str) -> Option<String> {
+    if target.starts_with('/') {
+        return Some(target.to_string());
+    }
+    if target.contains("/p2p/") {
+        return Some(format!("/{target}"));
+    }
+    eprintln!("resolving peer ID {target} on loopback ports...");
+    for p in (POOL_SWARM_BASE + 1)..=(POOL_SWARM_BASE + POOL_MAX_INDEX) {
+        let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
+        if kubo_api(api, &format!("/swarm/connect?arg={cand}")).is_some() {
+            return Some(cand);
+        }
+    }
+    for p in (MINER_SWARM_BASE + 1)..=(MINER_SWARM_BASE + MINER_MAX_INDEX) {
+        let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
+        if kubo_api(api, &format!("/swarm/connect?arg={cand}")).is_some() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// pleblottery pool server + TP peering
+// ---------------------------------------------------------------------------
+
+/// Launch pool_server (built first, then exec'ed directly so we track the
+/// real process), paying rewards to payout_addr when given. Blocks until the
+/// pool accepts sv2 connections.
+fn start_pool_server(payout_addr: Option<&str>, first_pool_api: Option<u16>) -> Option<Child> {
+    let pool_conf = root().join("pleblottery/config.toml");
+    let mut envs: Vec<(String, String)> = Vec::new();
+    if let Some(api) = first_pool_api {
+        envs.push(("PLEBLOTTERY_IPFS_API".into(), format!("127.0.0.1:{api}")));
+    }
+    // Inject the payout address via a generated config copy so the committed
+    // config.toml stays untouched.
+    if let Some(addr) = payout_addr {
+        if let Ok(text) = std::fs::read_to_string(&pool_conf) {
+            let patched = text
+                .lines()
+                .map(|l| {
+                    if l.starts_with("coinbase_output_address") {
+                        format!("coinbase_output_address = \"{addr}\"")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let gen = root()
+                .join("pleblottery")
+                .join(format!(".generated-pool-config.{}.toml", std::process::id()));
+            if std::fs::write(&gen, patched).is_ok() {
+                envs.push(("PLEBLOTTERY_CONFIG".into(), gen.to_string_lossy().to_string()));
+            }
+        }
+    }
+
+    // Build first, then exec the binary directly: with `cargo run` the
+    // tracked process is cargo, and killing it orphans the actual server.
+    let build = Command::new("cargo")
+        .args(["build", "--example", "pool_server"])
+        .current_dir(root().join("pleblottery"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !matches!(build, Ok(s) if s.success()) {
+        eprintln!("error: could not build pool_server example");
+        return None;
+    }
+    let bin = target_dir(&root().join("pleblottery")).join("debug/examples/pool_server");
+    let logf = std::fs::File::create(log_path()).ok()?;
+    let mut cmd = Command::new(bin);
+    cmd.current_dir(root().join("pleblottery"))
+        .stdout(logf.try_clone().ok()?)
+        .stderr(logf);
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let child = cmd.spawn().ok()?;
+    track(&child);
+
+    for _ in 0..300 {
+        if let Ok(log) = std::fs::read_to_string(log_path()) {
+            if log.contains("Downstream miners can connect") {
+                return Some(child);
+            }
+        }
+        if !pid_alive(child.id()) {
+            eprintln!("pool_server exited unexpectedly; see {}", log_path().display());
+            return None;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    eprintln!("timed out waiting for pool_server; see {}", log_path().display());
+    None
+}
+
+/// Peer the Template Provider's bitcoind with the main node so blocks the
+/// pool finds land on the chain the miner wallet watches. The TP spawns its
+/// own bitcoind (datadir .bitcoin-<sv2port>, RPC sv2port+1) on a fresh chain;
+/// addnode right after boot syncs it onto the main chain.
+fn peer_tp_bitcoind(p2p_port: u16) {
+    let Ok(log) = std::fs::read_to_string(log_path()) else {
+        return;
+    };
+    let Some(pos) = log.find("Template Provider running at 127.0.0.1:") else {
+        return;
+    };
+    let rest = &log[pos + "Template Provider running at 127.0.0.1:".len()..];
+    let port_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let Ok(sv2_port) = port_str.parse::<u16>() else {
+        return;
+    };
+    let tp_dir = root()
+        .join("pleblottery/template-provider")
+        .join(format!(".bitcoin-{sv2_port}"));
+    let tp_rpc = sv2_port + 1;
+    let cookie = tp_dir.join("regtest/.cookie");
+    for _ in 0..30 {
+        if cookie.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if !cookie.exists() {
+        eprintln!("warning: could not peer TP bitcoind with the main node;");
+        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
+        return;
+    }
+    let ok = run(
+        "bitcoin-cli",
+        &[
+            &format!("-datadir={}", tp_dir.display()),
+            "-regtest",
+            &format!("-rpcport={tp_rpc}"),
+            "addnode",
+            &format!("127.0.0.1:{p2p_port}"),
+            "add",
+        ],
+    )
+    .is_some();
+    if !ok {
+        eprintln!("warning: could not peer TP bitcoind with the main node;");
+        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
+        return;
+    }
+    println!("TP bitcoind peered with main node — pool blocks land on the main chain.");
+    // Wait until the TP has synced the main chain so the miner starts on the
+    // real tip instead of a stale private chain (best effort).
+    let target: u64 = btc(&["getblockcount"])
+        .and_then(|h| h.parse().ok())
+        .unwrap_or(0);
+    for _ in 0..60 {
+        let h: u64 = run(
+            "bitcoin-cli",
+            &[
+                &format!("-datadir={}", tp_dir.display()),
+                "-regtest",
+                &format!("-rpcport={tp_rpc}"),
+                "getblockcount",
+            ],
+        )
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+        if h >= target {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CPU miner (foreground): nonce partition + optional gaps + share counting
+// ---------------------------------------------------------------------------
+
+/// Forward one miner output line; count "Submitting share" into the
+/// heartbeat sidecar file.
+fn count_line(line: &str, share_file: &Path, count: &mut u64) {
+    println!("{line}");
+    if line.contains("Submitting share") {
+        *count += 1;
+        let _ = std::fs::write(share_file, count.to_string());
+    }
+}
+
+fn start_cpu_miner(
+    miner_name: &str,
+    miner_api: u16,
+    nonce_start: u32,
+    miners_total: u32,
+    gaps_toml: Option<&str>,
+) {
+    let miner_dir = root().join("sv2-cpu-miner");
+    let mut conf_path = miner_dir.join("config.toml");
+    let mut generated = None;
+    if let Some(gaps) = gaps_toml {
+        let gen = miner_dir.join(format!(".generated-config.{}.toml", std::process::id()));
+        if let Ok(text) = std::fs::read_to_string(&conf_path) {
+            if std::fs::write(&gen, format!("{text}\nnonce_gaps = {gaps}\n")).is_ok() {
+                generated = Some(gen.clone());
+                conf_path = gen;
+            }
+        }
+    }
+    // Heartbeat sidecars: nonce partition (JSON fragment) + live share count.
+    let nonce_file = ipfs_home().join(format!("{miner_name}.nonce"));
+    let share_file = ipfs_home().join(format!("{miner_name}.shares"));
+    let _ = std::fs::write(
+        &nonce_file,
+        format!(
+            ",\"nonce\":{{\"start\":{nonce_start},\"stride\":{miners_total},\"gaps\":{}}}",
+            gaps_toml.unwrap_or("null")
+        ),
+    );
+    let _ = std::fs::write(&share_file, "0");
+    println!(
+        "CPU miner nonce partition: start {nonce_start} stride {miners_total}{}",
+        gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
+    );
+
+    let mut child = Command::new("cargo")
+        .args(["run", "--", "-c"])
+        .arg(&conf_path)
+        .current_dir(&miner_dir)
+        .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
+        .env("CPU_MINER__CPU_USAGE_PERCENT", "1")
+        .env("CPU_MINER__NONCE_START", nonce_start.to_string())
+        .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())
+        .env("CPU_MINER__IPFS_API", format!("127.0.0.1:{miner_api}"))
+        .env("CPU_MINER__MINER_ID", miner_name)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to start cpu miner (cargo run)");
+    track(&child);
+
+    // Forward both streams; count submitted shares into the sidecar file.
+    let mut share_count = 0u64;
+    if let Some(stderr) = child.stderr.take() {
+        let sf = share_file.clone();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader};
+            let mut sc = 0u64;
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                count_line(&line, &sf, &mut sc);
+            }
+        });
+    }
+    if let Some(stdout) = child.stdout.take() {
+        use std::io::{BufRead, BufReader};
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            count_line(&line, &share_file, &mut share_count);
+        }
+    }
+    let _ = child.wait();
+    if let Some(gen) = generated {
+        let _ = std::fs::remove_file(gen);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard (pool_dashboard example binary)
+// ---------------------------------------------------------------------------
+
+fn start_dashboard(cluster: &[MeshNode], branch_target: Option<&str>) {
+    if std::env::var("POOL_DASHBOARD").as_deref() == Ok("0") {
+        return;
+    }
+    if kubo_api(DASHBOARD_PORT, "/id").is_some() {
+        println!("Pool dashboard already running: http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
+        // Still join this cluster to the dashboard node, or the new nodes
+        // never show up on the mesh graph.
+        for n in cluster {
+            connect_node(
+                DASHBOARD_PORT,
+                &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
+            );
+        }
+        return;
+    }
+    let _ = Command::new("cargo")
+        .args(["build", "--example", "pool_dashboard"])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let bin = target_dir(root()).join("debug/examples/pool_dashboard");
+    if !bin.exists() {
+        eprintln!("warning: dashboard binary not built; skipping dashboard.");
+        return;
+    }
+    let repo = ipfs_home().join("dashboard");
+    // Existing dashboard repos predate the suffix baked into the example's
+    // init config; set it here when present.
+    if repo.join("config").exists() {
+        let _ = run_env(
+            &ipfs_bin().to_string_lossy(),
+            &["config", "Version.AgentSuffix", AGENT_SUFFIX],
+            &[("IPFS_PATH", &repo.to_string_lossy())],
+        );
+    }
+    let logf = std::fs::File::create(ipfs_home().join("dashboard.log")).unwrap();
+    match Command::new(bin)
+        .env("POOL_DASHBOARD_REPO", &repo)
+        .env("POOL_DASHBOARD_PORT", DASHBOARD_PORT.to_string())
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            let dpid = track(&child);
+            let _ = std::fs::write(
+                ipfs_home().join("dashboard.pid"),
+                format!("{dpid}\n{}", std::process::id()),
+            );
+            if ipfs_node_wait(DASHBOARD_PORT) {
+                for n in cluster {
+                    connect_node(
+                        DASHBOARD_PORT,
+                        &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
+                    );
+                }
+                if let Some(t) = branch_target {
+                    connect_node(DASHBOARD_PORT, t);
+                }
+            }
+            println!("Pool dashboard: http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
+        }
+        Err(e) => eprintln!("warning: could not start dashboard: {e}"),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// main
+// ---------------------------------------------------------------------------
+
+fn main() {
+    let args = Args::parse();
+    if args.miners < 1 {
+        eprintln!("--miners must be a positive integer");
+        std::process::exit(1);
+    }
+    if let Some(ns) = args.nonce_start {
+        if ns == u32::MAX {
+            // allowed; kept for parity with the shell script's range check
+        }
+        let _ = ns;
+    }
+    let gaps_toml = match args.gaps.as_deref().map(gaps_to_toml) {
+        Some(Ok(g)) => Some(g),
+        Some(Err(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        None => None,
+    };
+
+    // Kill everything we spawned on Ctrl-C / SIGTERM, like the shell trap.
+    ctrlc::set_handler(move || {
+        let pids = pids().lock().unwrap().clone();
+        kill_all(&pids);
+        std::process::exit(130);
+    })
+    .expect("failed to install signal handler");
+
+    let btc_node = ensure_bitcoind();
+    start_tx_spam(args.tx_spam, &btc_node.chain);
+    let qt_payout = if args.gui { start_gui() } else { None };
+
+    let ipfs_pool = std::env::var("IPFS_POOL").as_deref() != Ok("0");
+    if ipfs_pool && !ipfs_bin().exists() {
+        eprintln!(
+            "warning: {} not found (run 'make build' at the repo root);",
+            ipfs_bin().display()
+        );
+        eprintln!("         continuing without IPFS pool nodes.");
+    }
+    let _ = std::fs::create_dir_all(ipfs_home());
+    let mut skip: Vec<String> = Vec::new();
+    let mut locks: Vec<String> = Vec::new();
+
+    // --- --connect-only mode ------------------------------------------------
+    if args.connect.is_some() && args.pools.is_none() {
+        if !ipfs_pool || !ipfs_bin().exists() {
+            eprintln!("error: {} not found (run 'make build' at the repo root)", ipfs_bin().display());
+            std::process::exit(1);
+        }
+        reap_orphans();
+        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks) else {
+            eprintln!("error: no free miner indices");
+            std::process::exit(1);
+        };
+        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.nonce", node.name)));
+        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.shares", node.name)));
+
+        let target = match resolve_target(node.api, args.connect.as_deref().unwrap()) {
+            Some(t) => t,
+            None => {
+                eprintln!("error: could not reach peer {}", args.connect.as_deref().unwrap());
+                std::process::exit(1);
+            }
+        };
+        if connect_node(node.api, &target) {
+            println!("connected via {target}");
+        }
+        subscribe_pool_topics(node.api);
+        heartbeat(node.name.clone(), node.api, node.peer.clone(), btc_node.chain.clone());
+        start_mempool_feed(node.api);
+
+        println!("{} up: peer {}", node.name, node.peer);
+        println!("  swarm /ip4/127.0.0.1/tcp/{}  api http://127.0.0.1:{}", node.swarm, node.api);
+        println!("  joined mesh via the given peer only; Ctrl-C to stop.");
+
+        if args.no_mine {
+            println!("  --no-mine: mesh node only.");
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+
+        // This node's claimed index is its nonce partition (start = index-1,
+        // stride = --miners); --nonce-start overrides the start.
+        let idx: u32 = node.name["miner-".len()..].parse().unwrap_or(1);
+        let nonce_start = args.nonce_start.unwrap_or(idx - 1);
+        println!("Pool is live. Starting miner (Ctrl-C to stop)...");
+        start_cpu_miner(
+            &node.name,
+            node.api,
+            nonce_start,
+            args.miners,
+            gaps_toml.as_deref(),
+        );
+        return;
+    }
+
+    // --- cluster mode -------------------------------------------------------
+    let pools = args.pools.unwrap_or(1);
+    let mut nodes: Vec<MeshNode> = Vec::new();
+    let mut miner_node: Option<MeshNode> = None;
+
+    if ipfs_pool && ipfs_bin().exists() {
+        reap_orphans();
+        for _ in 0..pools {
+            let Some(node) = claim_and_start(NodeKind::Pool, &mut skip, &mut locks) else {
+                eprintln!("error: could not start a pool node");
+                std::process::exit(1);
+            };
+            nodes.push(node);
+        }
+        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks) else {
+            eprintln!("error: could not start a miner node");
+            std::process::exit(1);
+        };
+        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.nonce", node.name)));
+        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.shares", node.name)));
+        miner_node = Some(node);
+
+        // Full-mesh connect within the new cluster.
+        let all: Vec<&MeshNode> = nodes.iter().chain(miner_node.iter()).collect();
+        for a in &all {
+            for b in &all {
+                if a.name != b.name {
+                    connect_node(
+                        a.api,
+                        &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", b.swarm, b.peer),
+                    );
+                }
+            }
+        }
+
+        // Branch onto a running mesh through the given peer.
+        let mut branch_target = None;
+        if let Some(connect) = args.connect.as_deref() {
+            match resolve_target(nodes[0].api, connect) {
+                Some(t) => {
+                    for n in &all {
+                        connect_node(n.api, &t);
+                    }
+                    println!("branched onto mesh via {t}");
+                    branch_target = Some(t);
+                }
+                None => {
+                    eprintln!("error: could not reach peer {connect}");
+                    std::process::exit(1);
+                }
+            }
+        }
+
+        // Join every topic mesh, then heartbeat + mempool feed.
+        for n in &all {
+            subscribe_pool_topics(n.api);
+        }
+        for n in &all {
+            heartbeat(n.name.clone(), n.api, n.peer.clone(), btc_node.chain.clone());
+        }
+        start_mempool_feed(nodes[0].api);
+
+        println!("IPFS pool cluster up ({} nodes):", all.len());
+        for n in &all {
+            println!("  {}: peer {} api http://127.0.0.1:{}", n.name, n.peer, n.api);
+        }
+
+        start_dashboard(&all.into_iter().cloned().collect::<Vec<_>>(), branch_target.as_deref());
+    }
+
+    if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {
+        println!("IPFS_MESH_ONLY=1: mesh running, mining stack not started. Ctrl-C to stop.");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
+    // Pool server: pay the Qt wallet when --gui gave us an address, else the
+    // main node's regtest wallet, else config.toml as-is.
+    let from_qt = qt_payout.is_some();
+    let payout = qt_payout.or(btc_node.regtest_addr.clone());
+    match &payout {
+        Some(a) if from_qt => println!("Pool pays the Qt node's miner wallet: {a}"),
+        Some(a) => println!("Pool pays regtest wallet: {a}"),
+        None => {}
+    }
+    let first_pool_api = nodes.first().map(|n| n.api);
+    let _pool = start_pool_server(payout.as_deref(), first_pool_api)
+        .expect("pool_server failed to start");
+    peer_tp_bitcoind(btc_node.p2p_port);
+
+    let Some(miner) = miner_node else {
+        eprintln!("no miner node (IPFS disabled); pool is running, Ctrl-C to stop.");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    };
+    let idx: u32 = miner.name["miner-".len()..].parse().unwrap_or(1);
+    let nonce_start = args.nonce_start.unwrap_or(idx - 1);
+    println!("Pool is live. Starting miner (Ctrl-C to stop)...");
+    start_cpu_miner(
+        &miner.name,
+        miner.api,
+        nonce_start,
+        args.miners,
+        gaps_toml.as_deref(),
+    );
+}
