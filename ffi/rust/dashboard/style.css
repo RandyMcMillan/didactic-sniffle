@@ -245,6 +245,10 @@ body[data-view="messages"] .feed { max-height: none; flex: 1; }
 .sort-toggle.desc::before { content: "\25BC"; }
 .sort-toggle:hover { color: var(--fg); }
 .peer-detail { padding: 10px 12px; }
+/* Role glyphs: droplet = pool (blue), pickaxe = miner (green). */
+.role-icon { display: inline-block; vertical-align: -2px; margin-right: 5px; }
+.role-icon.pool { color: #00b0ff; }
+.role-icon.miner { color: #00e676; }
 .feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
 .msg-group-head {
     display: flex;
