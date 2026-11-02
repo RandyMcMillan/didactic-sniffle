@@ -18,6 +18,7 @@ MINERS_TOTAL=1
 NONCE_START=0
 NO_MINE=0
 TX_SPAM=0
+GUI=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --pools)
@@ -41,6 +42,10 @@ while [[ $# -gt 0 ]]; do
             TX_SPAM="${2:?--tx-spam requires seconds between transactions}"
             shift 2
             ;;
+        --gui)
+            GUI=1
+            shift
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -51,7 +56,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--nonce-start K] [--tx-spam SECS] [--gui] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -133,6 +138,12 @@ fi
 #                          wallet to a fresh address every SECS seconds, so
 #                          pool templates carry real transactions. Sub-second
 #                          values (e.g. 0.2) build a visible mempool backlog.
+#   --gui                  also launch a Bitcoin Qt node (bitcoin-gui-qml
+#                          build by default; override with BITCOIN_QT_BIN)
+#                          pre-wired to join this regtest network via
+#                          bitcoin-qt-node.conf. Detached: keeps running
+#                          after this script exits — use its GUI to watch
+#                          the chain and create transactions.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -303,6 +314,25 @@ if [[ "$TX_SPAM" != "0" && "$CHAIN" == "regtest" ]]; then
     ) &
     PIDS+=($!)
     echo "mempool filler: self-sending 0.001 BTC every ${TX_SPAM}s"
+fi
+
+# --gui: launch a Bitcoin Qt node pre-wired to join this regtest network
+# (bitcoin-qt-node.conf: own datadir/ports/wallet, addnode to the pool
+# node). Detached on purpose — the GUI is for watching and transacting,
+# so it keeps running after this script exits. Override the binary with
+# BITCOIN_QT_BIN=/path/to/bitcoin-qt.
+if [[ "$GUI" == "1" ]]; then
+    QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
+    if [[ ! -x "$QT_BIN" ]]; then
+        echo "warning: bitcoin-qt not found at $QT_BIN" >&2
+        echo "         set BITCOIN_QT_BIN to your build's bitcoin-qt path." >&2
+    elif port_in_use 18543; then
+        echo "Qt node RPC port 18543 already in use — bitcoin-qt already running?"
+    else
+        nohup "$QT_BIN" -conf="$ROOT/bitcoin-qt-node.conf" \
+            >"$ROOT/qt-node.log" 2>&1 &
+        echo "Qt node launching (bitcoin-qt-node.conf): $QT_BIN"
+    fi
 fi
 
 # --- IPFS nodes ------------------------------------------------------------
