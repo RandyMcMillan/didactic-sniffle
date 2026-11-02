@@ -224,6 +224,22 @@ body[data-view="network"] canvas#mesh-graph { flex: 1; min-width: 0; min-height:
 body[data-view="local"] main,
 body[data-view="mempool"] main { overflow-y: auto; }
 
+/* Mempool page: the Live Mempool header pins to the top of the scrolling
+   <main> while its card is on screen (same idiom as the sticky group
+   headers on the messages page). Negative margins bleed over the card
+   padding so the solid background covers the full card width. */
+body[data-view="mempool"] .mempool-live h2 {
+    position: sticky;
+    /* main's scrollport for sticky is its content box; -24px (the main
+       padding) lifts the pinned header flush with the visible top edge so
+       it covers content scrolling through the padding strip. */
+    top: -24px;
+    z-index: 2;
+    background: var(--panel);
+    margin: -16px -20px 12px;
+    padding: 16px 20px 12px;
+}
+
 /* Peers & topics pages: a single card fills the viewport; the list scrolls
    inside the card, keeping the panel header on screen. */
 body[data-view="peers"] main,
