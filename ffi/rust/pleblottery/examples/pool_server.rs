@@ -20,13 +20,21 @@ struct JsonRpcResponse<T> {
     error: Option<serde_json::Value>,
 }
 
-pub struct RegtestTemplateProvider {
+#[derive(Deserialize, Debug)]
+struct BlockchainInfo {
+    chain: String,
+}
+
+/// Polls a local `bitcoind` for block templates over JSON-RPC. Works on any
+/// network the node is on (main, test, testnet4, signet, regtest); the
+/// network is detected from the node itself via `getblockchaininfo`.
+pub struct BitcoindTemplateProvider {
     rpc_url: String,
     user: String,
     pass: String,
 }
 
-impl RegtestTemplateProvider {
+impl BitcoindTemplateProvider {
     pub fn new(url: &str, user: &str, pass: &str) -> Self {
         Self {
             rpc_url: url.to_string(),
@@ -35,48 +43,65 @@ impl RegtestTemplateProvider {
         }
     }
 
-    /// Polls `bitcoind` for `getblocktemplate` using ureq inside spawn_blocking
-    pub async fn fetch_template(&self) -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
+    /// One JSON-RPC call inside spawn_blocking.
+    async fn rpc_call<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<T, Box<dyn std::error::Error + Send + Sync>> {
         let rpc_url = self.rpc_url.clone();
         let user = self.user.clone();
         let pass = self.pass.clone();
+        let method = method.to_string();
 
-        let template = tokio::task::spawn_blocking(move || -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
-            use base64::{engine::general_purpose, Engine as _};
-            let auth_header = format!(
-                "Basic {}",
-                general_purpose::STANDARD.encode(format!("{}:{}", user, pass))
-            );
+        tokio::task::spawn_blocking(
+            move || -> Result<T, Box<dyn std::error::Error + Send + Sync>> {
+                use base64::{engine::general_purpose, Engine as _};
+                let auth_header = format!(
+                    "Basic {}",
+                    general_purpose::STANDARD.encode(format!("{}:{}", user, pass))
+                );
 
-            let resp = ureq::post(&rpc_url)
-                .set("Authorization", &auth_header)
-                .send_json(serde_json::json!({
-                    "jsonrpc": "1.0",
-                    "id": "pleblottery",
-                    "method": "getblocktemplate",
-                    "params": [{"rules": ["segwit"]}]
-                }))?;
+                let resp = ureq::post(&rpc_url)
+                    .set("Authorization", &auth_header)
+                    .send_json(serde_json::json!({
+                        "jsonrpc": "1.0",
+                        "id": "pleblottery",
+                        "method": method,
+                        "params": params,
+                    }))?;
 
-            let rpc_res: JsonRpcResponse<BlockTemplate> = resp.into_json()?;
+                let rpc_res: JsonRpcResponse<T> = resp.into_json()?;
+                if let Some(err) = rpc_res.error {
+                    return Err(format!("RPC Error: {:?}", err).into());
+                }
+                rpc_res
+                    .result
+                    .ok_or_else(|| format!("Empty result from {method}").into())
+            },
+        )
+        .await?
+    }
 
-            if let Some(err) = rpc_res.error {
-                return Err(format!("RPC Error: {:?}", err).into());
-            }
+    /// Asks the node which chain it is on: main, test, testnet4, signet or
+    /// regtest (the `chain` field of `getblockchaininfo`).
+    pub async fn fetch_chain(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let info: BlockchainInfo = self.rpc_call("getblockchaininfo", serde_json::json!([])).await?;
+        Ok(info.chain)
+    }
 
-            let result = rpc_res.result.ok_or_else(|| "Empty result from getblocktemplate")?;
-            Ok(result)
-        })
-        .await??;
-
-        Ok(template)
+    /// Polls `bitcoind` for `getblocktemplate`.
+    pub async fn fetch_template(&self) -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
+        self.rpc_call("getblocktemplate", serde_json::json!([{"rules": ["segwit"]}]))
+            .await
     }
 
     /// Starts the background sync loop that polls bitcoind
-    pub async fn start_bridging<F>(&self, mut on_new_template: F)
+    pub async fn start_bridging<F>(&self, chain: &str, mut on_new_template: F)
     where
         F: FnMut(BlockTemplate) + Send + 'static,
     {
-        println!("🌉 Regtest TDP Bridge started. Polling bitcoind at {}...", self.rpc_url);
+        println!("🌉 bitcoind TDP Bridge started ({chain}). Polling {}...", self.rpc_url);
         let mut last_hash = String::new();
 
         loop {
@@ -84,7 +109,7 @@ impl RegtestTemplateProvider {
                 Ok(template) => {
                     if template.previousblockhash != last_hash {
                         println!(
-                            "📦 New Block Template fetched from Regtest! Height: {}, PrevHash: {}",
+                            "📦 New Block Template fetched from bitcoind ({chain})! Height: {}, PrevHash: {}",
                             template.height, template.previousblockhash
                         );
                         last_hash = template.previousblockhash.clone();
@@ -148,21 +173,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    // 4. Instantiate the Regtest template provider pointing to local bitcoind (RPC 18443)
-    let provider = RegtestTemplateProvider::new(
-        "http://127.0.0.1:18443",
-        "pleb",
-        "pleb",
+    // 4. Instantiate the template provider pointing at local bitcoind.
+    // Defaults match ffi/rust/bitcoin.conf (regtest, RPC 18443, pleb/pleb);
+    // override for other networks with PLEBLOTTERY_BITCOIN_RPC_URL /
+    // PLEBLOTTERY_BITCOIN_RPC_USER / PLEBLOTTERY_BITCOIN_RPC_PASS.
+    let provider = BitcoindTemplateProvider::new(
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:18443".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_USER").unwrap_or_else(|_| "pleb".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_PASS").unwrap_or_else(|_| "pleb".to_string()),
     );
 
+    // Detect the network from the node itself instead of assuming regtest.
+    let chain = match provider.fetch_chain().await {
+        Ok(chain) => {
+            println!("⛓️  bitcoind reports chain: {chain}");
+            chain
+        }
+        Err(e) => {
+            eprintln!("⚠️ Could not detect bitcoin network from bitcoind: {e}");
+            "unknown".to_string()
+        }
+    };
+    // Cross-check the config's declared network (if any) against the node.
+    if let Some(declared) = config.mining_server_config.bitcoin_network {
+        match pleblottery::config::parse_bitcoin_network(&chain) {
+            Some(detected) if detected != declared => eprintln!(
+                "⚠️ config declares network '{}' but bitcoind is on '{chain}' — \
+                 coinbase payouts and templates are on different networks!",
+                declared.to_core_arg()
+            ),
+            _ => {}
+        }
+    }
+
     // 5. Start bridging templates in the background
+    let bridge_chain = chain.clone();
     tokio::spawn(async move {
-        provider.start_bridging(|template| {
-            println!("🔄 Forwarding Regtest template height {} to SV2 server", template.height);
+        let cb_chain = bridge_chain.clone();
+        provider.start_bridging(&bridge_chain, move |template| {
+            println!("🔄 Forwarding {cb_chain} template height {} to SV2 server", template.height);
         }).await;
     });
 
-    println!("✅ Pleblottery + Regtest Bridge is live! Downstream miners can connect.");
+    println!("✅ Pleblottery + bitcoind ({chain}) bridge is live! Downstream miners can connect.");
     println!("Press Ctrl-C to stop.");
 
     // Keep alive

@@ -1,6 +1,6 @@
 use bitcoin::blockdata::locktime::absolute::LockTime;
 use bitcoin::transaction::Version;
-use bitcoin::{Address, Amount, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+use bitcoin::{Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
 use serde::{Deserialize, Deserializer};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -39,6 +39,13 @@ impl PleblotteryConfig {
     }
 }
 
+/// Parses a Bitcoin network name, accepting both the `bitcoin-cli
+/// getblockchaininfo` "chain" values (main, test, testnet4, signet,
+/// regtest) and the rust-bitcoin names (bitcoin, testnet, ...).
+pub fn parse_bitcoin_network(s: &str) -> Option<Network> {
+    Network::from_core_arg(s).ok().or_else(|| Network::from_str(s).ok())
+}
+
 // =====================
 // PlebLotteryMiningServerConfig
 // =====================
@@ -53,6 +60,12 @@ pub struct PlebLotteryMiningServerConfig {
     pub coinbase_tag: String,
     pub share_batch_size: usize,
     pub expected_shares_per_minute: f32,
+    /// Bitcoin network the pool mines on, when declared in the config
+    /// (`network = "regtest"` in `[mining_server_config]`). Setting it
+    /// validates the coinbase output address against it at load time;
+    /// `pool_server` also warns when it disagrees with the chain the
+    /// connected bitcoind reports.
+    pub bitcoin_network: Option<Network>,
 }
 
 impl PlebLotteryMiningServerConfig {
@@ -98,6 +111,7 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
             coinbase_tag: String,
             share_batch_size: usize,
             expected_shares_per_minute: f32,
+            network: Option<String>,
         }
         let helper = Helper::deserialize(deserializer).map_err(|e| {
             serde::de::Error::custom(format!("Failed to deserialize mining server config: {e}"))
@@ -110,8 +124,27 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
         }
 
         let address = Address::from_str(&helper.coinbase_output_address)
-            .map_err(|e| serde::de::Error::custom(format!("Invalid coinbase output address: {e}")))?
-            .assume_checked();
+            .map_err(|e| serde::de::Error::custom(format!("Invalid coinbase output address: {e}")))?;
+        // When the config declares a network, the coinbase address must be
+        // valid for it — a testnet address on a regtest pool silently pays
+        // block rewards to a script nobody on that chain controls.
+        let (address, bitcoin_network) = match helper.network {
+            Some(n) => {
+                let network = parse_bitcoin_network(&n).ok_or_else(|| {
+                    serde::de::Error::custom(format!(
+                        "Invalid bitcoin network '{n}' (want main, test, testnet4, signet or regtest)"
+                    ))
+                })?;
+                let checked = address.require_network(network).map_err(|_| {
+                    serde::de::Error::custom(format!(
+                        "coinbase output address '{}' is not valid for network '{n}'",
+                        helper.coinbase_output_address
+                    ))
+                })?;
+                (checked, Some(network))
+            }
+            None => (address.assume_checked(), None),
+        };
         Ok(PlebLotteryMiningServerConfig {
             listening_port: helper.listening_port,
             pub_key: helper.pub_key,
@@ -122,6 +155,7 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
             coinbase_tag: helper.coinbase_tag,
             share_batch_size: helper.share_batch_size,
             expected_shares_per_minute: helper.expected_shares_per_minute,
+            bitcoin_network,
         })
     }
 }
@@ -246,7 +280,32 @@ mod tests {
             coinbase_tag: "test".to_string(),
             share_batch_size: 10,
             expected_shares_per_minute: 1.0,
+            bitcoin_network: None,
         }
+    }
+
+    // Parses a [mining_server_config] TOML body through the real Deserialize
+    // impl, so the network validation is exercised end to end.
+    fn parse_mining_config(
+        address: &str,
+        network: Option<&str>,
+    ) -> Result<PlebLotteryMiningServerConfig, toml::de::Error> {
+        let network_line = network
+            .map(|n| format!("network = \"{n}\"\n"))
+            .unwrap_or_default();
+        let body = format!(
+            "listening_port = 3333\n\
+             pub_key = \"9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72\"\n\
+             priv_key = \"mkDLTBBRxdBv998612qipDYoTK3YUrqLe8uWw7gu3iXbSrn2n\"\n\
+             cert_validity = 3600\n\
+             inactivity_limit = 3600\n\
+             coinbase_output_address = \"{address}\"\n\
+             {network_line}\
+             coinbase_tag = \"test\"\n\
+             share_batch_size = 10\n\
+             expected_shares_per_minute = 1.0\n"
+        );
+        toml::from_str(&body)
     }
 
     #[test]
@@ -316,6 +375,68 @@ mod tests {
     fn test_coinbase_script_invalid_address_error() {
         let result = std::panic::catch_unwind(|| make_config("this_is_not_a_valid_address"));
         assert!(result.is_err(), "Expected panic for invalid address");
+    }
+
+    #[test]
+    fn test_network_validation_accepts_matching_addresses() {
+        // Every network with a correctly-typed coinbase address parses, and
+        // the declared network is recorded on the config.
+        let cases = vec![
+            ("bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl", "regtest", Network::Regtest),
+            ("bc1qryhgpmfv03qjhhp2dj8nw8g4ewg08jzmgy3cyx", "main", Network::Bitcoin),
+            ("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "bitcoin", Network::Bitcoin),
+            // testnet / testnet4 / signet share address formats (tb1, m..., 2...).
+            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "test", Network::Testnet),
+            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "testnet4", Network::Testnet4),
+            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "signet", Network::Signet),
+            ("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "signet", Network::Signet),
+        ];
+        for (address, network, expected) in cases {
+            let config = parse_mining_config(address, Some(network))
+                .unwrap_or_else(|e| panic!("{address} on {network} should parse: {e}"));
+            assert_eq!(config.bitcoin_network, Some(expected), "{address} on {network}");
+        }
+    }
+
+    #[test]
+    fn test_network_validation_rejects_mismatched_addresses() {
+        // A mainnet or testnet address must not load for a regtest pool and
+        // vice versa — that misconfiguration would pay rewards to a script
+        // nobody controls on the node's chain.
+        let cases = vec![
+            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "regtest"),
+            ("bc1qryhgpmfv03qjhhp2dj8nw8g4ewg08jzmgy3cyx", "regtest"),
+            ("bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl", "test"),
+            ("bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl", "main"),
+            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "main"),
+        ];
+        for (address, network) in cases {
+            assert!(
+                parse_mining_config(address, Some(network)).is_err(),
+                "{address} on {network} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_network_field_optional_and_names() {
+        // No network declared: any address loads, network stays None.
+        let config = parse_mining_config("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", None)
+            .expect("address without network should parse");
+        assert_eq!(config.bitcoin_network, None);
+
+        // Unknown network names are rejected.
+        assert!(parse_mining_config("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", Some("venus")).is_err());
+
+        // parse_bitcoin_network accepts both bitcoin-cli and crate names.
+        assert_eq!(parse_bitcoin_network("main"), Some(Network::Bitcoin));
+        assert_eq!(parse_bitcoin_network("test"), Some(Network::Testnet));
+        assert_eq!(parse_bitcoin_network("testnet4"), Some(Network::Testnet4));
+        assert_eq!(parse_bitcoin_network("signet"), Some(Network::Signet));
+        assert_eq!(parse_bitcoin_network("regtest"), Some(Network::Regtest));
+        assert_eq!(parse_bitcoin_network("bitcoin"), Some(Network::Bitcoin));
+        assert_eq!(parse_bitcoin_network("testnet"), Some(Network::Testnet));
+        assert_eq!(parse_bitcoin_network("dogecoin"), None);
     }
     #[test]
     fn test_calculate_coinbase_output_constraints() {
