@@ -771,5 +771,37 @@ if ! grep -q "Downstream miners can connect" "$LOG"; then
     exit 1
 fi
 
+# Peer the Template Provider's bitcoind with the main node so blocks the
+# pool finds land on the chain the miner wallet actually watches. The SV2
+# TP spawns its own bitcoind (datadir .bitcoin-<sv2port>, RPC sv2port+1)
+# on a fresh chain; connecting it right after boot — before it has any
+# work of its own — syncs it onto the main chain, and pool-found blocks
+# (SubmitSolution -> TP -> its bitcoind) then propagate to the main node.
+BTC_P2P_PORT="$(sed -n 's/^port=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
+BTC_P2P_PORT="${BTC_P2P_PORT:-18444}"
+TP_SV2_PORT="$(sed -n 's/.*Template Provider running at 127.0.0.1:\([0-9]*\).*/\1/p' "$LOG" | head -1)"
+if [[ -n "$TP_SV2_PORT" ]]; then
+    TP_DIR="$ROOT/pleblottery/template-provider/.bitcoin-$TP_SV2_PORT"
+    TP_RPC_PORT=$((TP_SV2_PORT + 1))
+    for _ in $(seq 1 30); do [[ -f "$TP_DIR/regtest/.cookie" ]] && break; sleep 1; done
+    if [[ -f "$TP_DIR/regtest/.cookie" ]] && \
+        bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+            addnode "127.0.0.1:$BTC_P2P_PORT" add 2>/dev/null; then
+        echo "TP bitcoind peered with main node — pool blocks land on the main chain."
+        # Wait until the TP has synced the main chain so the miner starts
+        # on the real tip instead of a stale private chain (best effort).
+        TARGET="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null || echo 0)"
+        for _ in $(seq 1 60); do
+            H="$(bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+                getblockcount 2>/dev/null || echo 0)"
+            [[ "$H" =~ ^[0-9]+$ ]] && [[ "$H" -ge "${TARGET:-0}" ]] && break
+            sleep 1
+        done
+    else
+        echo "warning: could not peer TP bitcoind with the main node;" >&2
+        echo "         pool-mined blocks will not reach the miner wallet's chain." >&2
+    fi
+fi
+
 echo "Pool is live. Starting miner (Ctrl-C to stop)..."
 start_cpu_miner
