@@ -643,12 +643,11 @@ try { Object.assign(feedCtl, JSON.parse(localStorage.getItem("msgFeedCtl") || "{
 function saveFeedCtl() { try { localStorage.setItem("msgFeedCtl", JSON.stringify(feedCtl)); } catch { /* ignore */ } }
 
 function bindFeedControls() {
-    const q = el("msg-filter"), gs = el("msg-group-sort"), mo = el("msg-order");
+    const q = el("msg-filter"), mo = el("msg-order");
     if (!q || q.dataset.bound) return;
     q.dataset.bound = "1";
-    q.value = feedCtl.q; gs.value = feedCtl.groupSort;
+    q.value = feedCtl.q;
     q.addEventListener("input", () => { feedCtl.q = q.value; saveFeedCtl(); renderFeed(); });
-    gs.addEventListener("change", () => { feedCtl.groupSort = gs.value; saveFeedCtl(); renderFeed(); });
     // Chevron-only toggle: up = oldest first, down = newest first. The
     // glyph comes from CSS so the button carries no text.
     const paintOrder = () => mo.classList.toggle("desc", feedCtl.msgOrder === "newest");
@@ -719,11 +718,9 @@ function renderFeed() {
     }
     const groups = {};
     for (const m of visible) (groups[m.topic] ||= []).push(m);
-    // Group order: recent activity (default), message count, or topic name.
-    const topics = Object.keys(groups);
-    if (feedCtl.groupSort === "activity") topics.sort((a, b) => groups[b][0].when - groups[a][0].when);
-    else if (feedCtl.groupSort === "count") topics.sort((a, b) => groups[b].length - groups[a].length);
-    else topics.sort();
+    // Groups are always alphabetical so the headers never jump around as
+    // messages stream in.
+    const topics = Object.keys(groups).sort();
     for (const topic of topics) {
         const msgs = groups[topic];
         if (!msgs || !msgs.length) continue;
