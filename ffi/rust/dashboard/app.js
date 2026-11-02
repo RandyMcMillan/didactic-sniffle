@@ -678,24 +678,33 @@ function renderFeed() {
         feed.innerHTML = "<div class='empty'>Waiting for pool messages…</div>";
         return;
     }
-    // Filter by search string. "+" separates OR terms (pool-1+pool-2 shows
-    // messages matching either); "quoted" segments are exact literals.
-    // Each term matches topic, sender, or body.
-    const terms = [];
-    const termRe = /"([^"]*)"|([^+"]+)/g;
-    let tm;
-    while ((tm = termRe.exec(feedCtl.q)) !== null) {
-        // Quoted literals keep inner spacing; bare terms are trimmed.
-        const t = (tm[1] !== undefined ? tm[1] : tm[2].trim()).toLowerCase();
-        if (t) terms.push(t);
+    // Filter by search string. Syntax: space separates AND clauses, "+"
+    // separates OR terms within a clause, "quoted" segments are exact
+    // literals. Example: "samples"+"10" "pool-1" = (samples OR 10) AND
+    // pool-1. Terms match topic, sender, or body.
+    const clauses = [];
+    let clause = [], buf = "", inQ = false, quoted = false;
+    const pushTerm = () => {
+        const t = (quoted ? buf : buf.trim()).toLowerCase();
+        if (t) clause.push(t);
+        buf = ""; quoted = false;
+    };
+    const pushClause = () => { pushTerm(); if (clause.length) clauses.push(clause); clause = []; };
+    for (const ch of feedCtl.q) {
+        if (ch === '"') { inQ = !inQ; if (inQ) quoted = true; continue; }
+        if (inQ) { buf += ch; continue; }
+        if (ch === "+") { pushTerm(); continue; }
+        if (ch === " " || ch === "\t") { pushClause(); continue; }
+        buf += ch;
     }
-    const visible = terms.length
+    pushClause();
+    const visible = clauses.length
         ? state.messages.filter((m) => {
             const hay = (m.topic + " " + m.from + " " + m.body).toLowerCase();
-            return terms.some((t) => hay.includes(t));
+            return clauses.every((c) => c.some((t) => hay.includes(t)));
         })
         : state.messages;
-    if (terms.length) mc.textContent = visible.length + "/" + state.messages.length;
+    if (clauses.length) mc.textContent = visible.length + "/" + state.messages.length;
     if (!visible.length) {
         feed.innerHTML = "<div class='empty'>No messages match “" + feedCtl.q.trim() + "”</div>";
         return;
