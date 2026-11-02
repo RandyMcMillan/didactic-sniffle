@@ -441,8 +441,11 @@ async function refreshPeers() {
 })();
 
 function renderPeers() {
-    el("peer-count").textContent = state.peers.length;
     const list = el("peer-list");
+    if (!list) return; // only the peers view has the panel; the network view
+    // still polls refreshPeers because the topology walk starts from
+    // state.peers.
+    el("peer-count").textContent = state.peers.length;
     // Delegated mousedown toggle (stream re-renders can't swallow a click).
     if (!list.dataset.foldBound) {
         list.dataset.foldBound = "1";
@@ -462,8 +465,12 @@ function renderPeers() {
         list.innerHTML = "<div class='empty'>No swarm peers</div>";
         return;
     }
+    // Deep link: peers.html?peer=<id> opens and highlights that peer's card
+    // (once — the list re-renders every poll).
+    const focusPeer = new URLSearchParams(location.search).get("peer");
     for (const p of peers) {
-        const open = !!peerFold[p.Peer];
+        const focused = !renderPeers.focusDone && focusPeer === p.Peer;
+        const open = !!peerFold[p.Peer] || focused;
         const group = document.createElement("div");
         group.className = "msg-group" + (open ? " open" : "");
         group.dataset.peer = p.Peer;
@@ -487,6 +494,11 @@ function renderPeers() {
                 (p.Muxer ? "<dt>Muxer</dt><dd>" + p.Muxer + "</dd>" : "") +
                 "</dl>";
             group.appendChild(body);
+        }
+        if (focused) {
+            renderPeers.focusDone = true;
+            group.classList.add("peer-focus");
+            group.scrollIntoView({ block: "center" });
         }
         list.appendChild(group);
     }
@@ -670,8 +682,21 @@ meshLogo.onload = () => {
 function drawMesh() {
     const cv = el("mesh-graph");
     if (!cv) return; // pages without the mesh canvas (messages, topics)
+    // The layout stretches the canvas (network page: fills the viewport
+    // above the Swarm Peers card). Keep the buffer matched to the CSS
+    // size at the device pixel ratio so the graph stays crisp instead of
+    // scaling a fixed buffer; all drawing below uses CSS-pixel
+    // coordinates via the transform.
+    const dpr = window.devicePixelRatio || 1;
+    const W = cv.clientWidth || cv.width;
+    const H = cv.clientHeight || cv.height;
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    if (cv.width !== bw || cv.height !== bh) {
+        cv.width = bw;
+        cv.height = bh;
+    }
     const ctx = cv.getContext("2d");
-    const W = cv.width, H = cv.height;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
     const ids = Object.keys(state.nodes);
@@ -752,6 +777,15 @@ function drawMesh() {
         ctx.fill();
         ctx.stroke();
 
+        // The node whose detail panel is open gets a marker ring.
+        if (state.meshDetailPeer === id) {
+            ctx.strokeStyle = "#e040fb";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, (isSelf ? 13 : 10) + 5, 0, 2 * Math.PI);
+            ctx.stroke();
+        }
+
         const nodeName = state.names[id] || "";
         const icon = nodeName.startsWith("pool-") ? POOL_PATH
             : nodeName.startsWith("miner-") ? MINER_PATH : null;
@@ -780,40 +814,106 @@ function drawMesh() {
     drawMeshLegend();
 }
 
-// Click a peer node in the mesh graph to copy its full peer ID.
+// Node detail panel: pressing a mesh circle opens a summary beside the
+// graph (which flexes smaller to make room). Latency comes from our own
+// swarm list; bandwidth/agent/addresses are fetched live from the node's
+// loopback API (the walk already discovered its port). Miner facts (shares,
+// nonce window, hashrate, clock) come from heartbeats.
+async function refreshMeshDetail() {
+    const id = state.meshDetailPeer;
+    if (!id) return;
+    const p = state.peers.find((x) => x.Peer === id);
+    el("md-latency").textContent = (p && p.Latency) || "—";
+    const api = state.nodes[id] && state.nodes[id].api;
+    if (!api) {
+        el("md-bw").textContent = "—";
+        return;
+    }
+    try {
+        const bw = await peerApi(api, "/stats/bw");
+        el("md-bw").textContent = humanBytes(bw.RateIn) + "/s in · " + humanBytes(bw.RateOut) + "/s out";
+    } catch { el("md-bw").textContent = "api unreachable"; }
+    try {
+        const nid = await peerApi(api, "/id");
+        el("md-agent").textContent = nid.AgentVersion || "—";
+        const addrs = nid.Addresses || [];
+        el("md-addrs").innerHTML = addrs.slice(0, 4).map((a) => "<div>" + a + "</div>").join("") +
+            (addrs.length > 4 ? "<div>+" + (addrs.length - 4) + " more</div>" : "");
+    } catch { /* leave stale */ }
+}
+
+function openMeshDetail(id) {
+    const panel = el("mesh-detail");
+    if (!panel) return;
+    state.meshDetailPeer = id;
+    panel.classList.remove("hidden");
+    const name = state.names[id];
+    el("md-title").innerHTML = roleIcon(id) + " " + (name || shortPeer(id));
+    el("md-peer").textContent = id;
+    el("md-agent").textContent = "—";
+    el("md-addrs").innerHTML = "";
+    const topics = new Set();
+    Object.values(state.edges).forEach((e) => {
+        if (e.a === id || e.b === id) Object.keys(e.topics).forEach((t) => topics.add(t));
+    });
+    el("md-topics").innerHTML = [...topics].sort().map((t) =>
+        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || "#7d8794") + "'>" +
+        shortTopic(t) + "</span>").join(" ") || "—";
+    const m = state.miners[id];
+    el("md-miner").innerHTML = m
+        ? "<dl class='peer-detail'>" +
+          "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
+          (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s</dd>" : "") +
+          (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
+              (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length
+                  ? " · gaps " + m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ")
+                  : "") + "</dd>" : "") +
+          "<dt>Clock</dt><dd>" + clockBadge(id) + "</dd>" +
+          "</dl>"
+        : "";
+    el("md-peers-link").href = "peers.html?peer=" + encodeURIComponent(id);
+    refreshMeshDetail();
+    if (state.meshDetailTimer) clearInterval(state.meshDetailTimer);
+    state.meshDetailTimer = setInterval(refreshMeshDetail, 3000);
+    drawMesh(); // canvas flexed smaller; resync buffer and redraw
+}
+
+function closeMeshDetail() {
+    const panel = el("mesh-detail");
+    if (!panel) return;
+    state.meshDetailPeer = null;
+    panel.classList.add("hidden");
+    if (state.meshDetailTimer) {
+        clearInterval(state.meshDetailTimer);
+        state.meshDetailTimer = null;
+    }
+    drawMesh();
+}
+
+// Click a peer node in the mesh graph to open its detail panel.
 (function () {
     const cv = el("mesh-graph");
     if (!cv) return;
-    const toast = document.createElement("div");
-    toast.className = "copy-toast";
-    cv.parentElement.style.position = "relative";
-    cv.parentElement.appendChild(toast);
-    cv.addEventListener("click", (ev) => {
+    // meshSpots are in CSS pixels (drawMesh transforms by devicePixelRatio).
+    const spotAt = (ev) => {
         const r = cv.getBoundingClientRect();
-        const x = ((ev.clientX - r.left) / r.width) * cv.width;
-        const y = ((ev.clientY - r.top) / r.height) * cv.height;
-        const hit = (state.meshSpots || []).find(
-            (s) => Math.hypot(s.x - x, s.y - y) <= 16
-        );
-        if (!hit) return;
-        navigator.clipboard.writeText(hit.id).then(() => {
-            toast.textContent = "copied " + hit.id;
-            toast.classList.add("show");
-            setTimeout(() => toast.classList.remove("show"), 1800);
-        });
+        const x = ev.clientX - r.left;
+        const y = ev.clientY - r.top;
+        return (state.meshSpots || []).find((s) => Math.hypot(s.x - x, s.y - y) <= 16) || null;
+    };
+    cv.addEventListener("click", (ev) => {
+        const hit = spotAt(ev);
+        if (hit) openMeshDetail(hit.id);
+    });
+    const close = el("md-close");
+    if (close) close.addEventListener("click", closeMeshDetail);
+    document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && state.meshDetailPeer) closeMeshDetail();
     });
     // Hovering a node brightens its edges (drawMesh reads state.meshHover).
-    const hoverHit = (ev) => {
-        const r = cv.getBoundingClientRect();
-        const x = ((ev.clientX - r.left) / r.width) * cv.width;
-        const y = ((ev.clientY - r.top) / r.height) * cv.height;
-        const hit = (state.meshSpots || []).find(
-            (s) => Math.hypot(s.x - x, s.y - y) <= 16
-        );
-        return hit ? hit.id : null;
-    };
     cv.addEventListener("mousemove", (ev) => {
-        const id = hoverHit(ev);
+        const hit = spotAt(ev);
+        const id = hit ? hit.id : null;
         if (id !== (state.meshHover || null)) {
             state.meshHover = id;
             cv.style.cursor = id ? "pointer" : "";
@@ -827,6 +927,7 @@ function drawMesh() {
             drawMesh();
         }
     });
+    window.addEventListener("resize", drawMesh);
 })();
 
 // ---------------------------------------------------------------------------
@@ -862,6 +963,7 @@ function pushMessage(topic, msg) {
                 name: obj.pool,
                 shares: obj.shares || 0,
                 nonce: obj.nonce || null,
+                hashrate: obj.hashrate || null,
                 lastSeen: new Date(),
             };
             renderMiners();
@@ -1294,6 +1396,12 @@ if (VIEW === "local") {
     // connection status light.
     poll(fetchSelf, 15000);
     POOL_TOPICS.forEach(streamTopic);
+} else if (VIEW === "peers") {
+    // The foldable peer cards; heartbeats (control topic) supply the node
+    // names behind the role icons.
+    poll(fetchSelf, 15000);
+    poll(refreshPeers, 3000);
+    streamTopic("gnostr-pool/control/v1");
 } else {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);

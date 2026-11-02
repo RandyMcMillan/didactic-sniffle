@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Network — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=24">
+    <link rel="stylesheet" href="style.css?v=26">
 </head>
 <body data-view="network">
     <header>
@@ -13,6 +13,7 @@
         <nav>
             <a class="tab" href="local.html">Local Miner</a>
             <a class="tab active" href="network.html">Network</a>
+            <a class="tab" href="peers.html">Peers</a>
             <a class="tab" href="mempool.html">Mempool</a>
             <a class="tab" href="topics.html">Topics</a>
             <a class="tab" href="messages.html">Messages</a>
@@ -24,16 +25,27 @@
         <div class="grid">
             <div class="card span2">
                 <h2>Pool Mesh</h2>
-                <canvas id="mesh-graph" width="1060" height="380"></canvas>
+                <div id="mesh-wrap">
+                    <canvas id="mesh-graph" width="1060" height="380"></canvas>
+                    <div id="mesh-detail" class="hidden">
+                        <div class="md-head"><span id="md-title"></span><button id="md-close" title="close">&times;</button></div>
+                        <dl class="peer-detail">
+                            <dt>Peer ID</dt><dd id="md-peer" class="copyable" title="click to copy"></dd>
+                            <dt>Latency</dt><dd id="md-latency">—</dd>
+                            <dt>Bandwidth</dt><dd id="md-bw">—</dd>
+                            <dt>Agent</dt><dd id="md-agent">—</dd>
+                            <dt>Topics</dt><dd id="md-topics">—</dd>
+                        </dl>
+                        <div id="md-miner"></div>
+                        <div id="md-addrs"></div>
+                        <a id="md-peers-link" class="md-link" href="peers.html" target="_blank" rel="noopener">Open in Peers tab &rarr;</a>
+                    </div>
+                </div>
                 <div id="mesh-legend" class="legend"></div>
             </div>
         </div>
-        <div class="card wide">
-            <h2 id="peers-head" class="foldable-head"><span class="fold"></span>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
-            <div id="peer-list" class="mono"></div>
-        </div>
     </main>
 
-    <script src="app.js?v=30"></script>
+    <script src="app.js?v=33"></script>
 </body>
 </html>

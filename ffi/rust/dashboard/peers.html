@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Peers — gnostr-pool</title>
+    <link rel="icon" type="image/svg+xml" href="gnostr.svg">
+    <link rel="stylesheet" href="style.css?v=26">
+</head>
+<body data-view="peers">
+    <header>
+        <h1><a class="brand" href="network.html"><img class="logo" src="gnostr.svg" alt=""> gnostr-pool</a></h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab" href="network.html">Network</a>
+            <a class="tab active" href="peers.html">Peers</a>
+            <a class="tab" href="mempool.html">Mempool</a>
+            <a class="tab" href="topics.html">Topics</a>
+            <a class="tab" href="messages.html">Messages</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div class="card wide">
+            <h2 id="peers-head" class="foldable-head"><span class="fold"></span>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
+            <div id="peer-list" class="mono"></div>
+        </div>
+    </main>
+
+    <script src="app.js?v=33"></script>
+</body>
+</html>
