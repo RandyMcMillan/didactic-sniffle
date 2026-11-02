@@ -1365,14 +1365,14 @@ function drawMempool() {
     requestAnimationFrame(drawMempool);
 }
 
-// Mempool mini mode: when the Live Mempool card scrolls far enough that the
-// bubble canvas would slide under the pinned header, the canvas leaves the
-// flow (its slot keeps the space, so nothing jumps), shrinks to a slim strip
-// and fixes itself directly under the header while the header stays pinned.
-// Scrolling back up — or the card scrolling past — returns it to the flow.
-// Mode changes FLIP-animate (measure old box, apply new box, animate the
-// transform between them) so the collapse/expand reads as motion, not a
-// snap — position:fixed can't CSS-transition from in-flow layout.
+// Mempool mini mode: scroll-driven collapsing header. Once the slot's top
+// edge scrolls under the pinned Live Mempool header, the canvas leaves the
+// flow (its slot keeps the space, so nothing jumps) and fixes its top edge
+// to the header's bottom; its height is the slot's still-visible height, so
+// every pixel scrolled shrinks the canvas by a pixel — the collapse follows
+// the scroll exactly, no timed animation. At the 80px floor it becomes a
+// pinned strip (shadow/border kick in) until the card scrolls past or the
+// user scrolls back up, which reverses the whole motion.
 (function () {
     const cv = el("mempool-canvas");
     if (!cv) return; // not the mempool page
@@ -1380,41 +1380,26 @@ function drawMempool() {
     const card = slot.closest(".mempool-live");
     const h2 = card.querySelector("h2");
     const main = document.querySelector("main");
-    let anim = null;
     const update = () => {
         const h2b = h2.getBoundingClientRect().bottom;
         const sr = slot.getBoundingClientRect();
         const cardB = card.getBoundingClientRect().bottom;
-        const wantMini = sr.top < h2b - 1 && cardB > h2b + 10;
-        const isMini = card.classList.contains("mp-mini");
-        if (wantMini === isMini) {
-            if (isMini) { // track the pinned header exactly
-                cv.style.top = h2b + "px";
-                cv.style.left = sr.left + "px";
-                cv.style.width = sr.width + "px";
-            }
-            return;
-        }
-        const from = cv.getBoundingClientRect();
-        card.classList.toggle("mp-mini", wantMini);
-        if (wantMini) {
-            cv.style.top = h2b + "px";
-            cv.style.left = sr.left + "px";
-            cv.style.width = sr.width + "px";
-        } else {
+        const overlap = sr.top < h2b - 1 && cardB > h2b + 10;
+        card.classList.toggle("mp-mini", overlap);
+        if (!overlap) {
+            card.classList.remove("mp-tight");
             cv.style.top = "";
             cv.style.left = "";
             cv.style.width = "";
+            cv.style.height = "";
+            return;
         }
-        const to = cv.getBoundingClientRect();
-        if (anim) anim.cancel();
-        const dy = from.top - to.top;
-        const sy = from.height / Math.max(1, to.height);
-        anim = cv.animate(
-            [{ transform: "translateY(" + dy + "px) scaleY(" + sy + ")", transformOrigin: "top left" },
-             { transform: "none", transformOrigin: "top left" }],
-            { duration: 220, easing: "ease-in-out" }
-        );
+        const h = Math.max(80, sr.bottom - h2b);
+        card.classList.toggle("mp-tight", h === 80);
+        cv.style.top = h2b + "px";
+        cv.style.left = sr.left + "px";
+        cv.style.width = sr.width + "px";
+        cv.style.height = h + "px";
     };
     main.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);

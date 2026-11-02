@@ -247,10 +247,16 @@ body[data-view="mempool"] .mempool-live h2 {
    whatever CSS box the canvas currently has. */
 body[data-view="mempool"] .mp-canvas-slot { height: clamp(160px, 30vh, 340px); }
 body[data-view="mempool"] #mempool-canvas { height: 100%; }
+/* Collapsing (scroll-driven): canvas is fixed to the header's bottom edge
+   with its height set inline to the slot's visible height — it looks like
+   the header is clipping it. Chrome (border/shadow/solid background) only
+   appears once fully collapsed to the 80px strip, when it floats over the
+   cards scrolling beneath. */
 body[data-view="mempool"] .mp-mini #mempool-canvas {
     position: fixed;
     z-index: 2;
-    height: 80px;
+}
+body[data-view="mempool"] .mp-tight #mempool-canvas {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 6px;
