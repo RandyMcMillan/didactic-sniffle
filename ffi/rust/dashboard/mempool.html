@@ -54,21 +54,19 @@
             </div>
         </div>
 
-        <div class="grid">
-            <div class="card">
-                <h2>Mempool Size History</h2>
-                <canvas id="mp-spark" width="520" height="80"></canvas>
-            </div>
+        <div class="card wide">
+            <h2>Mempool Size History</h2>
+            <canvas id="mp-spark" width="1060" height="80"></canvas>
+        </div>
 
-            <div class="card">
-                <h2>Recent Transactions <span id="mp-feed-count" class="badge">0</span></h2>
-                <table class="mono">
-                    <thead><tr><th>TxID</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
-                    <tbody id="mp-tx-table">
-                        <tr><td colspan="4" class="empty">Waiting for mempool feed&hellip;</td></tr>
-                    </tbody>
-                </table>
-            </div>
+        <div class="card wide">
+            <h2>Recent Transactions <span id="mp-feed-count" class="badge">0</span></h2>
+            <table class="mono">
+                <thead><tr><th>TxID</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
+                <tbody id="mp-tx-table">
+                    <tr><td colspan="4" class="empty">Waiting for mempool feed&hellip;</td></tr>
+                </tbody>
+            </table>
         </div>
     </main>
 
