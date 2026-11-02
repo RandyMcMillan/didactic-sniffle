@@ -2,3 +2,4 @@
 .idea
 .vscode
 template-provider
+.generated-pool-config.*.toml

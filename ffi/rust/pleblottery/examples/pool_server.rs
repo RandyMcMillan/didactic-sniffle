@@ -138,9 +138,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (_tp, tp_address) = start_template_provider(None);
     println!("📦 Upstream SV2 Template Provider running at {}", tp_address);
 
-    // 2. Load config using `from_file` and override server_addr with the dynamic provider address
-    let mut config = pleblottery::config::PleblotteryConfig::from_file("./config.toml")
-        .unwrap_or_else(|_| panic!("Failed to load config.toml"));
+    // 2. Load config (PLEBLOTTERY_CONFIG overrides the path; the run script
+    // points it at a generated copy that pays the node's own regtest wallet)
+    // and override server_addr with the dynamic provider address.
+    let config_path =
+        std::env::var("PLEBLOTTERY_CONFIG").unwrap_or_else(|_| "./config.toml".to_string());
+    let mut config = pleblottery::config::PleblotteryConfig::from_file(&config_path)
+        .unwrap_or_else(|e| panic!("Failed to load {config_path}: {e}"));
 
     config.template_distribution_config.server_addr = tp_address;
 
