@@ -15,6 +15,11 @@ clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 ctrlc = "3"
 libc = "0.2"
+# The pool bridge crate under gnostr-pool/ — imported under a different name
+# because this package itself is also called gnostr-pool. Examples take the
+# pool's wire identity (agent suffix, protocol ID, topics) from its
+# Cargo-metadata-generated consts instead of repeating the literals.
+pool-bridge = { path = "gnostr-pool", package = "gnostr-pool" }
 
 [build-dependencies]
 # build.rs invokes `go build` to produce libkubo_ffi.a

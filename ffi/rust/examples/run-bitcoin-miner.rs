@@ -10,6 +10,8 @@
 //!   --pools N              cluster of N pool nodes + 1 miner + dashboard
 //!   --connect <peer>       single miner node joining a running mesh
 //!   --pools N --connect P  cluster branched onto a running mesh via P
+//!   --public               join the broader IPFS network: default bootstrap
+//!                          + public DHT + rendezvous-CID discovery sidecars
 //!
 //! Run from anywhere: paths resolve relative to this crate (CARGO_MANIFEST_DIR).
 //! Build: cargo build --example run-bitcoin-miner
@@ -61,6 +63,12 @@ struct Args {
     #[arg(long)]
     gui: bool,
 
+    /// Join the broader IPFS network: default bootstrap peers + public DHT,
+    /// and every node runs a discovery sidecar that re-provides the pool's
+    /// rendezvous CID and connects out to the other providers.
+    #[arg(long)]
+    public: bool,
+
     /// Mesh node only, do not mine.
     #[arg(long)]
     no_mine: bool,
@@ -80,14 +88,20 @@ const POOL_MAX_INDEX: u16 = 60;
 const MINER_MAX_INDEX: u16 = 99;
 const DASHBOARD_PORT: u16 = 8199;
 
-const PROTO_ID: &str = "gnostr-pool/v1";
-const AGENT_SUFFIX: &str = "gnostr/pool/v1";
+// The pool's wire identity is generated from the pool-bridge crate's Cargo
+// metadata (build.rs): bump the crate name or [package.metadata.pool]
+// protocol and every consumer follows.
+use pool_bridge::{
+    AGENT_SUFFIX, PROTO_ID, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL, TOPIC_SHARES,
+    TOPIC_TEMPLATES,
+};
+
 const POOL_TOPICS: [&str; 5] = [
-    "gnostr-pool/shares/v1",
-    "gnostr-pool/templates/v1",
-    "gnostr-pool/blocks/v1",
-    "gnostr-pool/control/v1",
-    "gnostr-pool/mempool/v1",
+    TOPIC_SHARES,
+    TOPIC_TEMPLATES,
+    TOPIC_BLOCKS,
+    TOPIC_CONTROL,
+    TOPIC_MEMPOOL,
 ];
 /// Last height with a nonzero regtest subsidy (halving every 150 blocks;
 /// 50 BTC >> 33 == 0).
@@ -176,6 +190,28 @@ fn run_env(cmd: &str, args: &[&str], envs: &[(&str, &str)]) -> Option<String> {
         c.env(k, v);
     }
     let out = c.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Like run_env, but pipes `input` to the command's stdin (e.g. `ipfs add`
+/// reading the data to hash from stdin).
+fn run_stdin(cmd: &str, args: &[&str], envs: &[(&str, &str)], input: &str) -> Option<String> {
+    let mut c = Command::new(cmd);
+    c.args(args);
+    for (k, v) in envs {
+        c.env(k, v);
+    }
+    let mut child = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(input.as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -555,18 +591,34 @@ fn reap_orphans() {
     }
 }
 
-fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16) {
+fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16, public: bool) {
     let p = path.to_string_lossy().to_string();
     let envs = [("IPFS_PATH", p.as_str())];
     let bin = ipfs_bin().to_string_lossy().to_string();
     if !path.exists() {
         let _ = run_env(&bin, &["init"], &envs);
     }
+    if public {
+        // Join the broader IPFS network: default bootstrap peers + the
+        // public DHT. The pool rendezvous CID (start_discovery_sidecar) is
+        // only resolvable while these nodes route on the public DHT.
+        let _ = run_env(&bin, &["bootstrap", "add", "--default"], &envs);
+        let _ = run_env(&bin, &["config", "Routing.Type", "dht"], &envs);
+    } else {
+        // Pure LAN mode: no bootstrap, no routing (peers are connected
+        // explicitly or found via mDNS).
+        let _ = run_env(&bin, &["config", "--json", "Bootstrap", "[]"], &envs);
+        let _ = run_env(&bin, &["config", "--json", "Routing.Type", "\"none\""], &envs);
+    }
     for args in [
         vec!["config", "--json", "Pubsub.Enabled", "true"],
-        vec!["config", "--json", "Bootstrap", "[]"],
-        vec!["config", "--json", "Routing.Type", "\"none\""],
         vec!["config", "--json", "Discovery.MDNS.Enabled", "true"],
+        // Hole punching stack (libp2p DCUtR): every node doubles as a
+        // circuit-relay-v2 service and runs the relay client + AutoNAT, so
+        // relayed connections can upgrade to direct ones through NATs.
+        vec!["config", "--json", "Swarm.EnableHolePunching", "true"],
+        vec!["config", "--json", "Swarm.RelayClient.Enabled", "true"],
+        vec!["config", "--json", "Swarm.RelayService.Enabled", "true"],
         // Identify as a pool node on /api/v0/id and libp2p identify.
         vec!["config", "Version.AgentSuffix", AGENT_SUFFIX],
         // Allow the dashboard page to query this node's API cross-origin.
@@ -579,7 +631,14 @@ fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16) {
     ] {
         let _ = run_env(&bin, &args, &envs);
     }
-    let swarm_cfg = format!("[\"/ip4/127.0.0.1/tcp/{swarm}\"]");
+    // Public mode listens on all interfaces (TCP + QUIC) so remote pools can
+    // be dialed and hole punching has a non-loopback listener to upgrade to;
+    // LAN mode stays on loopback. API and Gateway stay on loopback either way.
+    let swarm_cfg = if public {
+        format!("[\"/ip4/0.0.0.0/tcp/{swarm}\", \"/ip4/0.0.0.0/udp/{swarm}/quic-v1\"]")
+    } else {
+        format!("[\"/ip4/127.0.0.1/tcp/{swarm}\"]")
+    };
     let _ = run_env(&bin, &["config", "--json", "Addresses.Swarm", &swarm_cfg], &envs);
     let api_cfg = format!("/ip4/127.0.0.1/tcp/{api}");
     let _ = run_env(&bin, &["config", "Addresses.API", &api_cfg], &envs);
@@ -607,7 +666,7 @@ struct MeshNode {
 
 /// Claim the next workable index and start the node, retrying past indices
 /// whose daemons fail to come up (repo lock races with concurrent runs).
-fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<String>) -> Option<MeshNode> {
+fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<String>, public: bool) -> Option<MeshNode> {
     let (swarm_b, api_b, gw_b, _) = kind.bases();
     for _ in 0..10 {
         let i = claim_index(kind, skip)?;
@@ -634,7 +693,7 @@ fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<Strin
 
         let path = ipfs_home().join(&name);
         let (swarm, api, gw) = (swarm_b + i, api_b + i, gw_b + i);
-        ipfs_node_init(&path, swarm, api, gw);
+        ipfs_node_init(&path, swarm, api, gw, public);
         let logf = std::fs::File::create(ipfs_home().join(format!("{name}.log"))).ok()?;
         let child = Command::new(ipfs_bin())
             .arg("daemon")
@@ -670,7 +729,7 @@ fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<Strin
 // ---------------------------------------------------------------------------
 
 fn control_topic_enc() -> String {
-    encode_topic("gnostr-pool/control/v1")
+    encode_topic(TOPIC_CONTROL)
 }
 
 /// Publish a health heartbeat every 5s. Miner nodes additionally carry their
@@ -726,10 +785,58 @@ fn subscribe_pool_topics(api: u16) {
     }
 }
 
+/// (--public) Make the pool discoverable on the broader IPFS network.
+/// PubSub topics are not announced in the DHT, so the well-known anchor is a
+/// rendezvous CID — the CID of the bare protocol string (PROTO_ID, e.g.
+/// "gnostr-pool/v1", derived from the pool-bridge crate's Cargo metadata).
+/// Every node re-provides that CID every 5 minutes and connects out to the
+/// other providers it finds; gossipsub takes it from there.
+fn start_discovery_sidecar(name: &str, api: u16) {
+    let path = ipfs_home().join(name);
+    let p = path.to_string_lossy().to_string();
+    let bin = ipfs_bin().to_string_lossy().to_string();
+    let envs = [("IPFS_PATH", p.as_str())];
+    let Some(cid) = run_stdin(&bin, &["add", "-q", "--only-hash"], &envs, PROTO_ID) else {
+        eprintln!("warning: could not compute the rendezvous CID; public discovery off");
+        return;
+    };
+    println!("public discovery: rendezvous {cid} ({PROTO_ID}) on {}", path.display());
+    std::thread::spawn(move || loop {
+        let _ = kubo_api(api, &format!("/routing/provide?arg={cid}"));
+        if let Some(body) = kubo_api(api, &format!("/routing/findprovs?arg={cid}&num-providers=20")) {
+            // kubo streams NDJSON provider records; peer IDs show up either
+            // top-level or inside a "Responses" array depending on the
+            // record type — take both, skip empties.
+            for line in body.lines() {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+                    continue;
+                };
+                let mut ids: Vec<String> = Vec::new();
+                if let Some(id) = v["ID"].as_str() {
+                    ids.push(id.to_string());
+                }
+                if let Some(rs) = v["Responses"].as_array() {
+                    for r in rs {
+                        if let Some(id) = r["ID"].as_str() {
+                            ids.push(id.to_string());
+                        }
+                    }
+                }
+                for id in ids {
+                    if !id.is_empty() {
+                        let _ = kubo_api(api, &format!("/swarm/connect?arg=/p2p/{id}"));
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(300));
+    });
+}
+
 /// Publish getmempoolinfo + the 40 newest txs on gnostr-pool/mempool/v1
 /// every 2s for the dashboard's mempool tab.
 fn start_mempool_feed(api: u16) {
-    let topic = encode_topic("gnostr-pool/mempool/v1");
+    let topic = encode_topic(TOPIC_MEMPOOL);
     std::thread::spawn(move || loop {
         let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
             .and_then(|s| serde_json::from_str(&s).ok());
@@ -778,7 +885,7 @@ fn start_mempool_feed(api: u16) {
         kubo_pub(api, &topic, &payload.to_string());
         std::thread::sleep(Duration::from_secs(2));
     });
-    println!("mempool feed: publishing gnostr-pool/mempool/v1 every 2s");
+    println!("mempool feed: publishing {TOPIC_MEMPOOL} every 2s");
 }
 
 /// Launch the BFT time-sync sidecar for a node: samples peer heartbeats on
@@ -1231,7 +1338,7 @@ fn main() {
             std::process::exit(1);
         }
         reap_orphans();
-        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks) else {
+        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks, args.public) else {
             eprintln!("error: no free miner indices");
             std::process::exit(1);
         };
@@ -1251,6 +1358,9 @@ fn main() {
         subscribe_pool_topics(node.api);
         start_time_sync(&node);
         heartbeat(node.name.clone(), node.api, node.peer.clone(), btc_node.chain.clone());
+        if args.public {
+            start_discovery_sidecar(&node.name, node.api);
+        }
         start_mempool_feed(node.api);
 
         println!("{} up: peer {}", node.name, node.peer);
@@ -1287,13 +1397,13 @@ fn main() {
     if ipfs_pool && ipfs_bin().exists() {
         reap_orphans();
         for _ in 0..pools {
-            let Some(node) = claim_and_start(NodeKind::Pool, &mut skip, &mut locks) else {
+            let Some(node) = claim_and_start(NodeKind::Pool, &mut skip, &mut locks, args.public) else {
                 eprintln!("error: could not start a pool node");
                 std::process::exit(1);
             };
             nodes.push(node);
         }
-        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks) else {
+        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks, args.public) else {
             eprintln!("error: could not start a miner node");
             std::process::exit(1);
         };
@@ -1339,6 +1449,9 @@ fn main() {
         for n in &all {
             start_time_sync(n);
             heartbeat(n.name.clone(), n.api, n.peer.clone(), btc_node.chain.clone());
+            if args.public {
+                start_discovery_sidecar(&n.name, n.api);
+            }
         }
         start_mempool_feed(nodes[0].api);
 
