@@ -263,7 +263,7 @@ body[data-view="mempool"] .mp-mini #mempool-canvas {
 body[data-view="mempool"] .mempool-live .legend { transition: opacity 0.15s; }
 body[data-view="mempool"] .mempool-live .legend.hide { opacity: 0; }
 body[data-view="mempool"] .mempool-history #mp-spark { height: 80px; transition: height 0.15s; }
-body[data-view="mempool"] .mp-min .mempool-history #mp-spark { height: 32px; }
+body[data-view="mempool"].mp-min .mempool-history #mp-spark { height: 32px; }
 
 /* Peers & topics pages: a single card fills the viewport; the list scrolls
    inside the card, keeping the panel header on screen. */
