@@ -21,6 +21,34 @@ const TOPIC_COLORS = {
     "gnostr-pool/mempool/v1": "#ffd740",
 };
 
+// Theme: canvas drawing reads the same CSS custom properties the page uses,
+// so the graphs follow the system light/dark scheme (prefers-color-scheme)
+// automatically. Cached in THEME; refreshed when the scheme flips, which
+// also redraws the mesh (the mempool canvas redraws every frame anyway).
+let THEME = {};
+function refreshTheme() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n, fb) => cs.getPropertyValue(n).trim() || fb;
+    THEME = {
+        fg: v("--fg", "#c9d4e3"),
+        dim: v("--dim", "#7d8794"),
+        panel: v("--panel", "#161b22"),
+        border: v("--border", "#2a3038"),
+        accent: v("--accent", "#00e676"),
+        accent2: v("--accent2", "#00b0ff"),
+        onAccent: v("--on-accent", "#04140a"),
+        selfFill: v("--node-self-fill", "#00331a"),
+        meshPeer: v("--mesh-peer", "#58a6ff"),
+        edgeHot: v("--edge-hot", "#8b949e"),
+        slew: v("--slew", "#ffd740"),
+    };
+}
+refreshTheme();
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    refreshTheme();
+    drawMesh();
+});
+
 // Default pool protocol namespace, derived from the topic list:
 // "gnostr-pool/shares/v1" -> "gnostr-pool/v1". Heartbeats carrying a
 // "proto" field override this — the dashboard detects the namespace the
@@ -363,8 +391,8 @@ function drawSparkline() {
         });
         ctx.stroke();
     };
-    plot("in", "#00b0ff");
-    plot("out", "#00e676");
+    plot("in", THEME.accent2);
+    plot("out", THEME.accent);
 }
 
 async function refreshPins() {
@@ -569,7 +597,7 @@ function renderPeers() {
                     (protos.length > 8 ? " +" + (protos.length - 8) + " more" : "") + "</dd>" : "") +
                 (topics.length
                     ? "<dt>Topics</dt><dd>" + topics.sort().map((t) =>
-                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || "#7d8794") + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
                 (m
                     ? "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
                       (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s</dd>" : "") +
@@ -615,7 +643,7 @@ async function refreshTopicMesh() {
         const row = document.createElement("div");
         row.className = "topic-row" + (topic === focusTopic ? " topic-focus" : "");
         row.dataset.topic = topic;
-        const color = TOPIC_COLORS[topic] || "#7d8794";
+        const color = TOPIC_COLORS[topic] || THEME.dim;
         row.innerHTML =
             "<div class='topic-name' style='color:" + color + "'>" + topic + "</div>" +
             "<div class='topic-peers'>" +
@@ -754,7 +782,7 @@ function drawMeshLegend() {
     legend.innerHTML = Object.entries(TOPIC_COLORS)
         .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
         .join("") +
-        "<span><span class='swatch' style='background:#2a3038'></span>swarm link</span>";
+        "<span><span class='swatch' style='background:var(--border)'></span>swarm link</span>";
 }
 
 // Pool Mesh placeholder: the gnostr logo sits in the canvas, dimmed, until
@@ -822,7 +850,7 @@ function drawMesh() {
         ctx.globalAlpha = hot ? 1 : 0.22;
         const topics = Object.keys(e.topics);
         if (!topics.length) {
-            ctx.strokeStyle = hot ? "#8b949e" : "#2a3038";
+            ctx.strokeStyle = hot ? THEME.edgeHot : THEME.border;
             ctx.lineWidth = hot ? 1.6 : 1;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
@@ -833,7 +861,7 @@ function drawMesh() {
         }
         let offset = -((topics.length - 1) / 2);
         topics.forEach((t) => {
-            ctx.strokeStyle = TOPIC_COLORS[t] || "#2a3038";
+            ctx.strokeStyle = TOPIC_COLORS[t] || THEME.border;
             ctx.lineWidth = hot ? 2.4 : 1.6;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
@@ -856,8 +884,8 @@ function drawMesh() {
         const inMesh = Object.values(state.edges).some(
             (e) => (e.a === id || e.b === id) && Object.keys(e.topics).length
         );
-        ctx.fillStyle = isSelf ? "#00331a" : "#161b22";
-        ctx.strokeStyle = isSelf ? "#00e676" : inMesh ? "#58a6ff" : "#2a3038";
+        ctx.fillStyle = isSelf ? THEME.selfFill : THEME.panel;
+        ctx.strokeStyle = isSelf ? THEME.accent : inMesh ? THEME.meshPeer : THEME.border;
         ctx.lineWidth = isSelf ? 3 : 2;
         ctx.beginPath();
         ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
@@ -882,17 +910,14 @@ function drawMesh() {
             ctx.translate(p.x, p.y);
             ctx.scale(s, s);
             ctx.translate(-8, -8);
-            ctx.strokeStyle = nodeName.startsWith("pool-") ? "#00b0ff" : "#00e676";
+            ctx.strokeStyle = nodeName.startsWith("pool-") ? THEME.accent2 : THEME.accent;
             ctx.lineWidth = 1.6 / s;
             ctx.stroke(icon);
             ctx.restore();
         }
 
-        const label = state.names[id] || (isSelf ? "THIS NODE" : shortPeer(id));
-        ctx.fillStyle = isSelf ? "#00e676" : "#c9d4e3";
-        ctx.font = (isSelf ? "bold " : "") + "11px ui-monospace, Menlo, monospace";
-        ctx.textAlign = "center";
-        ctx.fillText(label, p.x, p.y - 16);
+        // No text labels on the graph — nodes are identified by color, icon
+        // and the click-through detail panel instead.
 
         state.meshSpots.push({ id, x: p.x, y: p.y });
     });
@@ -944,7 +969,7 @@ function openMeshDetail(id) {
         if (e.a === id || e.b === id) Object.keys(e.topics).forEach((t) => topics.add(t));
     });
     el("md-topics").innerHTML = [...topics].sort().map((t) =>
-        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || "#7d8794") + "'>" +
+        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" +
         shortTopic(t) + "</span>").join(" ") || "—";
     const m = state.miners[id];
     el("md-miner").innerHTML = m
@@ -1193,7 +1218,7 @@ function renderFeed() {
         const msgs = groups[topic];
         if (!msgs || !msgs.length) continue;
         const open = !!feedOpen[topic];
-        const color = TOPIC_COLORS[topic] || "#7d8794";
+        const color = TOPIC_COLORS[topic] || THEME.dim;
         const group = document.createElement("div");
         group.className = "msg-group" + (open ? " open" : "");
         group.dataset.topic = topic;
@@ -1361,7 +1386,7 @@ function drawMpSparkline() {
     const hist = mp.history;
     if (hist.length < 2) return;
     const max = Math.max(1, ...hist);
-    ctx.strokeStyle = "#ffd740";
+    ctx.strokeStyle = THEME.slew;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     hist.forEach((v, i) => {
