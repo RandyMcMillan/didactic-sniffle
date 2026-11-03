@@ -1192,12 +1192,21 @@ if [[ -z "$TP_SV2_PORT" ]]; then
     exit 1
 fi
 TP_DIR="$ROOT/pleblottery/template-provider/.bitcoin-$TP_SV2_PORT"
-TP_RPC_PORT=$((TP_SV2_PORT + 1))
-for _ in $(seq 1 30); do [[ -f "$TP_DIR/regtest/.cookie" ]] && break; sleep 1; done
+TP_DEBUG_LOG="$TP_DIR/regtest/debug.log"
+TP_RPC_PORT=""
+for _ in $(seq 1 30); do
+    if [[ -f "$TP_DIR/regtest/.cookie" && -f "$TP_DEBUG_LOG" ]]; then
+        TP_RPC_PORT="$(sed -n 's/.*Command-line arg: rpcport="\([0-9]*\)".*/\1/p' \
+            "$TP_DEBUG_LOG" | tail -1)"
+        [[ "$TP_RPC_PORT" =~ ^[0-9]+$ ]] && break
+    fi
+    sleep 1
+done
 TP_PEERED=0
-if [[ -f "$TP_DIR/regtest/.cookie" ]] && \
-    bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
-        addnode "127.0.0.1:$BTC_P2P_PORT" add 2>/dev/null; then
+TP_PEER_ERROR=""
+if [[ "$TP_RPC_PORT" =~ ^[0-9]+$ ]] && \
+    TP_PEER_ERROR="$(bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
+        addnode "127.0.0.1:$BTC_P2P_PORT" add 2>&1)"; then
     echo "TP bitcoind peered with main node — pool blocks land on the main chain."
     # Wait until the TP has synced the main chain so the miner starts
     # on the real tip instead of a stale private chain.
@@ -1227,6 +1236,11 @@ if [[ -f "$TP_DIR/regtest/.cookie" ]] && \
 fi
 if [[ "$TP_PEERED" != "1" && "$CHAIN" == "regtest" ]]; then
     echo "error: could not peer/sync TP bitcoind with the main node —" >&2
+    if [[ -z "$TP_RPC_PORT" ]]; then
+        echo "       TP RPC port was not reported in $TP_DEBUG_LOG." >&2
+    elif [[ -n "$TP_PEER_ERROR" ]]; then
+        echo "       bitcoin-cli: $TP_PEER_ERROR" >&2
+    fi
     echo "       pool-mined blocks would land on a private fork. Aborting." >&2
     exit 1
 fi
