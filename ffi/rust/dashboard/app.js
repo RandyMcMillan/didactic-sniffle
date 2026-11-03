@@ -1191,15 +1191,16 @@ async function streamTopic(topic) {
 // ---------------------------------------------------------------------------
 
 const mp = {
-    bubbles: new Map(),   // txid -> {vsize, fee, time, x, y, vx, vy, r, state, stateAt}
+    bubbles: new Map(),   // txid -> {vsize, fee, time, state, stateAt, x, y, s}
     history: [],          // mempool tx-count samples for the sparkline
     lastTs: 0,
     animStarted: false,
+    layoutDirty: true,    // recompute the block packing on the next frame
 };
 
 const MP_MAX_HISTORY = 90;
 const MP_NEW_MS = 3000;      // a tx glows "new" for this long
-const MP_MINED_MS = 1400;    // mined txs flash and float away, then vanish
+const MP_MINED_MS = 1400;    // mined txs flash, then vanish from the block
 
 function fmtBtc(n) {
     if (n == null || isNaN(n)) return "—";
@@ -1222,34 +1223,27 @@ function handleMempool(m) {
     if (mp.history.length > MP_MAX_HISTORY) mp.history.shift();
     drawMpSparkline();
 
-    // Diff the tx set: new txids spawn bubbles, vanished txids were mined.
+    // Diff the tx set: new txids enter the block, vanished txids were mined.
+    // Any membership change invalidates the packing layout.
     const now = Date.now();
     const seen = new Set();
-    const cv = el("mempool-canvas");
     for (const t of m.txs || []) {
         seen.add(t.txid);
         if (!mp.bubbles.has(t.txid)) {
-            const W = cv.clientWidth || cv.width; // draw coords are CSS px
             mp.bubbles.set(t.txid, {
                 vsize: t.vsize || 0,
                 fee: t.fee || 0,
                 time: (t.time || 0) * 1000,
-                x: W / 2 + (Math.random() - 0.5) * W * 0.6,
-                y: -20,
-                vx: (Math.random() - 0.5) * 0.4,
-                vy: 0.6 + Math.random() * 0.6,
-                r: Math.max(4, Math.min(22, Math.sqrt(t.vsize || 100) * 0.9)),
                 state: "new",
                 stateAt: now,
             });
+            mp.layoutDirty = true;
         }
     }
     for (const [txid, b] of mp.bubbles) {
         if (!seen.has(txid) && b.state !== "mined") {
             b.state = "mined";
             b.stateAt = now;
-            b.vy = -1.6;   // float up and out
-            b.vx = 0;
         }
     }
     el("mp-bubble-count").textContent = m.size ?? 0;
@@ -1301,6 +1295,35 @@ function drawMpSparkline() {
     ctx.stroke();
 }
 
+// mempool.space-style block display: each tx is a square whose area is
+// proportional to its vsize, packed largest-first into shelf rows that fill
+// the canvas. The scale is binary-searched so the packing always fits the
+// current canvas height — the squares can never escape the view.
+function layoutMempool(W, H) {
+    const items = [...mp.bubbles.values()];
+    if (!items.length) return;
+    items.sort((a, b) => (b.vsize || 1) - (a.vsize || 1));
+    const gap = 2;
+    const totalV = items.reduce((s, b) => s + (b.vsize || 1), 0);
+    let lo = 0, hi = Math.sqrt((W * H) / totalV) * 1.5, placed = null;
+    for (let iter = 0; iter < 24; iter++) {
+        const k = (lo + hi) / 2;
+        let x = 0, y = 0, rowH = 0, fits = true;
+        const trial = [];
+        for (const b of items) {
+            const s = Math.max(3, Math.sqrt(b.vsize || 1) * k);
+            if (x > 0 && x + s > W) { x = 0; y += rowH + gap; rowH = 0; }
+            if (y + s > H) { fits = false; break; }
+            trial.push([b, x, y, s]);
+            x += s + gap;
+            rowH = Math.max(rowH, s);
+        }
+        if (fits) { placed = trial; lo = k; } else { hi = k; }
+    }
+    for (const b of items) b.s = null; // unplaced until proven otherwise
+    for (const [b, x, y, s] of placed || []) { b.x = x; b.y = y; b.s = s; }
+}
+
 function drawMempool() {
     const cv = el("mempool-canvas");
     if (!cv) return; // navigated away
@@ -1315,30 +1338,27 @@ function drawMempool() {
     if (cv.width !== bw || cv.height !== bh) {
         cv.width = bw;
         cv.height = bh;
+        mp.layoutDirty = true; // repack for the new box
     }
     const ctx = cv.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const now = Date.now();
 
+    // Mined txs flash, then leave the block (which triggers a repack).
     for (const [txid, b] of mp.bubbles) {
-        // Drift; soft-bounce off the walls.
-        b.x += b.vx;
-        b.y += b.vy;
-        if (b.state !== "mined") {
-            b.vx += (Math.random() - 0.5) * 0.08;
-            b.vy += (Math.random() - 0.5) * 0.08;
-            b.vx = Math.max(-0.6, Math.min(0.6, b.vx));
-            b.vy = Math.max(-0.6, Math.min(0.6, b.vy));
-            if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx); }
-            if (b.x > W - b.r) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
-            if (b.y < b.r) { b.y = b.r; b.vy = Math.abs(b.vy); }
-            if (b.y > H - b.r) { b.y = H - b.r; b.vy = -Math.abs(b.vy); }
-        } else if (now - b.stateAt > MP_MINED_MS) {
+        if (b.state === "mined" && now - b.stateAt > MP_MINED_MS) {
             mp.bubbles.delete(txid);
-            continue;
+            mp.layoutDirty = true;
         }
+    }
+    if (mp.layoutDirty) {
+        mp.layoutDirty = false;
+        layoutMempool(W, H);
+    }
 
+    for (const [txid, b] of mp.bubbles) {
+        if (b.s == null) continue; // not placed (no room)
         let color = "#00b0ff";
         let alpha = 0.85;
         if (b.state === "new" && now - b.stateAt < MP_NEW_MS) {
@@ -1351,15 +1371,13 @@ function drawMempool() {
 
         ctx.globalAlpha = alpha;
         ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, 2 * Math.PI);
-        ctx.fill();
-        if (b.r >= 8) {
+        ctx.fillRect(b.x, b.y, b.s, b.s);
+        if (b.s >= 24) {
             ctx.globalAlpha = 1;
             ctx.fillStyle = "#04140a";
             ctx.font = "8px ui-monospace, Menlo, monospace";
             ctx.textAlign = "center";
-            ctx.fillText(txid.slice(0, 4), b.x, b.y + 3);
+            ctx.fillText(txid.slice(0, 4), b.x + b.s / 2, b.y + b.s / 2 + 3);
         }
         ctx.globalAlpha = 1;
     }
