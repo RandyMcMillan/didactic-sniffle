@@ -31,6 +31,10 @@ DELAY=""
 MIXED=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --chain)
+            CHAIN="${2:?--chain requires chain type main, regtest,signet,testnet4 etc}"
+            shift 2
+            ;;
         --pools)
             POOLS="${2:?--pools requires an integer}"
             POOLS_GIVEN=1
@@ -230,6 +234,7 @@ MINER_GW_BASE=8280
 POOL_MAX_INDEX=60
 MINER_MAX_INDEX=99
 DASHBOARD_PORT=8199
+KUBO_ORIGIN="http://127.0.0.1:$DASHBOARD_PORT"
 
 # Default pool protocol namespace (<prefix>/<version>), reported in every
 # heartbeat so the dashboard can detect which protocol the mesh speaks.
@@ -330,20 +335,21 @@ trap cleanup EXIT INT TERM
 # tx-spam, mempool feed, pool) is identical either way. Network, datadir and
 # ports are always explicit on the command line (CLI wins over the conf) so
 # the node can never boot onto the wrong chain/ports/datadir.
-QT_BIN="${BITCOIN_QT_BIN:-$ROOT/../../../bitcoin-gui-qml/build/bin/bitcoin-qt}"
-if [[ "$GUI" == "1" && ! -x "$QT_BIN" ]]; then
-    echo "warning: bitcoin-qt not found at $QT_BIN" >&2
+QT_BIN="${BITCOIN_QT_BIN:-$(command -v bitcoin-qt || true)}"
+if [[ "$GUI" == "1" && ( -z "$QT_BIN" || ! -x "$QT_BIN" ) ]]; then
+    echo "warning: bitcoin-qt not found${BITCOIN_QT_BIN:+ at $BITCOIN_QT_BIN}" >&2
     echo "         set BITCOIN_QT_BIN to your build's bitcoin-qt path; running headless." >&2
     GUI=0
 fi
 
 launch_node() {
     if [[ "$GUI" == "1" ]]; then
-        "$QT_BIN" -regtest -datadir="$DATADIR" -conf="$CONF" \
+        "$QT_BIN" -datadir="$DATADIR" -conf="$CONF" \
             -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" \
             >"$ROOT/qt-node.log" 2>&1 &
-        PIDS+=($!)
-        echo "bitcoin-qt launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
+        QT_PID=$!
+        PIDS+=("$QT_PID")
+        echo "bitcoin-qt launching: -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
     else
         bitcoind -regtest -datadir="$DATADIR" -conf="$CONF" \
             -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" -daemon
@@ -358,8 +364,31 @@ node_rpc_up() {
 wait_for_node() {
     for _ in $(seq 1 90); do
         node_rpc_up && return 0
+        if [[ "$GUI" == "1" ]] &&
+            { ! kill -0 "${QT_PID:-0}" 2>/dev/null ||
+              grep -q '^Error:' "$ROOT/qt-node.log" 2>/dev/null; }; then
+            return 1
+        fi
         sleep 1
     done
+    return 1
+}
+
+launch_node_with_fallback() {
+    launch_node
+    if wait_for_node; then
+        return 0
+    fi
+    if [[ "$GUI" == "1" ]]; then
+        echo "warning: bitcoin-qt failed to start; falling back to headless bitcoind." >&2
+        echo "         Qt output: $ROOT/qt-node.log" >&2
+        kill "$QT_PID" 2>/dev/null || true
+        wait "$QT_PID" 2>/dev/null || true
+        GUI=0
+        launch_node
+        wait_for_node
+        return
+    fi
     return 1
 }
 
@@ -372,8 +401,8 @@ gui_owns_datadir() {
 
 if ! node_rpc_up; then
     mkdir -p "$DATADIR"
-    launch_node
-    wait_for_node || echo "warning: node RPC did not come up in 90s" >&2
+    launch_node_with_fallback ||
+        echo "warning: node RPC did not come up in 90s" >&2
 elif [[ "$GUI" == "1" ]] && ! gui_owns_datadir; then
     # A headless bitcoind holds the datadir; swap it for the GUI so the GUI
     # shows the pool's chain and wallet (two processes can never share one
@@ -382,8 +411,8 @@ elif [[ "$GUI" == "1" ]] && ! gui_owns_datadir; then
     bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
     for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
     while pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1; do sleep 1; done
-    launch_node
-    wait_for_node || echo "warning: GUI node RPC did not come up in 90s" >&2
+    launch_node_with_fallback ||
+        echo "warning: node RPC did not come up in 90s" >&2
 fi
 
 # Detect the network from the node itself (main, test, testnet4, signet,
@@ -508,7 +537,8 @@ ipfs_node_init() {
 ipfs_node_wait() {
     local api_port="$1"
     for _ in $(seq 1 30); do
-        if curl -sf -X POST "http://127.0.0.1:$api_port/api/v0/id" >/dev/null 2>&1; then
+        if curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+            "http://127.0.0.1:$api_port/api/v0/id" >/dev/null 2>&1; then
             return 0
         fi
         sleep 1
@@ -608,7 +638,7 @@ heartbeat() {
         fi
         printf '{"type":"health","pool":"%s","peer":"%s","proto":"%s","chain":"%s","ts":%s%s}' \
             "$pool_id" "$peer_id" "$PROTO_ID" "$CHAIN" "$(date +%s)" "$extra" | \
-            curl -sf -X POST -F file=@- \
+            curl -sf -X POST -H "Origin: $KUBO_ORIGIN" -F file=@- \
                 "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$CONTROL_TOPIC_ENC" \
                 >/dev/null 2>&1 || true
         sleep 5
@@ -668,7 +698,7 @@ start_mempool_feed() {
                 '{type:"mempool", height:$height, size:$info.size, bytes:$info.bytes,
                   usage:$info.usage, total_fee:$info.total_fee, min_fee:$info.mempoolminfee,
                   txs:$txs, ts:$ts}' | \
-                curl -sf -X POST -F file=@- \
+                curl -sf -X POST -H "Origin: $KUBO_ORIGIN" -F file=@- \
                     "http://127.0.0.1:$api_port/api/v0/pubsub/pub?arg=$MEMPOOL_TOPIC_ENC" \
                     >/dev/null 2>&1 || true
             sleep 2
@@ -683,7 +713,8 @@ subscribe_pool_topics() {
     local t te
     for t in shares templates blocks control mempool; do
         te="u$(printf "gnostr-pool/%s/v1" "$t" | base64 | tr '+/' '-_' | tr -d '=')"
-        curl -sf -N -X POST "http://127.0.0.1:$api_port/api/v0/pubsub/sub?arg=$te" \
+        curl -sf -N -X POST -H "Origin: $KUBO_ORIGIN" \
+            "http://127.0.0.1:$api_port/api/v0/pubsub/sub?arg=$te" \
             >/dev/null 2>&1 &
         PIDS+=($!)
     done
@@ -693,7 +724,7 @@ subscribe_pool_topics() {
 connect_node() {
     local api="$1" addr="$2"
     for _ in 1 2 3; do
-        if curl -sf -X POST \
+        if curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
             "http://127.0.0.1:$api/api/v0/swarm/connect?arg=$addr" \
             >/dev/null 2>&1; then
             return 0
@@ -721,7 +752,7 @@ resolve_target() {
     for p in $(seq $((POOL_SWARM_BASE + 1)) $((POOL_SWARM_BASE + POOL_MAX_INDEX))) \
              $(seq $((MINER_SWARM_BASE + 1)) $((MINER_SWARM_BASE + MINER_MAX_INDEX))); do
         cand="/ip4/127.0.0.1/tcp/$p/p2p/$target"
-        if curl -sf -X POST \
+        if curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
             "http://127.0.0.1:$api/api/v0/swarm/connect?arg=$cand" \
             >/dev/null 2>&1; then
             echo "$cand"
@@ -830,7 +861,8 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     rm -f "$IPFS_HOME/$M_NAME.nonce" "$IPFS_HOME/$M_NAME.shares" "$IPFS_HOME/$M_NAME.hashrate"
     MINER_NODE_NAME="$M_NAME"
     MINER_API_PORT="$M_API"
-    M_PEER="$(curl -sf -X POST "http://127.0.0.1:$M_API/api/v0/id" | \
+    M_PEER="$(curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+        "http://127.0.0.1:$M_API/api/v0/id" | \
         sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')"
 
     TARGET="$(resolve_target "$M_API" "$CONNECT_TO")" || {
@@ -911,7 +943,8 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         done
 
         for idx in "${!NODE_IDS[@]}"; do
-            PEER_IDS+=("$(curl -sf -X POST "http://127.0.0.1:${NODE_PORTS[$idx]}/api/v0/id" | \
+            PEER_IDS+=("$(curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+                "http://127.0.0.1:${NODE_PORTS[$idx]}/api/v0/id" | \
                 sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')")
         done
 
@@ -964,7 +997,8 @@ if [[ "$IPFS_POOL" == "1" ]]; then
         # Set POOL_DASHBOARD=0 to skip. Only one dashboard can hold the port;
         # if another run already serves it, just point at it.
         if [[ "${POOL_DASHBOARD:-1}" == "1" ]]; then
-            if curl -sf -X POST "http://127.0.0.1:$DASHBOARD_PORT/api/v0/id" \
+            if curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+                "http://127.0.0.1:$DASHBOARD_PORT/api/v0/id" \
                 >/dev/null 2>&1; then
                 echo "Pool dashboard already running: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
                 # Still join this cluster to the dashboard node, or the new
@@ -978,42 +1012,54 @@ if [[ "$IPFS_POOL" == "1" ]]; then
                 # Build first, then exec the binary directly: with cargo run
                 # the process we track is cargo, and killing it orphans the
                 # actual node holding the repo lock.
-                cargo build --example pool_dashboard >/dev/null 2>&1
-                TARGET_DIR="$(cargo metadata --no-deps --format-version 1 | \
-                    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
-                DASH_BIN="$TARGET_DIR/debug/examples/pool_dashboard"
-                if [[ ! -x "$DASH_BIN" ]]; then
-                    echo "warning: dashboard binary not built; skipping dashboard." >&2
+                DASHBOARD_BUILD_LOG="$IPFS_HOME/dashboard-build.log"
+                if ! cargo build --example pool_dashboard >"$DASHBOARD_BUILD_LOG" 2>&1; then
+                    echo "warning: dashboard build failed; pool nodes will keep running." >&2
+                    echo "         build output: $DASHBOARD_BUILD_LOG" >&2
                 else
-                    # Existing dashboard repos predate the suffix baked into
-                    # the example's init config; set it here when present.
-                    if [[ -f "$IPFS_HOME/dashboard/config" ]]; then
-                        IPFS_PATH="$IPFS_HOME/dashboard" "$IPFS_BIN" \
-                            config Version.AgentSuffix "$AGENT_SUFFIX" 2>/dev/null || true
-                    fi
-                    POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
-                    POOL_DASHBOARD_PORT="$DASHBOARD_PORT" \
-                    "$DASH_BIN" >"$IPFS_HOME/dashboard.log" 2>&1 &
-                    dpid=$!
-                    PIDS+=("$dpid")
-                    printf '%s\n%s\n' "$dpid" "$$" > "$IPFS_HOME/dashboard.pid"
-                    PIDFILES+=("$IPFS_HOME/dashboard.pid")
-                    # Join the mesh via the dashboard node's own API, with
-                    # retries (more reliable than a one-shot connect at boot).
-                    # Connect to every node in this cluster so the mesh graph
-                    # shows the full pool, not just the first hop.
-                    if ipfs_node_wait "$DASHBOARD_PORT"; then
-                        for jdx in "${!NODE_IDS[@]}"; do
-                            connect_node "$DASHBOARD_PORT" \
-                                "/ip4/127.0.0.1/tcp/${NODE_SWARM[$jdx]}/p2p/${PEER_IDS[$jdx]}" \
-                                || true
-                        done
-                        # Branching run: also reach the wider mesh.
-                        if [[ -n "${TARGET:-}" ]]; then
-                            connect_node "$DASHBOARD_PORT" "$TARGET" || true
+                    if ! TARGET_DIR="$(cargo metadata --no-deps --format-version 1 | \
+                        sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')" ||
+                        [[ -z "$TARGET_DIR" ]]; then
+                        echo "warning: could not locate the Cargo target directory;" >&2
+                        echo "         pool nodes will keep running." >&2
+                    elif [[ ! -x "$TARGET_DIR/debug/examples/pool_dashboard" ]]; then
+                        DASH_BIN="$TARGET_DIR/debug/examples/pool_dashboard"
+                        echo "warning: dashboard build succeeded but binary was not found at $DASH_BIN" >&2
+                    else
+                        DASH_BIN="$TARGET_DIR/debug/examples/pool_dashboard"
+                        # Existing dashboard repos predate the suffix baked into
+                        # the example's init config; set it here when present.
+                        if [[ -f "$IPFS_HOME/dashboard/config" ]]; then
+                            IPFS_PATH="$IPFS_HOME/dashboard" "$IPFS_BIN" \
+                                config Version.AgentSuffix "$AGENT_SUFFIX" 2>/dev/null || true
+                        fi
+                        POOL_DASHBOARD_REPO="$IPFS_HOME/dashboard" \
+                        POOL_DASHBOARD_PORT="$DASHBOARD_PORT" \
+                        "$DASH_BIN" >"$IPFS_HOME/dashboard.log" 2>&1 &
+                        dpid=$!
+                        PIDS+=("$dpid")
+                        printf '%s\n%s\n' "$dpid" "$$" > "$IPFS_HOME/dashboard.pid"
+                        PIDFILES+=("$IPFS_HOME/dashboard.pid")
+                        # Join the mesh via the dashboard node's own API, with
+                        # retries (more reliable than a one-shot connect at boot).
+                        # Connect to every node in this cluster so the mesh graph
+                        # shows the full pool, not just the first hop.
+                        if ipfs_node_wait "$DASHBOARD_PORT"; then
+                            for jdx in "${!NODE_IDS[@]}"; do
+                                connect_node "$DASHBOARD_PORT" \
+                                    "/ip4/127.0.0.1/tcp/${NODE_SWARM[$jdx]}/p2p/${PEER_IDS[$jdx]}" \
+                                    || true
+                            done
+                            # Branching run: also reach the wider mesh.
+                            if [[ -n "${TARGET:-}" ]]; then
+                                connect_node "$DASHBOARD_PORT" "$TARGET" || true
+                            fi
+                            echo "Pool dashboard: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
+                        else
+                            echo "warning: dashboard did not start on port $DASHBOARD_PORT;" >&2
+                            echo "         runtime output: $IPFS_HOME/dashboard.log" >&2
                         fi
                     fi
-                    echo "Pool dashboard: http://127.0.0.1:$DASHBOARD_PORT/dashboard/"
                 fi
             fi
         fi
