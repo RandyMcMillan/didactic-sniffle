@@ -28,6 +28,7 @@ NO_MINE=0
 TX_SPAM=0
 GUI=0
 PUBLIC=0
+CLEAN=0
 DELAY=""
 MIXED=0
 while [[ $# -gt 0 ]]; do
@@ -73,6 +74,10 @@ while [[ $# -gt 0 ]]; do
             PUBLIC=1
             shift
             ;;
+        --clean)
+            CLEAN=1
+            shift
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -83,7 +88,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--clean] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -247,6 +252,11 @@ fi
 #                          on the public network find each other without mDNS
 #                          or a shared bootstrap list. Without --public the
 #                          mesh stays private (LAN mDNS / explicit --connect).
+#   --clean                (regtest only) full reset before boot: stop the
+#                          chain node, pool server, miners and IPFS daemons,
+#                          then wipe the regtest chain + wallets, the mesh
+#                          repos (peer IDs change!), the TP chains and the
+#                          logs. Refuses to touch a non-regtest node.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -451,6 +461,44 @@ gui_owns_datadir() {
     pgrep -f "bitcoin-qt.*-datadir=$DATADIR" >/dev/null 2>&1
 }
 
+# --- --clean: full regtest reset --------------------------------------------
+# Wipe everything this script family creates so the boot that follows is a
+# fresh slate: the regtest chain + wallets, the IPFS mesh repos (peer IDs
+# change!), the TP side chains, leftover pool/miner processes and the logs.
+# Regtest only — refuse to touch a node running any other chain.
+if [[ "$CLEAN" == "1" ]]; then
+    echo "--clean: resetting chain, mesh state and logs..."
+    if node_rpc_up; then
+        CLEAN_CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo 2>/dev/null | \
+            sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
+        if [[ "$CLEAN_CHAIN" != "regtest" ]]; then
+            echo "error: --clean refused: the running node is on chain '${CLEAN_CHAIN:-unknown}'." >&2
+            exit 1
+        fi
+        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
+        for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
+        while pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1 || gui_owns_datadir; do sleep 1; done
+    fi
+    # Leftover pool processes and IPFS daemons from previous runs. The
+    # pidfile daemons are ours by definition; --clean kills them regardless
+    # of whether their owning script is still alive.
+    pkill -f 'examples/pool_server' 2>/dev/null || true
+    pkill -f 'cpu_miner_sv2' 2>/dev/null || true
+    pkill -f 'template-provider/.bitcoin-' 2>/dev/null || true
+    if [[ -d "$IPFS_HOME" ]]; then
+        for f in "$IPFS_HOME"/*.pid; do
+            [[ -e "$f" ]] || continue
+            dpid=""
+            read -r dpid < "$f" || true
+            [[ -n "$dpid" ]] && kill "$dpid" 2>/dev/null || true
+        done
+        sleep 1
+    fi
+    rm -rf "$DATADIR/regtest" "$IPFS_HOME" "$ROOT"/pleblottery/template-provider/.bitcoin-*
+    rm -f "$LOG" "$ROOT/qt-node.log" "$ROOT"/.tp-address.*
+    echo "--clean: wiped $DATADIR/regtest, $IPFS_HOME, TP chains and logs."
+fi
+
 if ! node_rpc_up; then
     mkdir -p "$DATADIR"
     launch_node_with_fallback ||
@@ -574,7 +622,8 @@ ipfs_node_init() {
         # Join the broader IPFS network: default bootstrap peers + the
         # public DHT. The pool rendezvous CID (discovery_sidecar) is only
         # resolvable while these nodes route on the public DHT.
-        IPFS_PATH="$path" "$IPFS_BIN" bootstrap add --default >/dev/null
+        # ('default' is positional in this fork — no --default flag.)
+        IPFS_PATH="$path" "$IPFS_BIN" bootstrap add default >/dev/null
         IPFS_PATH="$path" "$IPFS_BIN" config Routing.Type dht
         if [[ -n "${P2P_BOOTSTRAP:-}" && "$P2P_BOOTSTRAP" != "[]" ]]; then
             # A remote --connect target joins the bootstrap list too.

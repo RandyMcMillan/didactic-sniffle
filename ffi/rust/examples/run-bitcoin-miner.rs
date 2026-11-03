@@ -12,6 +12,8 @@
 //!   --pools N --connect P  cluster branched onto a running mesh via P
 //!   --public               join the broader IPFS network: default bootstrap
 //!                          + public DHT + rendezvous-CID discovery sidecars
+//!   --clean                (regtest only) wipe chain, mesh repos and logs
+//!                          before booting
 //!
 //! Run from anywhere: paths resolve relative to this crate (CARGO_MANIFEST_DIR).
 //! Build: cargo build --example run-bitcoin-miner
@@ -68,6 +70,12 @@ struct Args {
     /// rendezvous CID and connects out to the other providers.
     #[arg(long)]
     public: bool,
+
+    /// (regtest only) Full reset before boot: stop the chain node, pool
+    /// server, miners and IPFS daemons, then wipe the regtest chain +
+    /// wallets, the mesh repos (peer IDs change!), TP chains and logs.
+    #[arg(long)]
+    clean: bool,
 
     /// Mesh node only, do not mine.
     #[arg(long)]
@@ -323,6 +331,73 @@ fn gaps_to_toml(spec: &str) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 // bitcoind bootstrap
 // ---------------------------------------------------------------------------
+
+/// (--clean, regtest only) Wipe everything a run creates so the boot that
+/// follows is a fresh slate: the regtest chain + wallets, the IPFS mesh
+/// repos (peer IDs change!), the TP side chains, leftover pool/miner
+/// processes and the logs. Refuses to touch a node running a non-regtest
+/// chain.
+fn clean_regtest_state() {
+    println!("--clean: resetting chain, mesh state and logs...");
+    if let Some(info) = btc(&["getblockchaininfo"]) {
+        let chain = serde_json::from_str::<serde_json::Value>(&info)
+            .ok()
+            .and_then(|v| v["chain"].as_str().map(String::from))
+            .unwrap_or_else(|| "unknown".into());
+        if chain != "regtest" {
+            eprintln!("error: --clean refused: the running node is on chain '{chain}'.");
+            std::process::exit(1);
+        }
+        let _ = btc(&["stop"]);
+        for _ in 0..60 {
+            if btc(&["getblockchaininfo"]).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    // Leftover pool processes from previous runs.
+    for pat in [
+        "examples/pool_server",
+        "cpu_miner_sv2",
+        "template-provider/.bitcoin-",
+    ] {
+        let _ = Command::new("pkill").args(["-f", pat]).status();
+    }
+    // IPFS daemons recorded in pidfiles are ours by definition; --clean
+    // kills them regardless of whether their owning run is still alive.
+    if let Ok(rd) = std::fs::read_dir(ipfs_home()) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("pid") {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                if let Some(Ok(dpid)) = text.lines().next().map(|l| l.trim().parse::<i32>()) {
+                    unsafe {
+                        libc::kill(dpid, libc::SIGTERM);
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let _ = std::fs::remove_dir_all(datadir().join("regtest"));
+    let _ = std::fs::remove_dir_all(ipfs_home());
+    // TP side chains live in template-provider/.bitcoin-<port>.
+    let tp_dir = root().join("pleblottery/template-provider");
+    if let Ok(rd) = std::fs::read_dir(&tp_dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(".bitcoin-") {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let _ = std::fs::remove_file(log_path());
+    let _ = std::fs::remove_file(root().join("qt-node.log"));
+    println!("--clean: wiped regtest chain, mesh repos, TP chains and logs.");
+}
 
 struct BtcNode {
     chain: String,
@@ -602,7 +677,8 @@ fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16, public: bool) {
         // Join the broader IPFS network: default bootstrap peers + the
         // public DHT. The pool rendezvous CID (start_discovery_sidecar) is
         // only resolvable while these nodes route on the public DHT.
-        let _ = run_env(&bin, &["bootstrap", "add", "--default"], &envs);
+        // ('default' is positional in this fork — no --default flag.)
+        let _ = run_env(&bin, &["bootstrap", "add", "default"], &envs);
         let _ = run_env(&bin, &["config", "Routing.Type", "dht"], &envs);
     } else {
         // Pure LAN mode: no bootstrap, no routing (peers are connected
@@ -1314,6 +1390,10 @@ fn main() {
         std::process::exit(130);
     })
     .expect("failed to install signal handler");
+
+    if args.clean {
+        clean_regtest_state();
+    }
 
     let btc_node = ensure_bitcoind();
     start_tx_spam(args.tx_spam, &btc_node.chain);
