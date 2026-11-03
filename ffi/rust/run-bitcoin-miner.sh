@@ -30,6 +30,7 @@ GUI=0
 PUBLIC=0
 CLEAN=0
 DASHBOARD=0
+CPU_PERCENT=1
 DELAY=""
 MIXED=0
 while [[ $# -gt 0 ]]; do
@@ -83,6 +84,10 @@ while [[ $# -gt 0 ]]; do
             DASHBOARD=1
             shift
             ;;
+        --cpu-percent)
+            CPU_PERCENT="${2:?--cpu-percent requires an integer between 1 and 100}"
+            shift 2
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -93,7 +98,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--clean] [--dashboard] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--cpu-percent 1-100] [--gui] [--public] [--clean] [--dashboard] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -104,6 +109,10 @@ if ! [[ "$POOLS" =~ ^[0-9]+$ ]] || [[ "$POOLS" -lt 1 ]] || [[ "$POOLS" -gt 20 ]]
 fi
 if ! [[ "$MINERS_TOTAL" =~ ^[0-9]+$ ]] || [[ "$MINERS_TOTAL" -lt 1 ]]; then
     echo "--miners must be a positive integer" >&2
+    exit 1
+fi
+if ! [[ "$CPU_PERCENT" =~ ^[0-9]+$ ]] || [[ "$CPU_PERCENT" -lt 1 ]] || [[ "$CPU_PERCENT" -gt 100 ]]; then
+    echo "--cpu-percent must be an integer between 1 and 100" >&2
     exit 1
 fi
 if [[ "${NONCE_START_GIVEN:-0}" == "1" ]] &&
@@ -239,6 +248,9 @@ fi
 #                          roughly every other hash is a valid block, so
 #                          e.g. --delay 1s keeps the chain under the height-4950
 #                          subsidy cliff instead of burning through it.
+#   --cpu-percent 1-100    CPU usage cap (duty cycle) for each CPU miner
+#                          (default 1 — keeps regtest runs light; raise it to
+#                          actually burn CPU).
 #   --gui                  the regtest node itself runs as the Bitcoin Qt GUI
 #                          (bitcoin-gui-qml build by default; override with
 #                          BITCOIN_QT_BIN) instead of headless bitcoind, on
@@ -478,17 +490,14 @@ gui_owns_datadir() {
 # Regtest only — refuse to touch a node running any other chain.
 if [[ "$CLEAN" == "1" ]]; then
     echo "--clean: resetting chain, mesh state and logs..."
-    if node_rpc_up; then
-        CLEAN_CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo 2>/dev/null | \
-            sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
-        if [[ "$CLEAN_CHAIN" != "regtest" ]]; then
-            echo "error: --clean refused: the running node is on chain '${CLEAN_CHAIN:-unknown}'." >&2
-            exit 1
-        fi
-        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
-        for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
-        while pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1 || gui_owns_datadir; do sleep 1; done
-    fi
+    # Stop sibling runs of this script first — they own the miners, pool
+    # server and daemons we are about to kill, and a live owner would keep
+    # racing the reset. (Match the script name, exclude ourselves.)
+    for spid in $(pgrep -f 'run-bitcoin-miner\.sh' 2>/dev/null || true); do
+        [[ "$spid" == "$$" ]] && continue
+        echo "--clean: stopping sibling run-bitcoin-miner.sh pid $spid"
+        kill "$spid" 2>/dev/null || true
+    done
     # Leftover pool processes and IPFS daemons from previous runs. The
     # pidfile daemons are ours by definition; --clean kills them regardless
     # of whether their owning script is still alive.
@@ -503,6 +512,37 @@ if [[ "$CLEAN" == "1" ]]; then
             [[ -n "$dpid" ]] && kill "$dpid" 2>/dev/null || true
         done
         sleep 1
+    fi
+    # Stop the chain node (RPC stop works for bitcoind and bitcoin-qt
+    # alike), but only once we know it mines regtest — never wipe a real
+    # chain's datadir. Waits are bounded: if the node will not stop
+    # politely, escalate to SIGTERM, then SIGKILL.
+    if node_rpc_up; then
+        CLEAN_CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo 2>/dev/null | \
+            sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
+        if [[ "$CLEAN_CHAIN" != "regtest" ]]; then
+            echo "error: --clean refused: the running node is on chain '${CLEAN_CHAIN:-unknown}'." >&2
+            exit 1
+        fi
+        echo "--clean: stopping the chain node..."
+        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
+        for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
+    fi
+    node_gone() {
+        ! pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1 && ! gui_owns_datadir
+    }
+    for _ in $(seq 1 30); do node_gone && break; sleep 1; done
+    if ! node_gone; then
+        echo "--clean: node still running; sending SIGTERM..."
+        pkill -f "bitcoind.*-datadir=$DATADIR" 2>/dev/null || true
+        pkill -f "bitcoin-qt.*-datadir=$DATADIR" 2>/dev/null || true
+        for _ in $(seq 1 15); do node_gone && break; sleep 1; done
+    fi
+    if ! node_gone; then
+        echo "--clean: node ignored SIGTERM; sending SIGKILL..."
+        pkill -9 -f "bitcoind.*-datadir=$DATADIR" 2>/dev/null || true
+        pkill -9 -f "bitcoin-qt.*-datadir=$DATADIR" 2>/dev/null || true
+        for _ in $(seq 1 10); do node_gone && break; sleep 1; done
     fi
     rm -rf "$DATADIR/regtest" "$IPFS_HOME" "$ROOT"/pleblottery/template-provider/.bitcoin-*
     rm -f "$LOG" "$ROOT/qt-node.log" "$ROOT"/.tp-address.*
@@ -971,10 +1011,11 @@ wait_for_pool() {
 start_cpu_miner() {
     local m_name="$1" m_api="$2" m_start="$3" m_stride="$4" m_gaps="$5"
     cd "$ROOT/sv2-cpu-miner"
-    # Use one channel and a low CPU cap to reduce regtest's stale-share spam.
+    # One channel per miner; the CPU cap comes from --cpu-percent (default 1)
+    # to reduce regtest's stale-share spam.
     local miner_env=(
         CPU_MINER__N_STANDARD_CHANNELS=1
-        CPU_MINER__CPU_USAGE_PERCENT=1
+        CPU_MINER__CPU_USAGE_PERCENT="$CPU_PERCENT"
         CPU_MINER__NONCE_START="$m_start"
         CPU_MINER__NONCE_STRIDE="$m_stride"
         CPU_MINER__IPFS_API="127.0.0.1:$m_api"
