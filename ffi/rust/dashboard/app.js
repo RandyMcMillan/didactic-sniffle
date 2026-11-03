@@ -423,8 +423,46 @@ let peerFold = {};
 try { peerFold = JSON.parse(localStorage.getItem("peerFoldOpen") || "{}"); } catch { /* private mode */ }
 
 async function refreshPeers() {
-    const res = await apiJson("/swarm/peers");
+    // verbose adds the per-connection stream list (protocols in use).
+    const res = await apiJson("/swarm/peers?verbose=true");
     state.peers = res.Peers || [];
+    renderPeers();
+}
+
+// Live per-peer detail for open cards on the peers page. Bandwidth, agent
+// version and listen addresses come from the peer's own loopback API (same
+// port mapping the mesh walk uses); a fresh ping RTT is measured from our
+// node (the swarm-reported Latency is just the last measured one). Entries
+// older than 3s are refetched, so open cards update with every poll.
+const peerDetails = {}; // peerId -> {when, agent?, addrs?, bw?, ping?, error?}
+
+async function fetchPeerDetail(peer, addr) {
+    const d = { when: Date.now() };
+    peerDetails[peer] = d;
+    const jobs = [];
+    const api = apiPortForName(state.names[peer]) || apiPortForSwarmAddr(addr);
+    if (api) {
+        jobs.push(peerApi(api, "/id").then((id) => {
+            d.agent = fmtAgent(id.AgentVersion);
+            d.addrs = id.Addresses || [];
+        }));
+        jobs.push(peerApi(api, "/stats/bw").then((bw) => { d.bw = bw; }));
+    }
+    jobs.push((async () => {
+        const resp = await api("/ping?arg=" + encodeURIComponent(peer) + "&count=3");
+        const rtts = (await resp.text()).trim().split("\n")
+            .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+            .filter((o) => o && o.Success && o.Time > 0) // RTT samples, in ns
+            .map((o) => o.Time / 1e6);
+        if (rtts.length) {
+            d.ping = (rtts.reduce((a, b) => a + b, 0) / rtts.length).toFixed(1) + " ms" +
+                (rtts.length > 1 ? " (avg of " + rtts.length + ")" : "");
+        }
+    })());
+    await Promise.allSettled(jobs.map((j) => j.catch(() => {})));
+    if (!d.agent && !d.bw && !d.ping) d.error = true;
+    // Show the fresh details immediately; the 3s freshness guard keeps this
+    // from re-triggering a fetch (no render loop).
     renderPeers();
 }
 
@@ -494,14 +532,53 @@ function renderPeers() {
         group.appendChild(head);
         if (open) {
             const dir = { 1: "inbound", 2: "outbound" }[p.Direction] || (p.Direction !== undefined ? String(p.Direction) : null);
+            // Live detail: fetch on open and refresh every poll (3s stale).
+            const d = peerDetails[p.Peer];
+            if (!d || Date.now() - d.when > 3000) fetchPeerDetail(p.Peer, p.Addr);
+            const name = state.names[p.Peer];
+            const m = state.miners[p.Peer];
+            const topics = Object.entries(state.topicPeers)
+                .filter(([, members]) => members.includes(p.Peer))
+                .map(([t]) => t);
+            const streams = [...new Set((p.Streams || []).map((s) => s.Protocol).filter(Boolean))];
+            // The verbose swarm response carries the peer's identify record:
+            // agent + supported protocols, no loopback round trip needed.
+            const protos = (p.Identify && p.Identify.Protocols) || [];
+            const agent = (d && d.agent) ||
+                (p.Identify && p.Identify.AgentVersion ? fmtAgent(p.Identify.AgentVersion) : null);
+            const bwText = d && d.bw
+                ? humanBytes(d.bw.RateIn || 0) + "/s in · " + humanBytes(d.bw.RateOut || 0) + "/s out" +
+                  "  (" + humanBytes(d.bw.TotalIn || 0) + " in · " + humanBytes(d.bw.TotalOut || 0) + " out total)"
+                : !d ? "fetching…" : d.error ? "peer API unreachable" : "—";
             const body = document.createElement("div");
             body.className = "msgs";
             body.innerHTML = "<dl class='peer-detail'>" +
                 "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + p.Peer + "</dd>" +
+                (name ? "<dt>Name</dt><dd>" + roleIcon(p.Peer) + name + "</dd>" : "") +
                 "<dt>Address</dt><dd class='copyable' title='click to copy'>" + (p.Addr || "—") + "</dd>" +
-                "<dt>Latency</dt><dd>" + (p.Latency || "—") + "</dd>" +
+                (d && d.addrs && d.addrs.length
+                    ? "<dt>Listen addrs</dt><dd>" + d.addrs.slice(0, 4).map((a) => "<div class='copyable' title='click to copy'>" + a + "</div>").join("") +
+                      (d.addrs.length > 4 ? "<div>+" + (d.addrs.length - 4) + " more</div>" : "") + "</dd>" : "") +
                 (dir ? "<dt>Direction</dt><dd>" + dir + "</dd>" : "") +
+                "<dt>Ping</dt><dd>" + ((d && d.ping) || "measuring…") + "  <span class='gaps'>last RTT " + (p.Latency || "—") + "</span></dd>" +
                 (p.Muxer ? "<dt>Muxer</dt><dd>" + p.Muxer + "</dd>" : "") +
+                (streams.length ? "<dt>Streams</dt><dd>" + streams.join(", ") + "</dd>" : "") +
+                "<dt>Network I/O</dt><dd>" + bwText + "</dd>" +
+                (agent ? "<dt>Agent</dt><dd>" + agent + "</dd>" : "") +
+                (protos.length ? "<dt>Protocols</dt><dd>" + protos.slice(0, 8).join(", ") +
+                    (protos.length > 8 ? " +" + (protos.length - 8) + " more" : "") + "</dd>" : "") +
+                (topics.length
+                    ? "<dt>Topics</dt><dd>" + topics.sort().map((t) =>
+                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || "#7d8794") + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+                (m
+                    ? "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
+                      (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s</dd>" : "") +
+                      (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
+                          (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length
+                              ? " · gaps " + m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ")
+                              : "") + "</dd>" : "") +
+                      "<dt>Heartbeat</dt><dd>" + Math.max(0, Math.round((Date.now() - m.lastSeen.getTime()) / 1000)) + "s ago</dd>" : "") +
+                "<dt>Clock</dt><dd>" + clockBadge(p.Peer) + "</dd>" +
                 "</dl>";
             group.appendChild(body);
         }
