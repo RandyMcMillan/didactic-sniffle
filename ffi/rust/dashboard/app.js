@@ -1304,6 +1304,7 @@ function drawMpSparkline() {
 function drawMempool() {
     const cv = el("mempool-canvas");
     if (!cv) return; // navigated away
+    updateMpMini(); // collapse state tracks the scroll position every frame
     // The CSS height flexes with the viewport (clamped); keep the buffer
     // matched to the CSS box at the device pixel ratio every frame and
     // draw in CSS-pixel coordinates via the transform.
@@ -1365,34 +1366,61 @@ function drawMempool() {
     requestAnimationFrame(drawMempool);
 }
 
-// Mempool mini mode: scroll-driven collapsing header built on pure sticky
-// positioning — the canvas NEVER leaves its slot, so bubbles cannot bleed
-// over the header or the cards below. JS only drives the height: while the
-// slot scrolls under the pinned Live Mempool header, the canvas (sticky,
-// top pinned to the header's bottom edge) shrinks 1:1 with the scroll down
-// to the 160px floor — the bubble view always keeps that minimum height
-// (the same floor the CSS min-height enforces). Once the slot's bottom
-// edge reaches the strip, sticky pushes it up under the header and it
-// scrolls away with the card. Scrolling back up reverses everything 1:1.
-// No fixed positioning, no timed animation.
+// Mempool mini mode: scroll-driven collapsing bubble view. While the slot
+// scrolls under the pinned Live Mempool header, the canvas leaves the flow
+// (the slot keeps its space, so nothing jumps) and pins its top edge to the
+// header's bottom — it never slides under the header. Its height is the
+// slot's still-visible height, shrinking 1:1 with the scroll down to the
+// 160px floor (the same minimum the CSS enforces). At the floor the mini
+// strip STAYS pinned — the bubble view stays visible for the rest of the
+// scroll — the legend disappears, and the Mempool Size History sparkline
+// minimizes with it (body.mp-min). Scrolling back up reverses it all 1:1.
+// Bubbles stay contained: the physics bounces them off the canvas walls
+// and the canvas clips its own drawing.
+// updateMpMini is driven every frame by drawMempool (the scroll listener is
+// just a fast path) so the collapse stays correct even for scrolls that
+// don't fire events.
+const MP_MINI_H = 160;
+let updateMpMini = () => {};
 (function () {
     const cv = el("mempool-canvas");
     if (!cv) return; // not the mempool page
     const slot = cv.parentElement;
     const card = slot.closest(".mempool-live");
     const h2 = card.querySelector("h2");
+    const legend = card.querySelector(".legend");
     const main = document.querySelector("main");
+    const header = document.querySelector("header");
     const update = () => {
-        // Sticky threshold: the pinned header's bottom edge. The h2 pins
-        // flush to main's visible top via its own -24px offset, so the
-        // canvas pins flush beneath it at (h2 height - 24).
-        cv.style.top = (h2.offsetHeight - 24) + "px";
-        const h2b = h2.getBoundingClientRect().bottom;
+        // Pin line: the bottom edge of the pinned Live Mempool header, but
+        // never above the page header — the h2's own sticky range ends when
+        // its card scrolls past, and the mini strip must not follow it up
+        // over the navigation.
+        const pinTop = Math.max(h2.getBoundingClientRect().bottom,
+                                header.getBoundingClientRect().bottom);
         const sr = slot.getBoundingClientRect();
-        const full = slot.clientHeight;
-        const h = Math.max(160, Math.min(full, sr.bottom - h2b));
-        cv.style.height = h + "px";
+        const mini = sr.top < pinTop - 1;
+        card.classList.toggle("mp-mini", mini);
+        if (!mini) {
+            cv.style.top = "";
+            cv.style.left = "";
+            cv.style.width = "";
+            cv.style.height = "";
+            legend.classList.remove("hide");
+            document.body.classList.remove("mp-min");
+            return;
+        }
+        const atMin = sr.bottom - pinTop <= MP_MINI_H;
+        cv.style.top = pinTop + "px";
+        cv.style.left = sr.left + "px";
+        cv.style.width = sr.width + "px";
+        cv.style.height = (atMin ? MP_MINI_H : sr.bottom - pinTop) + "px";
+        // At the minimum height the legend disappears and the history
+        // sparkline minimizes with the bubble view.
+        legend.classList.toggle("hide", atMin);
+        document.body.classList.toggle("mp-min", atMin);
     };
+    updateMpMini = update;
     main.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     update();

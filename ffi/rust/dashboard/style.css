@@ -242,23 +242,28 @@ body[data-view="mempool"] .mempool-live h2 {
 /* The slot reserves the canvas's full height in the flow, so the
    scroll-driven collapse never shifts the page. */
 body[data-view="mempool"] .mp-canvas-slot { height: clamp(160px, 30vh, 340px); }
-/* Scroll-driven collapsing header: the canvas is sticky with its top offset
-   set by JS to the pinned header's bottom edge, and JS shrinks its height
-   1:1 with the scroll down to the 160px floor (same minimum as the slot).
-   Sticky keeps the canvas inside the slot at all times — it can never bleed
-   over the header or the cards below; when the slot's bottom edge arrives
-   it simply scrolls away. The opaque background and frame make the bubble
-   view a real container: nothing scrolling underneath shows through between
-   the bubbles. */
+/* The bubble view never gets shorter than 160px and stays transparent;
+   the bubbles are contained by the canvas's own clipping. In mini mode
+   (JS toggles .mp-mini once the slot scrolls under the pinned header) the
+   canvas leaves the flow and pins to the header's bottom edge — it stays
+   visible at the 160px floor instead of scrolling away with the card. */
 body[data-view="mempool"] #mempool-canvas {
-    position: sticky;
-    z-index: 1;
     height: 100%;
     min-height: 160px;
-    background: var(--bg);
+    background: transparent;
     border: 1px solid var(--border);
     border-radius: 6px;
 }
+body[data-view="mempool"] .mp-mini #mempool-canvas {
+    position: fixed;
+    z-index: 2;
+}
+/* The legend disappears once the bubble view reaches its minimum height,
+   and the Mempool Size History sparkline minimizes with it. */
+body[data-view="mempool"] .mempool-live .legend { transition: opacity 0.15s; }
+body[data-view="mempool"] .mempool-live .legend.hide { opacity: 0; }
+body[data-view="mempool"] .mempool-history #mp-spark { height: 80px; transition: height 0.15s; }
+body[data-view="mempool"] .mp-min .mempool-history #mp-spark { height: 32px; }
 
 /* Peers & topics pages: a single card fills the viewport; the list scrolls
    inside the card, keeping the panel header on screen. */
