@@ -673,6 +673,16 @@ fn ipfs_node_init(path: &Path, swarm: u16, api: u16, gw: u16, public: bool) {
     if !path.exists() {
         let _ = run_env(&bin, &["init"], &envs);
     }
+    // Self-repair: an interrupted init/write can leave blocks/ without the
+    // flatfs SHARDING marker, which makes every subsequent command fail with
+    // "directory missing SHARDING file".
+    let blocks = path.join("blocks");
+    if blocks.is_dir() && !blocks.join("SHARDING").exists() {
+        let _ = std::fs::write(
+            blocks.join("SHARDING"),
+            "/repo/flatfs/shard/v1/next-to-last/2\n",
+        );
+    }
     if public {
         // Join the broader IPFS network: default bootstrap peers + the
         // public DHT. The pool rendezvous CID (start_discovery_sidecar) is
