@@ -16,12 +16,19 @@ use gnostr_pool::{self, Node};
 use std::thread;
 use std::time::Duration;
 
+// The pool's wire identity is generated from the pool-bridge crate's Cargo
+// metadata (build.rs): bump the crate name or [package.metadata.pool]
+// protocol and every consumer follows.
+use pool_bridge::{
+    AGENT_SUFFIX, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL, TOPIC_SHARES, TOPIC_TEMPLATES,
+};
+
 const POOL_TOPICS: [&str; 5] = [
-    "gnostr-pool/shares/v1",
-    "gnostr-pool/templates/v1",
-    "gnostr-pool/blocks/v1",
-    "gnostr-pool/control/v1",
-    "gnostr-pool/mempool/v1",
+    TOPIC_SHARES,
+    TOPIC_TEMPLATES,
+    TOPIC_BLOCKS,
+    TOPIC_CONTROL,
+    TOPIC_MEMPOOL,
 ];
 
 // Pool node config: GossipSub on, no public bootstrap, loopback swarm on an
@@ -36,11 +43,6 @@ const POOL_CONFIG: &str = r#"{
     "Discovery": { "MDNS": { "Enabled": true } },
     "Version": { "AgentSuffix": "__AGENT_SUFFIX__" }
 }"#;
-
-// Agent suffix identifying pool nodes (kubo's Version.AgentSuffix knob —
-// the "kubo/" prefix stays because the transport still is kubo). Keep in
-// sync with gnostr_pool's AGENT_SUFFIX / the run script's PROTO_ID.
-const AGENT_SUFFIX: &str = "gnostr/pool/v1";
 
 fn main() {
     println!("kubo version: {}", gnostr_pool::version());

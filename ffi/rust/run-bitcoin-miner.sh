@@ -27,6 +27,7 @@ NONCE_START=0
 NO_MINE=0
 TX_SPAM=0
 GUI=0
+PUBLIC=0
 DELAY=""
 MIXED=0
 while [[ $# -gt 0 ]]; do
@@ -68,6 +69,10 @@ while [[ $# -gt 0 ]]; do
             GUI=1
             shift
             ;;
+        --public)
+            PUBLIC=1
+            shift
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -78,7 +83,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -233,6 +238,15 @@ fi
 #                          the script stops it and relaunches it as the GUI.
 #                          Part of the run: it shuts down when this script
 #                          exits, like the dashboard.
+#   --public               join the broader IPFS network: default bootstrap
+#                          peers + public DHT, and every node runs a discovery
+#                          sidecar that re-provides the pool's rendezvous CID
+#                          (the CID of the bare protocol string, e.g.
+#                          "gnostr-pool/v1") every 5 minutes and connects out
+#                          to the other providers — gnostr-pool nodes anywhere
+#                          on the public network find each other without mDNS
+#                          or a shared bootstrap list. Without --public the
+#                          mesh stays private (LAN mDNS / explicit --connect).
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -262,15 +276,27 @@ MINER_MAX_INDEX=99
 DASHBOARD_PORT=8199
 KUBO_ORIGIN="http://127.0.0.1:$DASHBOARD_PORT"
 
+# Pool wire identity — generated from the gnostr-pool crate's Cargo build
+# metadata. The crate's build.rs compiles the same two Cargo.toml keys into
+# the Rust side (topic prefix = package name, agent suffix = name with
+# '-' -> '/' + protocol version), so shell and Rust can never drift:
+#   gnostr-pool/Cargo.toml  [package] name = "gnostr-pool"
+#                           [package.metadata.pool] protocol = "v1"
+POOL_TOML="$ROOT/gnostr-pool/Cargo.toml"
+GNOSTR_PKG_NAME="$(sed -n 's/^name = "\([^"]*\)"$/\1/p' "$POOL_TOML" 2>/dev/null | head -1)"
+POOL_PROTOCOL="$(sed -n '/^\[package\.metadata\.pool\]/,/^\[/ s/^protocol = "\([^"]*\)"$/\1/p' "$POOL_TOML" 2>/dev/null | head -1)"
+GNOSTR_PKG_NAME="${GNOSTR_PKG_NAME:-gnostr-pool}"
+POOL_PROTOCOL="${POOL_PROTOCOL:-v1}"
+
 # Default pool protocol namespace (<prefix>/<version>), reported in every
 # heartbeat so the dashboard can detect which protocol the mesh speaks.
-PROTO_ID="gnostr-pool/v1"
+PROTO_ID="$GNOSTR_PKG_NAME/$POOL_PROTOCOL"
 
 # AgentVersion suffix identifying pool nodes: they announce themselves as
 # kubo/<ver>[/<commit>]/gnostr/pool/v1 on /api/v0/id and libp2p identify.
 # Uses kubo's supported Version.AgentSuffix knob — the "kubo/" prefix stays
 # because the transport still is kubo (kubo tooling keys on that prefix).
-AGENT_SUFFIX="gnostr/pool/v1"
+AGENT_SUFFIX="${GNOSTR_PKG_NAME//-//}/$POOL_PROTOCOL"
 
 PIDS=()
 PIDFILES=()
@@ -544,10 +570,24 @@ ipfs_node_init() {
         IPFS_PATH="$path" "$IPFS_BIN" init >/dev/null
     fi
     IPFS_PATH="$path" "$IPFS_BIN" config --json Pubsub.Enabled true
-    # Bootstrap defaults to empty (pure LAN mode via mDNS); a remote
-    # --connect target is persisted here so the mesh survives restarts.
-    IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap "${P2P_BOOTSTRAP:-[]}"
-    IPFS_PATH="$path" "$IPFS_BIN" config --json Routing.Type '"none"'
+    if [[ "$PUBLIC" == "1" ]]; then
+        # Join the broader IPFS network: default bootstrap peers + the
+        # public DHT. The pool rendezvous CID (discovery_sidecar) is only
+        # resolvable while these nodes route on the public DHT.
+        IPFS_PATH="$path" "$IPFS_BIN" bootstrap add --default >/dev/null
+        IPFS_PATH="$path" "$IPFS_BIN" config Routing.Type dht
+        if [[ -n "${P2P_BOOTSTRAP:-}" && "$P2P_BOOTSTRAP" != "[]" ]]; then
+            # A remote --connect target joins the bootstrap list too.
+            local baddr
+            baddr="$(printf '%s' "$P2P_BOOTSTRAP" | sed -n 's/^\["\(.*\)"\]$/\1/p')"
+            [[ -n "$baddr" ]] && IPFS_PATH="$path" "$IPFS_BIN" bootstrap add "$baddr" >/dev/null || true
+        fi
+    else
+        # Bootstrap defaults to empty (pure LAN mode via mDNS); a remote
+        # --connect target is persisted here so the mesh survives restarts.
+        IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap "${P2P_BOOTSTRAP:-[]}"
+        IPFS_PATH="$path" "$IPFS_BIN" config --json Routing.Type '"none"'
+    fi
     IPFS_PATH="$path" "$IPFS_BIN" config --json Discovery.MDNS.Enabled true
     # Hole punching stack (libp2p DCUtR): every pool node doubles as a
     # circuit-relay-v2 service so NATed members can hold a reservation on
@@ -659,7 +699,7 @@ claim_and_start() {
 #   $IPFS_HOME/<name>.shares — integer, incremented per submitted share
 #   $IPFS_HOME/<name>.hashrate — JSON fragment: ,"hashrate":N (H/s, measured)
 #   $IPFS_HOME/<name>.clock  — JSON object from the BFT time-sync sidecar
-CONTROL_TOPIC_ENC="u$(printf 'gnostr-pool/control/v1' | base64 | tr '+/' '-_' | tr -d '=')"
+CONTROL_TOPIC_ENC="u$(printf '%s' "$GNOSTR_PKG_NAME/control/$POOL_PROTOCOL" | base64 | tr '+/' '-_' | tr -d '=')"
 heartbeat() {
     local pool_id="$1" api_port="$2" peer_id="$3"
     local nonce_file="$IPFS_HOME/$pool_id.nonce"
@@ -719,7 +759,7 @@ start_time_sync() {
 # every 2s publish getmempoolinfo stats plus the 40 newest mempool txs
 # (txid, vsize, fee, time) so the tab can animate arrivals and block drains.
 # Requires jq; publishes through the given node's API. Works on any chain.
-MEMPOOL_TOPIC_ENC="u$(printf 'gnostr-pool/mempool/v1' | base64 | tr '+/' '-_' | tr -d '=')"
+MEMPOOL_TOPIC_ENC="u$(printf '%s' "$GNOSTR_PKG_NAME/mempool/$POOL_PROTOCOL" | base64 | tr '+/' '-_' | tr -d '=')"
 start_mempool_feed() {
     local api_port="$1"
     if ! command -v jq >/dev/null 2>&1; then
@@ -749,18 +789,47 @@ start_mempool_feed() {
         done
     ) &
     PIDS+=($!)
-    echo "mempool feed: publishing gnostr-pool/mempool/v1 every 2s"
+    echo "mempool feed: publishing $GNOSTR_PKG_NAME/mempool/$POOL_PROTOCOL every 2s"
 }
 
 subscribe_pool_topics() {
     local api_port="$1"
     local t te
     for t in shares templates blocks control mempool; do
-        te="u$(printf "gnostr-pool/%s/v1" "$t" | base64 | tr '+/' '-_' | tr -d '=')"
+        te="u$(printf '%s' "$GNOSTR_PKG_NAME/$t/$POOL_PROTOCOL" | base64 | tr '+/' '-_' | tr -d '=')"
         curl -sf -N -X POST -H "Origin: $KUBO_ORIGIN" \
             "http://127.0.0.1:$api_port/api/v0/pubsub/sub?arg=$te" \
             >/dev/null 2>&1 &
         PIDS+=($!)
+    done
+}
+
+# discovery_sidecar <repo_path> <api_port>: (--public mode) make the pool
+# discoverable on the broader IPFS network. PubSub topics are not announced
+# in the DHT, so the well-known anchor is a rendezvous CID — the CID of the
+# bare protocol string ("gnostr-pool/v1", derived from the crate's Cargo
+# metadata). Every node re-provides that CID every 5 minutes and connects
+# out to the other providers it finds; gossipsub takes it from there.
+discovery_sidecar() {
+    local path="$1" api_port="$2" cid peer
+    cid="$(printf '%s' "$PROTO_ID" | IPFS_PATH="$path" "$IPFS_BIN" add -q --only-hash 2>/dev/null)" || true
+    if [[ -z "${cid:-}" ]]; then
+        echo "warning: could not compute the rendezvous CID; public discovery off" >&2
+        return 0
+    fi
+    echo "public discovery: rendezvous $cid ($PROTO_ID) on $path"
+    while true; do
+        curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+            "http://127.0.0.1:$api_port/api/v0/routing/provide?arg=$cid" >/dev/null 2>&1 || true
+        curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+            "http://127.0.0.1:$api_port/api/v0/routing/findprovs?arg=$cid&num-providers=20" 2>/dev/null | \
+            grep -o '"ID":"[^"]*"' | cut -d'"' -f4 | \
+            while read -r peer; do
+                curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
+                    "http://127.0.0.1:$api_port/api/v0/swarm/connect?arg=/p2p/$peer" \
+                    >/dev/null 2>&1 || true
+            done
+        sleep 300
     done
 }
 
@@ -923,6 +992,10 @@ if [[ -n "$CONNECT_TO" && "$POOLS_GIVEN" == "0" ]]; then
     start_time_sync "$M_NAME" "$M_API" "$M_PEER"
     heartbeat "$M_NAME" "$M_API" "$M_PEER" &
     PIDS+=($!)
+    if [[ "$PUBLIC" == "1" ]]; then
+        discovery_sidecar "$IPFS_HOME/$M_NAME" "$M_API" &
+        PIDS+=($!)
+    fi
     start_mempool_feed "$M_API"
 
     echo "$M_NAME up: peer $M_PEER"
@@ -1029,6 +1102,10 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             start_time_sync "${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" "${PEER_IDS[$idx]}"
             heartbeat "${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" "${PEER_IDS[$idx]}" &
             PIDS+=($!)
+            if [[ "$PUBLIC" == "1" ]]; then
+                discovery_sidecar "$IPFS_HOME/${NODE_IDS[$idx]}" "${NODE_PORTS[$idx]}" &
+                PIDS+=($!)
+            fi
         done
         start_mempool_feed "${NODE_PORTS[0]}"
 
