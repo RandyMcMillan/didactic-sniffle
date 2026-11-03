@@ -104,6 +104,20 @@ if [[ "$TX_SPAM" != "0" ]] && ! [[ "$TX_SPAM" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     exit 1
 fi
 
+# --connect with a full multiaddr (/ip4/<host>/tcp/<port>/p2p/<peer id>) is
+# also persisted as the node's bootstrap list + static relay BEFORE any
+# daemon starts, so the remote pool is re-dialed automatically on every
+# restart and NATed members can hold a circuit-relay reservation on it.
+# A bare peer ID keeps the old behavior: resolved on loopback after start.
+P2P_BOOTSTRAP="[]"
+if [[ -n "$CONNECT_TO" ]]; then
+    if [[ "$CONNECT_TO" == /* ]]; then
+        P2P_BOOTSTRAP="[\"$CONNECT_TO\"]"
+    elif [[ "$CONNECT_TO" == *"/p2p/"* ]]; then
+        P2P_BOOTSTRAP="[\"/$CONNECT_TO\"]"
+    fi
+fi
+
 # --delay accepts a bare millisecond count, a 250ms form, or (fractional)
 # seconds; normalize to milliseconds for CPU_MINER__HASH_DELAY_MS.
 DELAY_MS=""
@@ -163,7 +177,19 @@ fi
 #   --connect <peer>       boot a single miner node that joins a running
 #                          mesh through that peer only, then mines on the
 #                          pool with its own nonce partition (--no-mine to
-#                          skip mining).
+#                          skip mining). Accepts a bare peer ID (loopback
+#                          meshes) or a full multiaddr for a REMOTE pool:
+#                            --connect /ip4/<pool-host>/tcp/4101/p2p/<peer-id>
+#                          A multiaddr is also persisted as the bootstrap +
+#                          static-relay peer, so the mesh is re-joined on
+#                          every restart and libp2p hole punching (DCUtR,
+#                          with the pool node as circuit relay) can upgrade
+#                          relayed links to direct ones through NATs.
+#
+# Cross-machine peering: all nodes listen on 0.0.0.0 (TCP + QUIC) with hole
+# punching and circuit-relay v2 enabled; API/Gateway stay on loopback. The
+# pool side needs its swarm port reachable (port-forward or public IP) — a
+# fully NATed pool host still requires a relay both sides can reach.
 #   --pools N --connect P  boot a cluster of N pools + N miners and branch
 #                          it onto a running mesh through peer P.
 #
@@ -518,9 +544,23 @@ ipfs_node_init() {
         IPFS_PATH="$path" "$IPFS_BIN" init >/dev/null
     fi
     IPFS_PATH="$path" "$IPFS_BIN" config --json Pubsub.Enabled true
-    IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap '[]'
+    # Bootstrap defaults to empty (pure LAN mode via mDNS); a remote
+    # --connect target is persisted here so the mesh survives restarts.
+    IPFS_PATH="$path" "$IPFS_BIN" config --json Bootstrap "${P2P_BOOTSTRAP:-[]}"
     IPFS_PATH="$path" "$IPFS_BIN" config --json Routing.Type '"none"'
     IPFS_PATH="$path" "$IPFS_BIN" config --json Discovery.MDNS.Enabled true
+    # Hole punching stack (libp2p DCUtR): every pool node doubles as a
+    # circuit-relay-v2 service so NATed members can hold a reservation on
+    # it, and every node runs the relay client + AutoNAT so a relayed
+    # connection upgrades to a direct one. The bootstrap peers double as
+    # the static relays.
+    IPFS_PATH="$path" "$IPFS_BIN" config --json Swarm.EnableHolePunching true
+    IPFS_PATH="$path" "$IPFS_BIN" config --json Swarm.RelayClient.Enabled true
+    IPFS_PATH="$path" "$IPFS_BIN" config --json Swarm.RelayService.Enabled true
+    if [[ -n "${P2P_BOOTSTRAP:-}" && "$P2P_BOOTSTRAP" != "[]" ]]; then
+        IPFS_PATH="$path" "$IPFS_BIN" config --json \
+            Swarm.RelayClient.StaticRelays "$P2P_BOOTSTRAP"
+    fi
     # Identify as a pool node on /api/v0/id and libp2p identify.
     IPFS_PATH="$path" "$IPFS_BIN" config Version.AgentSuffix "$AGENT_SUFFIX"
     # Allow the dashboard page (origin http://127.0.0.1:8199) to query this
@@ -528,8 +568,12 @@ ipfs_node_init() {
     # draw the real peer-to-peer topology.
     IPFS_PATH="$path" "$IPFS_BIN" config --json \
         API.HTTPHeaders.Access-Control-Allow-Origin '["*"]'
+    # Listen on all interfaces, TCP + QUIC: loopback-only swarm addresses
+    # made cross-machine peering impossible — a remote pool could never be
+    # dialed, and hole punching needs a non-loopback listener to upgrade
+    # to. API and Gateway stay on loopback.
     IPFS_PATH="$path" "$IPFS_BIN" config --json Addresses.Swarm \
-        "[\"/ip4/127.0.0.1/tcp/$swarm_port\"]"
+        "[\"/ip4/0.0.0.0/tcp/$swarm_port\", \"/ip4/0.0.0.0/udp/$swarm_port/quic-v1\"]"
     IPFS_PATH="$path" "$IPFS_BIN" config Addresses.API "/ip4/127.0.0.1/tcp/$api_port"
     IPFS_PATH="$path" "$IPFS_BIN" config Addresses.Gateway "/ip4/127.0.0.1/tcp/$gw_port"
 }
