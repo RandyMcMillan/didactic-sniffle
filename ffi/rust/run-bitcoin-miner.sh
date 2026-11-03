@@ -617,6 +617,12 @@ ipfs_node_init() {
     if [[ ! -d "$path" ]]; then
         IPFS_PATH="$path" "$IPFS_BIN" init >/dev/null
     fi
+    # Self-repair: an interrupted init/write can leave blocks/ without the
+    # flatfs SHARDING marker, which makes every subsequent command fail with
+    # "directory missing SHARDING file".
+    if [[ -d "$path/blocks" && ! -f "$path/blocks/SHARDING" ]]; then
+        printf '/repo/flatfs/shard/v1/next-to-last/2\n' > "$path/blocks/SHARDING"
+    fi
     IPFS_PATH="$path" "$IPFS_BIN" config --json Pubsub.Enabled true
     if [[ "$PUBLIC" == "1" ]]; then
         # Join the broader IPFS network: default bootstrap peers + the
