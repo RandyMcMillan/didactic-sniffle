@@ -1365,48 +1365,37 @@ function drawMempool() {
     requestAnimationFrame(drawMempool);
 }
 
-// Mempool mini mode: scroll-driven collapsing header. Once the slot's top
-// edge scrolls under the pinned Live Mempool header, the canvas leaves the
-// flow (its slot keeps the space, so nothing jumps) and fixes its top edge
-// to the header's bottom; its height is the slot's still-visible height, so
-// every pixel scrolled shrinks the canvas by a pixel — the collapse follows
-// the scroll exactly, no timed animation. At the 80px floor it stays pinned
-// as a slim strip (no chrome change — same transparent background as in the
-// flow) until the card scrolls past or the user scrolls back up, which
-// reverses the whole motion.
+// Mempool mini mode: scroll-driven collapsing header built on pure sticky
+// positioning — the canvas NEVER leaves its slot, so bubbles cannot bleed
+// over the header or the cards below. JS only drives the height: while the
+// slot scrolls under the pinned Live Mempool header, the canvas (sticky,
+// top pinned to the header's bottom edge) shrinks 1:1 with the scroll down
+// to the 160px floor — the bubble view always keeps that minimum height
+// (the same floor the CSS min-height enforces). Once the slot's bottom
+// edge reaches the strip, sticky pushes it up under the header and it
+// scrolls away with the card. Scrolling back up reverses everything 1:1.
+// No fixed positioning, no timed animation.
 (function () {
     const cv = el("mempool-canvas");
     if (!cv) return; // not the mempool page
     const slot = cv.parentElement;
     const card = slot.closest(".mempool-live");
     const h2 = card.querySelector("h2");
-    const legend = card.querySelector(".legend");
     const main = document.querySelector("main");
     const update = () => {
+        // Sticky threshold: the pinned header's bottom edge. The h2 pins
+        // flush to main's visible top via its own -24px offset, so the
+        // canvas pins flush beneath it at (h2 height - 24).
+        cv.style.top = (h2.offsetHeight - 24) + "px";
         const h2b = h2.getBoundingClientRect().bottom;
         const sr = slot.getBoundingClientRect();
-        const cardB = card.getBoundingClientRect().bottom;
-        const overlap = sr.top < h2b - 1 && cardB > h2b + 10;
-        card.classList.toggle("mp-mini", overlap);
-        if (!overlap) {
-            cv.style.top = "";
-            cv.style.left = "";
-            cv.style.width = "";
-            cv.style.height = "";
-            legend.classList.remove("hide");
-            return;
-        }
-        const h = Math.max(80, sr.bottom - h2b);
-        cv.style.top = h2b + "px";
-        cv.style.left = sr.left + "px";
-        cv.style.width = sr.width + "px";
+        const full = slot.clientHeight;
+        const h = Math.max(160, Math.min(full, sr.bottom - h2b));
         cv.style.height = h + "px";
-        // The strip is transparent: fade the legend out (with a small lead)
-        // before it scrolls under the canvas and shows through the bubbles.
-        legend.classList.toggle("hide", legend.getBoundingClientRect().top < h2b + h + 12);
     };
     main.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
+    update();
 })();
 
 // Click any .copyable element to copy its full text (peer IDs etc.).
