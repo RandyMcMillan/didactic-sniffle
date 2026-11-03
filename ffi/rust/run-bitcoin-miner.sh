@@ -29,6 +29,7 @@ TX_SPAM=0
 GUI=0
 PUBLIC=0
 CLEAN=0
+DASHBOARD=0
 DELAY=""
 MIXED=0
 while [[ $# -gt 0 ]]; do
@@ -78,6 +79,10 @@ while [[ $# -gt 0 ]]; do
             CLEAN=1
             shift
             ;;
+        --dashboard)
+            DASHBOARD=1
+            shift
+            ;;
         --no-mine)
             NO_MINE=1
             shift
@@ -88,7 +93,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         *)
-            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--clean] [--no-mine]" >&2
+            echo "usage: $0 [--pools N] [--connect <peer multiaddr | peer ID>] [--gaps <example|start-end,...>] [--miners N] [--mixed] [--nonce-start K] [--tx-spam SECS] [--delay <ms|Ns>] [--gui] [--public] [--clean] [--dashboard] [--no-mine]" >&2
             exit 1
             ;;
     esac
@@ -182,8 +187,9 @@ fi
 #
 # Modes:
 #   --pools N              boot a cluster of N pool nodes + --miners N miner
-#                          nodes (default 1), full-mesh connected, plus the
-#                          pool dashboard.
+#                          nodes (default 1), full-mesh connected. Headless by
+#                          default (terminal logging only); --dashboard also
+#                          serves the pool dashboard on port 8199.
 #   --connect <peer>       boot a single miner node that joins a running
 #                          mesh through that peer only, then mines on the
 #                          pool with its own nonce partition (--no-mine to
@@ -257,6 +263,10 @@ fi
 #                          then wipe the regtest chain + wallets, the mesh
 #                          repos (peer IDs change!), the TP chains and the
 #                          logs. Refuses to touch a non-regtest node.
+#   --dashboard            serve the pool dashboard on http://127.0.0.1:8199
+#                          (off by default — runs are headless, terminal
+#                          logging only). POOL_DASHBOARD=0 forces it off even
+#                          with the flag.
 #
 # Concurrent runs coexist: indices (and therefore ports and node names) are
 # claimed dynamically — a new run takes the lowest free pool-<i>/miner-<n>
@@ -1169,10 +1179,11 @@ if [[ "$IPFS_POOL" == "1" ]]; then
             echo "  ${NODE_IDS[$idx]}: peer ${PEER_IDS[$idx]} api http://127.0.0.1:${NODE_PORTS[$idx]}"
         done
 
-        # Pool dashboard (local miner + network views).
-        # Set POOL_DASHBOARD=0 to skip. Only one dashboard can hold the port;
+        # Pool dashboard (local miner + network views). Off by default —
+        # runs are headless with terminal logging only; --dashboard (and not
+        # POOL_DASHBOARD=0) serves it. Only one dashboard can hold the port;
         # if another run already serves it, just point at it.
-        if [[ "${POOL_DASHBOARD:-1}" == "1" ]]; then
+        if [[ "$DASHBOARD" == "1" && "${POOL_DASHBOARD:-1}" == "1" ]]; then
             if curl -sf -X POST -H "Origin: $KUBO_ORIGIN" \
                 "http://127.0.0.1:$DASHBOARD_PORT/api/v0/id" \
                 >/dev/null 2>&1; then
