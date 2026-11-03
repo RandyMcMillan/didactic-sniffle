@@ -9,6 +9,47 @@
     --warn: #ffb300;
     --err: #ff5252;
     --topic-colors: #00e676, #00b0ff, #ffab40, #e040fb;
+    --on-accent: #04140a;
+    --status-connecting-bg: #3a3000;
+    --status-online-bg: #00331a;
+    --status-offline-bg: #3a1216;
+    --inset-bg: #0d1521;
+    --chip-bg: #00331a;
+    --group-head-bg: #181e26;
+    --group-head-hover-bg: #1d242e;
+    --node-self-fill: #00331a;
+    --mesh-peer: #58a6ff;
+    --edge-hot: #8b949e;
+    --slew: #ffd740;
+}
+
+/* Follow the system appearance: light scheme overrides the dark defaults
+   above. Canvas drawing reads the same variables via refreshTheme() in
+   app.js, so the graphs switch with the page. */
+@media (prefers-color-scheme: light) {
+    :root {
+        --bg: #f6f8fa;
+        --panel: #ffffff;
+        --border: #d0d7de;
+        --fg: #1f2328;
+        --dim: #59636e;
+        --accent: #1a7f37;
+        --accent2: #0969da;
+        --warn: #9a6700;
+        --err: #d1242f;
+        --on-accent: #ffffff;
+        --status-connecting-bg: #fff8c5;
+        --status-online-bg: #dafbe1;
+        --status-offline-bg: #ffebe9;
+        --inset-bg: #eff1f3;
+        --chip-bg: #dafbe1;
+        --group-head-bg: #f0f2f5;
+        --group-head-hover-bg: #e5e9ee;
+        --node-self-fill: #dafbe1;
+        --mesh-peer: #0969da;
+        --edge-hot: #6e7781;
+        --slew: #b08800;
+    }
 }
 
 * { box-sizing: border-box; }
@@ -57,12 +98,12 @@ nav { display: flex; gap: 4px; }
     font-size: 13px;
 }
 .tab:hover { color: var(--fg); border-color: var(--dim); }
-.tab.active { background: var(--accent); border-color: var(--accent); color: #04140a; font-weight: 600; }
+.tab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 
 .status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 10px; }
-.status.connecting { background: #3a3000; color: var(--warn); }
-.status.online { background: #00331a; color: var(--accent); }
-.status.offline { background: #3a1216; color: var(--err); }
+.status.connecting { background: var(--status-connecting-bg); color: var(--warn); }
+.status.online { background: var(--status-online-bg); color: var(--accent); }
+.status.offline { background: var(--status-offline-bg); color: var(--err); }
 
 main { padding: 24px; flex: 1; min-height: 0; }
 
@@ -104,7 +145,7 @@ dd { margin: 0; font-size: 13px; word-break: break-all; }
 
 .badge {
     background: var(--accent);
-    color: #04140a;
+    color: var(--on-accent);
     font-size: 11px;
     font-weight: 700;
     border-radius: 10px;
@@ -126,7 +167,7 @@ canvas { width: 100%; display: block; }
 .topic-row .topic-peers { font-size: 12px; color: var(--dim); }
 .topic-row .topic-peers .p {
     display: inline-block;
-    background: #0d1521;
+    background: var(--inset-bg);
     border: 1px solid var(--border);
     border-radius: 4px;
     padding: 1px 6px;
@@ -139,7 +180,7 @@ canvas { width: 100%; display: block; }
 .feed .msg .topic-tag { font-weight: 700; }
 .feed .msg pre {
     margin: 0; white-space: pre-wrap; word-break: break-all;
-    color: var(--fg); background: #0d1521; border-radius: 4px; padding: 6px 8px;
+    color: var(--fg); background: var(--inset-bg); border-radius: 4px; padding: 6px 8px;
 }
 .feed .empty { color: var(--dim); padding: 12px 0; }
 
@@ -149,7 +190,7 @@ canvas { width: 100%; display: block; }
 canvas#mesh-graph { cursor: crosshair; }
 .copy-toast {
     position: absolute; left: 12px; bottom: 34px;
-    background: #00331a; color: #00e676; border: 1px solid #00e676;
+    background: var(--chip-bg); color: var(--accent); border: 1px solid var(--accent);
     border-radius: 4px; padding: 4px 10px; font-size: 12px;
     font-family: ui-monospace, Menlo, monospace;
     opacity: 0; transition: opacity .2s; pointer-events: none;
@@ -197,8 +238,8 @@ td.empty { color: var(--dim); }
 
 /* BFT clock status badge (miners panel + mesh graph) */
 .clock-ok { color: var(--accent); }
-.clock-slew { color: #ffd740; }
-.clock-bad { color: #ff5252; }
+.clock-slew { color: var(--slew); }
+.clock-bad { color: var(--err); }
 .clock-none { color: var(--dim); }
 
 /* Messages page: the feed fills the viewport below the header */
@@ -338,8 +379,8 @@ body[data-view="topics"] #topic-mesh { flex: 1; min-height: 0; overflow-y: auto;
 .peer-detail { padding: 10px 12px; }
 /* Role glyphs: droplet = pool (blue), pickaxe = miner (green). */
 .role-icon { display: inline-block; vertical-align: -2px; margin-right: 5px; }
-.role-icon.pool { color: #00b0ff; }
-.role-icon.miner { color: #00e676; }
+.role-icon.pool { color: var(--accent2); }
+.role-icon.miner { color: var(--accent); }
 /* Deep-linked topic row (topics.html?topic=...) gets a persistent outline. */
 .topic-row.topic-focus { outline: 1px solid var(--accent2); outline-offset: 2px; border-radius: 4px; }
 .feed-search:focus, .feed-controls select:focus { outline: 1px solid var(--accent, #58a6ff); }
@@ -356,10 +397,10 @@ body[data-view="topics"] #topic-mesh { flex: 1; min-height: 0; overflow-y: auto;
     position: sticky;
     top: 0;
     z-index: 2;
-    background: #181e26;
+    background: var(--group-head-bg);
     border-bottom: 1px solid var(--border);
 }
-.msg-group-head:hover, .msg-group.open .msg-group-head { background: #1d242e; }
+.msg-group-head:hover, .msg-group.open .msg-group-head { background: var(--group-head-hover-bg); }
 .msg-group-head .fold { width: 14px; color: var(--dim); }
 .msg-group-head .fold::before { content: "▸"; }
 .msg-group.open .msg-group-head .fold::before { content: "▾"; }
