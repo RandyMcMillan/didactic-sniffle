@@ -7,7 +7,8 @@
 //! gnostr-pool/mempool/v1, both over the nodes' Kubo RPC.
 //!
 //! Modes (mirrors the shell script):
-//!   --pools N              cluster of N pool nodes + 1 miner + dashboard
+//!   --pools N              cluster of N pool nodes + 1 miner, headless
+//!   --pools N --dashboard  the same, plus the dashboard on port 8199
 //!   --connect <peer>       single miner node joining a running mesh
 //!   --pools N --connect P  cluster branched onto a running mesh via P
 //!   --public               join the broader IPFS network: default bootstrap
@@ -36,7 +37,8 @@ use std::time::Duration;
     about = "gnostr-pool demo orchestrator (Rust port of run-bitcoin-miner.sh)"
 )]
 struct Args {
-    /// Boot a cluster of N pool nodes + 1 miner node, plus the dashboard.
+    /// Boot a cluster of N pool nodes + 1 miner node (headless; add
+    /// --dashboard to also serve the dashboard).
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=20))]
     pools: Option<u32>,
 
@@ -76,6 +78,12 @@ struct Args {
     /// wallets, the mesh repos (peer IDs change!), TP chains and logs.
     #[arg(long)]
     clean: bool,
+
+    /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default —
+    /// runs are headless, terminal logging only). POOL_DASHBOARD=0 forces
+    /// it off even with the flag.
+    #[arg(long)]
+    dashboard: bool,
 
     /// Mesh node only, do not mine.
     #[arg(long)]
@@ -1300,8 +1308,8 @@ fn start_cpu_miner(
 // Dashboard (pool_dashboard example binary)
 // ---------------------------------------------------------------------------
 
-fn start_dashboard(cluster: &[MeshNode], branch_target: Option<&str>) {
-    if std::env::var("POOL_DASHBOARD").as_deref() == Ok("0") {
+fn start_dashboard(cluster: &[MeshNode], branch_target: Option<&str>, enabled: bool) {
+    if !enabled || std::env::var("POOL_DASHBOARD").as_deref() == Ok("0") {
         return;
     }
     if kubo_api(DASHBOARD_PORT, "/id").is_some() {
@@ -1550,7 +1558,7 @@ fn main() {
             println!("  {}: peer {} api http://127.0.0.1:{}", n.name, n.peer, n.api);
         }
 
-        start_dashboard(&all.into_iter().cloned().collect::<Vec<_>>(), branch_target.as_deref());
+        start_dashboard(&all.into_iter().cloned().collect::<Vec<_>>(), branch_target.as_deref(), args.dashboard);
     }
 
     if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {
