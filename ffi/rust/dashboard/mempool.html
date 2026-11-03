@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mempool — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=38">
+    <link rel="stylesheet" href="style.css?v=40">
 </head>
 <body data-view="mempool">
     <header>
@@ -47,7 +47,16 @@
 
         <div class="card wide mempool-live">
             <h2>Live Mempool <span id="mp-bubble-count" class="badge">0</span></h2>
-            <div class="mp-canvas-slot"><canvas id="mempool-canvas" width="1060" height="340"></canvas></div>
+            <!-- this should not slide under the live mempool header -->
+            <!-- it should be sticky to the Live Mempool header -->
+            <div class="mp-canvas-slot">
+                <canvas id="mempool-canvas" width="1060" height="340">
+                <!-- the bubble view should stay visible -->
+                <!-- it should minimize to the mini view that was un done -->
+                <!-- the bubbles should stay contained in the view -->
+                </canvas>
+            </div>
+            <!-- the legend should disappear when the bubble view is at its minimum height -->
             <div class="legend">
                 <span><span class="swatch" style="background:#00e676"></span>new arrival</span>
                 <span><span class="swatch" style="background:#00b0ff"></span>waiting</span>
@@ -56,7 +65,8 @@
             </div>
         </div>
 
-        <div class="card wide">
+        <!-- the mempool size history should minimize as well -->
+        <div class="card wide mempool-history">
             <h2>Mempool Size History</h2>
             <canvas id="mp-spark" width="1060" height="80"></canvas>
         </div>
@@ -72,6 +82,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=45"></script>
+    <script src="app.js?v=46"></script>
 </body>
 </html>
