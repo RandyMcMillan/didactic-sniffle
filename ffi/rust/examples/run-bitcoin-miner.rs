@@ -63,6 +63,10 @@ struct Args {
     #[arg(long, default_value_t = 0.0)]
     tx_spam: f64,
 
+    /// CPU usage cap (duty cycle, 1-100) for each CPU miner.
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=100))]
+    cpu_percent: u64,
+
     /// Also launch a Bitcoin Qt node wired into this regtest network.
     #[arg(long)]
     gui: bool,
@@ -347,21 +351,22 @@ fn gaps_to_toml(spec: &str) -> Result<String, String> {
 /// chain.
 fn clean_regtest_state() {
     println!("--clean: resetting chain, mesh state and logs...");
-    if let Some(info) = btc(&["getblockchaininfo"]) {
-        let chain = serde_json::from_str::<serde_json::Value>(&info)
-            .ok()
-            .and_then(|v| v["chain"].as_str().map(String::from))
-            .unwrap_or_else(|| "unknown".into());
-        if chain != "regtest" {
-            eprintln!("error: --clean refused: the running node is on chain '{chain}'.");
-            std::process::exit(1);
-        }
-        let _ = btc(&["stop"]);
-        for _ in 0..60 {
-            if btc(&["getblockchaininfo"]).is_none() {
-                break;
+    // Stop sibling runs first — they own the miners, pool server and
+    // daemons we are about to kill, and a live owner would keep racing the
+    // reset. Exclude ourselves (our own cmdline matches the pattern).
+    let self_pid = std::process::id().to_string();
+    if let Some(pids) = run("pgrep", &["-f", "run-bitcoin-miner"]) {
+        for pid in pids.lines() {
+            let pid = pid.trim();
+            if pid.is_empty() || pid == self_pid {
+                continue;
             }
-            std::thread::sleep(Duration::from_secs(1));
+            println!("--clean: stopping sibling run pid {pid}");
+            if let Ok(p) = pid.parse::<i32>() {
+                unsafe {
+                    libc::kill(p, libc::SIGTERM);
+                }
+            }
         }
     }
     // Leftover pool processes from previous runs.
@@ -389,6 +394,55 @@ fn clean_regtest_state() {
             }
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+    // Stop the chain node, but only once we know it mines regtest — never
+    // wipe a real chain's datadir. Bounded waits: escalate to SIGTERM, then
+    // SIGKILL if the node will not stop politely.
+    if let Some(info) = btc(&["getblockchaininfo"]) {
+        let chain = serde_json::from_str::<serde_json::Value>(&info)
+            .ok()
+            .and_then(|v| v["chain"].as_str().map(String::from))
+            .unwrap_or_else(|| "unknown".into());
+        if chain != "regtest" {
+            eprintln!("error: --clean refused: the running node is on chain '{chain}'.");
+            std::process::exit(1);
+        }
+        println!("--clean: stopping the chain node...");
+        let _ = btc(&["stop"]);
+        for _ in 0..60 {
+            if btc(&["getblockchaininfo"]).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    let datadir_pat = format!("-datadir={}", datadir().display());
+    let node_gone = || run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty());
+    for _ in 0..30 {
+        if node_gone() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if !node_gone() {
+        println!("--clean: node still running; sending SIGTERM...");
+        let _ = Command::new("pkill").args(["-f", &datadir_pat]).status();
+        for _ in 0..15 {
+            if node_gone() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if !node_gone() {
+        println!("--clean: node ignored SIGTERM; sending SIGKILL...");
+        let _ = Command::new("pkill").args(["-9", "-f", &datadir_pat]).status();
+        for _ in 0..10 {
+            if node_gone() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
     }
     let _ = std::fs::remove_dir_all(datadir().join("regtest"));
     let _ = std::fs::remove_dir_all(ipfs_home());
@@ -1235,6 +1289,7 @@ fn start_cpu_miner(
     nonce_start: u32,
     miners_total: u32,
     gaps_toml: Option<&str>,
+    cpu_percent: u64,
 ) {
     let miner_dir = root().join("sv2-cpu-miner");
     let mut conf_path = miner_dir.join("config.toml");
@@ -1269,7 +1324,7 @@ fn start_cpu_miner(
         .arg(&conf_path)
         .current_dir(&miner_dir)
         .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
-        .env("CPU_MINER__CPU_USAGE_PERCENT", "1")
+        .env("CPU_MINER__CPU_USAGE_PERCENT", cpu_percent.to_string())
         .env("CPU_MINER__NONCE_START", nonce_start.to_string())
         .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())
         .env("CPU_MINER__IPFS_API", format!("127.0.0.1:{miner_api}"))
@@ -1483,6 +1538,7 @@ fn main() {
             nonce_start,
             args.miners,
             gaps_toml.as_deref(),
+            args.cpu_percent,
         );
         return;
     }
@@ -1597,5 +1653,6 @@ fn main() {
         nonce_start,
         args.miners,
         gaps_toml.as_deref(),
+        args.cpu_percent,
     );
 }
