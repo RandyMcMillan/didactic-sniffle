@@ -16,7 +16,10 @@ extern "C" {
     // repo init
     fn kubo_init_repo(repo_path: *const c_char) -> i64;
     fn kubo_init_repo_networked(repo_path: *const c_char) -> i64;
-    fn kubo_init_repo_with_config(repo_path: *const c_char, config_json: *const c_char) -> i64;
+    fn kubo_init_repo_with_config(
+        repo_path: *const c_char,
+        config_json: *const c_char,
+    ) -> i64;
 
     // node lifecycle
     fn kubo_node_start(repo_path: *const c_char, online: u8) -> u64;
@@ -29,14 +32,31 @@ extern "C" {
     fn kubo_node_connect(handle: u64, addr: *const c_char) -> i64;
 
     // serving
-    fn kubo_node_start_api(handle: u64, multiaddr: *const c_char) -> *mut c_char;
-    fn kubo_node_start_gateway(handle: u64, multiaddr: *const c_char) -> *mut c_char;
-    fn kubo_node_add_static(handle: u64, prefix: *const c_char, dir: *const c_char) -> i64;
+    fn kubo_node_start_api(
+        handle: u64,
+        multiaddr: *const c_char,
+    ) -> *mut c_char;
+    fn kubo_node_start_gateway(
+        handle: u64,
+        multiaddr: *const c_char,
+    ) -> *mut c_char;
+    fn kubo_node_add_static(
+        handle: u64,
+        prefix: *const c_char,
+        dir: *const c_char,
+    ) -> i64;
     fn kubo_node_set_auth_token(handle: u64, auth_token: *const c_char) -> i64;
-    fn kubo_node_add_crate_redirect(handle: u64, registry_dir: *const c_char) -> i64;
+    fn kubo_node_add_crate_redirect(
+        handle: u64,
+        registry_dir: *const c_char,
+    ) -> i64;
 
     // content
-    fn kubo_unixfs_add_bytes(handle: u64, data: *const u8, length: usize) -> *mut c_char;
+    fn kubo_unixfs_add_bytes(
+        handle: u64,
+        data: *const u8,
+        length: usize,
+    ) -> *mut c_char;
     fn kubo_unixfs_cat(
         handle: u64,
         cid_str: *const c_char,
@@ -45,7 +65,12 @@ extern "C" {
     ) -> i64;
 
     // pubsub
-    fn kubo_pubsub_publish(handle: u64, topic: *const c_char, data: *const u8, length: usize) -> i64;
+    fn kubo_pubsub_publish(
+        handle: u64,
+        topic: *const c_char,
+        data: *const u8,
+        length: usize,
+    ) -> i64;
     fn kubo_pubsub_subscribe(handle: u64, topic: *const c_char) -> u64;
     fn kubo_pubsub_next(
         sub_handle: u64,
@@ -77,7 +102,10 @@ extern "C" {
     fn kubo_pin_ls(handle: u64) -> *mut c_char;
 
     // commands (full coverage)
-    fn kubo_run_command_line(repo_path: *const c_char, line: *const c_char) -> *mut c_char;
+    fn kubo_run_command_line(
+        repo_path: *const c_char,
+        line: *const c_char,
+    ) -> *mut c_char;
     fn kubo_run_command_on_node(
         repo_path: *const c_char,
         handle: u64,
@@ -86,19 +114,29 @@ extern "C" {
     ) -> *mut c_char;
 
     // watch
-    fn kubo_watch_path(repo_path: *const c_char, watch_path: *const c_char) -> u64;
+    fn kubo_watch_path(
+        repo_path: *const c_char,
+        watch_path: *const c_char,
+    ) -> u64;
     fn kubo_watch_stop(handle: u64) -> i64;
 
     // git (extended)
     fn kubo_git_fetch_all(path: *const c_char) -> i64;
-    fn kubo_git_blame(path: *const c_char, file_path: *const c_char) -> *mut c_char;
+    fn kubo_git_blame(
+        path: *const c_char,
+        file_path: *const c_char,
+    ) -> *mut c_char;
     fn kubo_git_log(path: *const c_char, max_count: c_int) -> *mut c_char;
     fn kubo_git_tags(path: *const c_char) -> *mut c_char;
 
     // nostr (extended)
     fn kubo_nostr_generate_key() -> *mut c_char;
     fn kubo_nostr_get_public_key(sk: *const c_char) -> *mut c_char;
-    fn kubo_nostr_event_sign(sk: *const c_char, content: *const c_char, kind: c_int) -> *mut c_char;
+    fn kubo_nostr_event_sign(
+        sk: *const c_char,
+        content: *const c_char,
+        kind: c_int,
+    ) -> *mut c_char;
     fn kubo_nostr_event_sign_with_tags(
         sk: *const c_char,
         content: *const c_char,
@@ -108,7 +146,10 @@ extern "C" {
     fn kubo_nostr_relay_connect(url: *const c_char) -> u64;
     fn kubo_nostr_relay_close(handle: u64) -> i64;
     fn kubo_nostr_relay_publish(handle: u64, event_json: *const c_char) -> i64;
-    fn kubo_nostr_relay_subscribe(handle: u64, filter_json: *const c_char) -> u64;
+    fn kubo_nostr_relay_subscribe(
+        handle: u64,
+        filter_json: *const c_char,
+    ) -> u64;
     fn kubo_nostr_relay_drain(sub_handle: u64) -> *mut c_char;
     fn kubo_nostr_relay_unsubscribe(sub_handle: u64) -> i64;
 
@@ -204,7 +245,10 @@ pub fn init_repo_networked(repo_path: &str) -> Result<(), String> {
 }
 
 /// Initialize a repository from a caller-supplied Kubo config JSON blob.
-pub fn init_repo_with_config(repo_path: &str, config_json: &str) -> Result<(), String> {
+pub fn init_repo_with_config(
+    repo_path: &str,
+    config_json: &str,
+) -> Result<(), String> {
     let rp = cstr(repo_path)?;
     let cj = cstr(config_json)?;
     let rc = unsafe { kubo_init_repo_with_config(rp.as_ptr(), cj.as_ptr()) };
@@ -225,7 +269,8 @@ pub struct Node(u64);
 impl Node {
     pub fn start(repo_path: &str, online: bool) -> Result<Self, String> {
         let c = cstr(repo_path)?;
-        let h = unsafe { kubo_node_start(c.as_ptr(), if online { 1 } else { 0 }) };
+        let h =
+            unsafe { kubo_node_start(c.as_ptr(), if online { 1 } else { 0 }) };
         if h == 0 {
             Err(last_error().unwrap_or_else(|| "node start failed".into()))
         } else {
@@ -301,7 +346,9 @@ impl Node {
     /// when the index entry has an ipfs_cid. Call before start_gateway.
     pub fn add_crate_redirect(&self, registry_dir: &str) -> bool {
         match cstr(registry_dir) {
-            Ok(c) => unsafe { kubo_node_add_crate_redirect(self.0, c.as_ptr()) == 0 },
+            Ok(c) => unsafe {
+                kubo_node_add_crate_redirect(self.0, c.as_ptr()) == 0
+            },
             Err(_) => false,
         }
     }
@@ -309,7 +356,9 @@ impl Node {
     /// Set a Bearer token for gateway authentication. Call before start_gateway.
     pub fn set_auth_token(&self, token: &str) -> bool {
         match cstr(token) {
-            Ok(c) => unsafe { kubo_node_set_auth_token(self.0, c.as_ptr()) == 0 },
+            Ok(c) => unsafe {
+                kubo_node_set_auth_token(self.0, c.as_ptr()) == 0
+            },
             Err(_) => false,
         }
     }
@@ -324,8 +373,10 @@ impl Node {
 
     /// Adds bytes to IPFS and returns the root CID. Content is PINNED.
     pub fn unixfs_add_bytes(&self, data: &[u8]) -> Result<String, String> {
-        let p = unsafe { kubo_unixfs_add_bytes(self.0, data.as_ptr(), data.len()) };
-        from_cstr(p).ok_or_else(|| last_error().unwrap_or_else(|| "add failed".into()))
+        let p =
+            unsafe { kubo_unixfs_add_bytes(self.0, data.as_ptr(), data.len()) };
+        from_cstr(p)
+            .ok_or_else(|| last_error().unwrap_or_else(|| "add failed".into()))
     }
 
     /// Fetches the bytes for a CID. Returns the raw bytes (binary-safe).
@@ -333,7 +384,9 @@ impl Node {
         let c = cstr(cid)?;
         let mut out: *mut u8 = std::ptr::null_mut();
         let mut out_len: usize = 0;
-        let rc = unsafe { kubo_unixfs_cat(self.0, c.as_ptr(), &mut out, &mut out_len) };
+        let rc = unsafe {
+            kubo_unixfs_cat(self.0, c.as_ptr(), &mut out, &mut out_len)
+        };
         if rc != 0 {
             return Err(last_error().unwrap_or_else(|| "cat failed".into()));
         }
@@ -349,9 +402,15 @@ impl Node {
 
     /// Publishes `data` on a PubSub topic. Requires the node's repo config to
     /// set `Pubsub.Enabled` (see `init_repo_with_config`).
-    pub fn pubsub_publish(&self, topic: &str, data: &[u8]) -> Result<(), String> {
+    pub fn pubsub_publish(
+        &self,
+        topic: &str,
+        data: &[u8],
+    ) -> Result<(), String> {
         let t = cstr(topic)?;
-        let rc = unsafe { kubo_pubsub_publish(self.0, t.as_ptr(), data.as_ptr(), data.len()) };
+        let rc = unsafe {
+            kubo_pubsub_publish(self.0, t.as_ptr(), data.as_ptr(), data.len())
+        };
         if rc != 0 {
             Err(last_error().unwrap_or_else(|| "pubsub publish failed".into()))
         } else {
@@ -361,11 +420,15 @@ impl Node {
 
     /// Subscribes to a PubSub topic. Messages are buffered by the Go side and
     /// retrieved with `PubSubSubscription::next`.
-    pub fn pubsub_subscribe(&self, topic: &str) -> Result<PubSubSubscription, String> {
+    pub fn pubsub_subscribe(
+        &self,
+        topic: &str,
+    ) -> Result<PubSubSubscription, String> {
         let t = cstr(topic)?;
         let h = unsafe { kubo_pubsub_subscribe(self.0, t.as_ptr()) };
         if h == 0 {
-            Err(last_error().unwrap_or_else(|| "pubsub subscribe failed".into()))
+            Err(last_error()
+                .unwrap_or_else(|| "pubsub subscribe failed".into()))
         } else {
             Ok(PubSubSubscription(h))
         }
@@ -375,15 +438,29 @@ impl Node {
     pub fn pubsub_peers(&self, topic: &str) -> Result<Vec<String>, String> {
         let t = cstr(topic)?;
         from_cstr(unsafe { kubo_pubsub_peers(self.0, t.as_ptr()) })
-            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
-            .ok_or_else(|| last_error().unwrap_or_else(|| "pubsub peers failed".into()))
+            .map(|s| {
+                s.lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| l.to_string())
+                    .collect()
+            })
+            .ok_or_else(|| {
+                last_error().unwrap_or_else(|| "pubsub peers failed".into())
+            })
     }
 
     /// Topics this node is subscribed to.
     pub fn pubsub_ls(&self) -> Result<Vec<String>, String> {
         from_cstr(unsafe { kubo_pubsub_ls(self.0) })
-            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
-            .ok_or_else(|| last_error().unwrap_or_else(|| "pubsub ls failed".into()))
+            .map(|s| {
+                s.lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| l.to_string())
+                    .collect()
+            })
+            .ok_or_else(|| {
+                last_error().unwrap_or_else(|| "pubsub ls failed".into())
+            })
     }
 
     // ---- dag / pins ----
@@ -391,12 +468,25 @@ impl Node {
     /// Stores `data` as a block tagged with `codec` (e.g. "dag-cbor",
     /// "dag-json", "raw") and returns its CID. Pins the block when `pin` is
     /// true. Use this for content-addressed share/template DAG entries.
-    pub fn dag_put(&self, codec: &str, data: &[u8], pin: bool) -> Result<String, String> {
+    pub fn dag_put(
+        &self,
+        codec: &str,
+        data: &[u8],
+        pin: bool,
+    ) -> Result<String, String> {
         let c = cstr(codec)?;
         let p = unsafe {
-            kubo_dag_put(self.0, c.as_ptr(), data.as_ptr(), data.len(), pin as u8)
+            kubo_dag_put(
+                self.0,
+                c.as_ptr(),
+                data.as_ptr(),
+                data.len(),
+                pin as u8,
+            )
         };
-        from_cstr(p).ok_or_else(|| last_error().unwrap_or_else(|| "dag put failed".into()))
+        from_cstr(p).ok_or_else(|| {
+            last_error().unwrap_or_else(|| "dag put failed".into())
+        })
     }
 
     /// Fetches the raw block bytes for a CID (DAG-CBOR bytes for dag-cbor
@@ -405,7 +495,8 @@ impl Node {
         let c = cstr(cid)?;
         let mut out: *mut u8 = std::ptr::null_mut();
         let mut out_len: usize = 0;
-        let rc = unsafe { kubo_dag_get(self.0, c.as_ptr(), &mut out, &mut out_len) };
+        let rc =
+            unsafe { kubo_dag_get(self.0, c.as_ptr(), &mut out, &mut out_len) };
         if rc != 0 {
             return Err(last_error().unwrap_or_else(|| "dag get failed".into()));
         }
@@ -440,8 +531,15 @@ impl Node {
     /// Pinned root CIDs.
     pub fn pin_ls(&self) -> Result<Vec<String>, String> {
         from_cstr(unsafe { kubo_pin_ls(self.0) })
-            .map(|s| s.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
-            .ok_or_else(|| last_error().unwrap_or_else(|| "pin ls failed".into()))
+            .map(|s| {
+                s.lines()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| l.to_string())
+                    .collect()
+            })
+            .ok_or_else(|| {
+                last_error().unwrap_or_else(|| "pin ls failed".into())
+            })
     }
 
     // ---- commands (full coverage) ----
@@ -452,7 +550,11 @@ impl Node {
     /// or `&["name", "publish", "/ipfs/..."]`. Output is the command's emitted
     /// value, which is often a Go struct debug dump rather than plain text; do
     /// NOT use this for binary content — use `unixfs_cat` instead.
-    pub fn run_on_node(&self, repo_path: &str, args: &[&str]) -> Result<String, String> {
+    pub fn run_on_node(
+        &self,
+        repo_path: &str,
+        args: &[&str],
+    ) -> Result<String, String> {
         let rp = cstr(repo_path)?;
         // Build argv as C strings.
         let mut cstrings: Vec<CString> = Vec::with_capacity(args.len());
@@ -588,13 +690,22 @@ pub struct PubSubSubscription(u64);
 impl PubSubSubscription {
     /// Waits up to `timeout` for the next message. Returns `Ok(None)` on
     /// timeout. Blocking — call from a dedicated thread or `spawn_blocking`.
-    pub fn next(&self, timeout: std::time::Duration) -> Result<Option<PubSubMessage>, String> {
+    pub fn next(
+        &self,
+        timeout: std::time::Duration,
+    ) -> Result<Option<PubSubMessage>, String> {
         let timeout_ms = timeout.as_millis().min(i64::MAX as u128) as i64;
         let mut out: *mut u8 = std::ptr::null_mut();
         let mut out_len: usize = 0;
         let mut from_out: *mut c_char = std::ptr::null_mut();
         let rc = unsafe {
-            kubo_pubsub_next(self.0, timeout_ms, &mut out, &mut out_len, &mut from_out)
+            kubo_pubsub_next(
+                self.0,
+                timeout_ms,
+                &mut out,
+                &mut out_len,
+                &mut from_out,
+            )
         };
         match rc {
             0 => Ok(None),
@@ -602,21 +713,25 @@ impl PubSubSubscription {
                 let data = if out.is_null() || out_len == 0 {
                     Vec::new()
                 } else {
-                    let bytes = unsafe { slice::from_raw_parts(out, out_len).to_vec() };
+                    let bytes =
+                        unsafe { slice::from_raw_parts(out, out_len).to_vec() };
                     unsafe { kubo_ffi_free_buffer(out) };
                     bytes
                 };
                 let from = from_cstr(from_out).unwrap_or_default();
                 Ok(Some(PubSubMessage { from, data }))
             }
-            _ => Err(last_error().unwrap_or_else(|| "pubsub next failed".into())),
+            _ => {
+                Err(last_error().unwrap_or_else(|| "pubsub next failed".into()))
+            }
         }
     }
 
     pub fn unsubscribe(&self) -> Result<(), String> {
         let rc = unsafe { kubo_pubsub_unsubscribe(self.0) };
         if rc != 0 {
-            Err(last_error().unwrap_or_else(|| "pubsub unsubscribe failed".into()))
+            Err(last_error()
+                .unwrap_or_else(|| "pubsub unsubscribe failed".into()))
         } else {
             Ok(())
         }
@@ -673,14 +788,16 @@ pub fn git_tags(path: &str) -> Result<String, String> {
 /// file or passed to init_repo_with_config / kubo_init_repo_with_swarm_key.
 pub fn nostr_nsec_to_swarm_key(nsec_or_hex: &str) -> Result<String, String> {
     let c = cstr(nsec_or_hex)?;
-    from_cstr(unsafe { kubo_nostr_nsec_to_swarm_key(c.as_ptr()) })
-        .ok_or_else(|| last_error().unwrap_or_else(|| "swarm key derivation failed".into()))
+    from_cstr(unsafe { kubo_nostr_nsec_to_swarm_key(c.as_ptr()) }).ok_or_else(
+        || last_error().unwrap_or_else(|| "swarm key derivation failed".into()),
+    )
 }
 
 /// Generate a random IPFS swarm key.
 pub fn swarm_key_generate() -> Result<String, String> {
-    from_cstr(unsafe { kubo_swarm_key_generate() })
-        .ok_or_else(|| last_error().unwrap_or_else(|| "swarm key generation failed".into()))
+    from_cstr(unsafe { kubo_swarm_key_generate() }).ok_or_else(|| {
+        last_error().unwrap_or_else(|| "swarm key generation failed".into())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -707,11 +824,22 @@ pub fn nostr_event_sign_with_tags(
     let s = cstr(sk)?;
     let c = cstr(content)?;
     let t = cstr(tags_json)?;
-    from_cstr(unsafe { kubo_nostr_event_sign_with_tags(s.as_ptr(), c.as_ptr(), kind, t.as_ptr()) })
-        .ok_or_else(|| last_error().unwrap_or_else(|| "sign failed".into()))
+    from_cstr(unsafe {
+        kubo_nostr_event_sign_with_tags(
+            s.as_ptr(),
+            c.as_ptr(),
+            kind,
+            t.as_ptr(),
+        )
+    })
+    .ok_or_else(|| last_error().unwrap_or_else(|| "sign failed".into()))
 }
 
-pub fn nostr_event_sign(sk: &str, content: &str, kind: i32) -> Result<String, String> {
+pub fn nostr_event_sign(
+    sk: &str,
+    content: &str,
+    kind: i32,
+) -> Result<String, String> {
     let s = cstr(sk)?;
     let c = cstr(content)?;
     from_cstr(unsafe { kubo_nostr_event_sign(s.as_ptr(), c.as_ptr(), kind) })
@@ -741,25 +869,35 @@ impl NostrRelay {
         }
     }
 
-    pub fn subscribe(&self, filter_json: &str) -> Result<NostrRelaySub, String> {
+    pub fn subscribe(
+        &self,
+        filter_json: &str,
+    ) -> Result<NostrRelaySub, String> {
         NostrRelaySub::subscribe(self.0, filter_json)
     }
 
     pub fn close(&self) {
-        unsafe { kubo_nostr_relay_close(self.0); }
+        unsafe {
+            kubo_nostr_relay_close(self.0);
+        }
     }
 }
 
 impl Drop for NostrRelay {
     fn drop(&mut self) {
-        unsafe { kubo_nostr_relay_close(self.0); }
+        unsafe {
+            kubo_nostr_relay_close(self.0);
+        }
     }
 }
 
 pub struct NostrRelaySub(u64);
 
 impl NostrRelaySub {
-    pub fn subscribe(relay_handle: u64, filter_json: &str) -> Result<Self, String> {
+    pub fn subscribe(
+        relay_handle: u64,
+        filter_json: &str,
+    ) -> Result<Self, String> {
         let f = cstr(filter_json)?;
         let h = unsafe { kubo_nostr_relay_subscribe(relay_handle, f.as_ptr()) };
         if h == 0 {
@@ -794,13 +932,15 @@ mod tests {
 
     #[test]
     fn nsec_to_swarm_key() {
-        let nsec = "nsec18qvaqktundgyyc74vdxdl907tq0vam2aad2ptnku9cjw8ethdgdqzmwqct";
+        let nsec =
+            "nsec18qvaqktundgyyc74vdxdl907tq0vam2aad2ptnku9cjw8ethdgdqzmwqct";
         let key = nostr_nsec_to_swarm_key(nsec).unwrap();
         assert!(key.contains("/key/swarm/psk/1.0.0/"));
         println!("swarm key from nsec:\n{}", key);
 
         // hex should produce same key
-        let hex = "3819d0597c9b504263d5634cdf95fe581eceed5deb5415cedc2e24e3e5776a1a";
+        let hex =
+            "3819d0597c9b504263d5634cdf95fe581eceed5deb5415cedc2e24e3e5776a1a";
         let key2 = nostr_nsec_to_swarm_key(hex).unwrap();
         assert_eq!(key, key2, "nsec and hex should produce same swarm key");
 

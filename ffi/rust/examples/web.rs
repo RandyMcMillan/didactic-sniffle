@@ -35,7 +35,10 @@ fn main() {
                         thread::sleep(Duration::from_secs(1));
                     }
                 }
-                None => eprintln!("start_api failed: {:?}", gnostr_pool::last_error()),
+                None => eprintln!(
+                    "start_api failed: {:?}",
+                    gnostr_pool::last_error()
+                ),
             }
         }
         Err(e) => eprintln!("node start failed: {}", e),

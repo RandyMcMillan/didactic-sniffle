@@ -18,7 +18,8 @@ fn main() {
     // serve registry + gateway
     let regdir = format!("{}/reg", base);
     std::fs::create_dir_all(format!("{}/de/mo", regdir)).unwrap();
-    std::fs::write(format!("{}/config.json", regdir), b"{\"dl\":\"x\"}").unwrap();
+    std::fs::write(format!("{}/config.json", regdir), b"{\"dl\":\"x\"}")
+        .unwrap();
     assert!(a.add_static("/", &regdir));
     let gw = a.start_gateway("/ip4/127.0.0.1/tcp/0").unwrap();
     let port = gw.split("/tcp/").nth(1).unwrap();

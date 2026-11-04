@@ -73,12 +73,11 @@ fn system_unix() -> f64 {
 /// base64url-encode without padding + multibase "u" prefix (kubo pubsub
 /// topic form).
 fn encode_topic(t: &str) -> String {
-    const TBL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const TBL: &[u8] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::from("u");
     for chunk in t.as_bytes().chunks(3) {
-        let n = chunk
-            .iter()
-            .fold(0u32, |acc, &c| (acc << 8) | c as u32)
+        let n = chunk.iter().fold(0u32, |acc, &c| (acc << 8) | c as u32)
             << (8 * (3 - chunk.len()));
         let chars = match chunk.len() {
             3 => 4,
@@ -143,7 +142,8 @@ fn spawn_subscription(api: u16) -> (Child, mpsc::Receiver<String>) {
         // kubo streams one JSON envelope per line; the message payload is the
         // base64url "data" field.
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(env) = serde_json::from_str::<serde_json::Value>(&line) else {
+            let Ok(env) = serde_json::from_str::<serde_json::Value>(&line)
+            else {
                 continue;
             };
             let Some(data) = env["data"].as_str() else {
@@ -191,7 +191,8 @@ fn publish_alert(api: u16, payload: &str) {
 
 fn main() {
     let args = Args::parse();
-    let mut clock = SyncState::new(args.f, &args.clock_file.with_extension("ckpt"));
+    let mut clock =
+        SyncState::new(args.f, &args.clock_file.with_extension("ckpt"));
     let (mut sub, mut rx) = spawn_subscription(args.api);
     println!(
         "{}: BFT time sync on {CONTROL_TOPIC} (f={}, quorum {}+)",
@@ -213,13 +214,17 @@ fn main() {
             }
             match rx.recv_timeout(deadline - now) {
                 Ok(line) => {
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    let Ok(v) =
+                        serde_json::from_str::<serde_json::Value>(&line)
+                    else {
                         continue;
                     };
                     if v["type"].as_str() != Some("health") {
                         continue;
                     }
-                    let (Some(peer), Some(ts)) = (v["peer"].as_str(), v["ts"].as_f64()) else {
+                    let (Some(peer), Some(ts)) =
+                        (v["peer"].as_str(), v["ts"].as_f64())
+                    else {
                         continue;
                     };
                     if peer == args.peer {
@@ -244,7 +249,8 @@ fn main() {
         // receipt; by now it refers to ts + age. Accuracy: base bound plus
         // the sample's age (its value grows less certain as it stales).
         let now = system_unix();
-        samples.retain(|_, (_, at)| at.elapsed().as_secs_f64() <= args.sample_ttl);
+        samples
+            .retain(|_, (_, at)| at.elapsed().as_secs_f64() <= args.sample_ttl);
         let estimates: Vec<Estimation> = samples
             .values()
             .map(|(ts, at)| {
@@ -279,7 +285,10 @@ fn main() {
         }
 
         round += 1;
-        if round == 1 || round % 12 == 0 || matches!(clock.status, ClockStatus::Unreliable(_)) {
+        if round == 1
+            || round % 12 == 0
+            || matches!(clock.status, ClockStatus::Unreliable(_))
+        {
             println!(
                 "{}: round {round}: {status} offset={}ms slew={:.6} samples={}",
                 args.name,

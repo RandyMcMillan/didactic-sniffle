@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    let manifest_dir =
-        PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"));
+    let manifest_dir = PathBuf::from(
+        env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
+    );
     let ffi_dir = manifest_dir.join("..");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let target = env::var("TARGET").expect("TARGET not set");
@@ -38,7 +39,9 @@ fn main() {
     let go = env::var("GO").unwrap_or_else(|_| "go".to_string());
     match Command::new(&go).args(["version"]).output() {
         Ok(output) if output.status.success() => {}
-        Ok(_) => panic!("`go version` failed. Make sure Go is installed and in PATH."),
+        Ok(_) => panic!(
+            "`go version` failed. Make sure Go is installed and in PATH."
+        ),
         Err(err) if err.kind() == ErrorKind::NotFound => {
             panic!(
                 "Go toolchain not found: set GO or add `go` to PATH. \
@@ -50,8 +53,8 @@ fn main() {
 
     // Pin GOTOOLCHAIN to the Go version declared in go.mod so that the
     // build is reproducible even when the host has a newer Go installed.
-    let go_mod_text =
-        std::fs::read_to_string(ffi_dir.join("go.mod")).expect("failed to read go.mod");
+    let go_mod_text = std::fs::read_to_string(ffi_dir.join("go.mod"))
+        .expect("failed to read go.mod");
     let toolchain = go_mod_text
         .lines()
         .find_map(|line| {
@@ -66,7 +69,8 @@ fn main() {
     // Go's c-archive naming depends on the platform toolchain.
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env_kind = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    let (archive_name, _header_name) = if os == "windows" && env_kind == "msvc" {
+    let (archive_name, _header_name) = if os == "windows" && env_kind == "msvc"
+    {
         ("kubo_ffi.lib", "kubo_ffi.h")
     } else {
         ("libkubo_ffi.a", "kubo_ffi.h")
@@ -152,7 +156,10 @@ fn parse_target(target: &str) -> (&str, &str) {
     let parts: Vec<&str> = target.split('-').collect();
     let arch = parts[0];
 
-    let os = if parts.len() >= 3 && parts[1] == "apple" && parts[2].starts_with("ios") {
+    let os = if parts.len() >= 3
+        && parts[1] == "apple"
+        && parts[2].starts_with("ios")
+    {
         "ios"
     } else {
         parts.get(2).copied().unwrap_or("unknown")
@@ -188,10 +195,18 @@ fn apple_compiler(target: &str) -> Option<(String, String, String)> {
 
     let (sdk, target_flag): (&str, &str) = match (arch, os, variant) {
         ("aarch64", "ios", None) => ("iphoneos", "-target arm64-apple-ios"),
-        ("x86_64", "ios", None) => ("iphonesimulator", "-target x86_64-apple-ios-simulator"),
-        ("aarch64", "ios", Some("sim")) => ("iphonesimulator", "-target arm64-apple-ios-simulator"),
-        ("aarch64", "ios", Some("macabi")) => ("macosx", "-target arm64-apple-ios-macabi"),
-        ("x86_64", "ios", Some("macabi")) => ("macosx", "-target x86_64-apple-ios-macabi"),
+        ("x86_64", "ios", None) => {
+            ("iphonesimulator", "-target x86_64-apple-ios-simulator")
+        }
+        ("aarch64", "ios", Some("sim")) => {
+            ("iphonesimulator", "-target arm64-apple-ios-simulator")
+        }
+        ("aarch64", "ios", Some("macabi")) => {
+            ("macosx", "-target arm64-apple-ios-macabi")
+        }
+        ("x86_64", "ios", Some("macabi")) => {
+            ("macosx", "-target x86_64-apple-ios-macabi")
+        }
         (_, "darwin", _) => return None,
         _ => return None,
     };
@@ -212,7 +227,8 @@ fn apple_compiler(target: &str) -> Option<(String, String, String)> {
 /// crate's own build.rs performs, so both sides read one source of truth.
 fn emit_pool_identity(manifest_dir: &std::path::Path) {
     let toml_path = manifest_dir.join("gnostr-pool").join("Cargo.toml");
-    let toml = std::fs::read_to_string(&toml_path).expect("read gnostr-pool/Cargo.toml");
+    let toml = std::fs::read_to_string(&toml_path)
+        .expect("read gnostr-pool/Cargo.toml");
     println!("cargo:rerun-if-changed={}", toml_path.display());
 
     // Minimal scan for the two keys; no TOML parser dependency.
