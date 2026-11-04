@@ -1436,7 +1436,10 @@ fn start_cpu_miner(
     let mut conf_path = miner_dir.join("config.toml");
     let mut generated = None;
     if let Some(gaps) = gaps_toml {
-        let gen = miner_dir.join(format!(".generated-config.{}.toml", std::process::id()));
+        let gen = miner_dir.join(format!(
+            ".generated-config.{}-{miner_name}.toml",
+            std::process::id()
+        ));
         if let Ok(text) = std::fs::read_to_string(&conf_path) {
             if std::fs::write(&gen, format!("{text}\nnonce_gaps = {gaps}\n")).is_ok() {
                 generated = Some(gen.clone());
@@ -1715,7 +1718,7 @@ fn main() {
     // --- cluster mode -------------------------------------------------------
     let pools = args.pools.unwrap_or(1);
     let mut nodes: Vec<MeshNode> = Vec::new();
-    let mut miner_node: Option<MeshNode> = None;
+    let mut miner_nodes: Vec<MeshNode> = Vec::new();
 
     if ipfs_pool && ipfs_bin().exists() {
         reap_orphans();
@@ -1726,16 +1729,19 @@ fn main() {
             };
             nodes.push(node);
         }
-        let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks, args.public) else {
-            eprintln!("error: could not start a miner node");
-            std::process::exit(1);
-        };
-        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.nonce", node.name)));
-        let _ = std::fs::remove_file(ipfs_home().join(format!("{}.shares", node.name)));
-        miner_node = Some(node);
+        // One mesh node per declared miner — --miners N really runs N miners.
+        for _ in 0..args.miners {
+            let Some(node) = claim_and_start(NodeKind::Miner, &mut skip, &mut locks, args.public) else {
+                eprintln!("error: could not start a miner node");
+                std::process::exit(1);
+            };
+            let _ = std::fs::remove_file(ipfs_home().join(format!("{}.nonce", node.name)));
+            let _ = std::fs::remove_file(ipfs_home().join(format!("{}.shares", node.name)));
+            miner_nodes.push(node);
+        }
 
         // Full-mesh connect within the new cluster.
-        let all: Vec<&MeshNode> = nodes.iter().chain(miner_node.iter()).collect();
+        let all: Vec<&MeshNode> = nodes.iter().chain(miner_nodes.iter()).collect();
         for a in &all {
             for b in &all {
                 if a.name != b.name {
@@ -1807,30 +1813,50 @@ fn main() {
         .expect("pool_server failed to start");
     peer_tp_bitcoind(btc_node.p2p_port);
 
-    let Some(miner) = miner_node else {
+    if miner_nodes.is_empty() {
         eprintln!("no miner node (IPFS disabled); pool is running, Ctrl-C to stop.");
         loop {
             std::thread::sleep(Duration::from_secs(3600));
         }
-    };
-    let idx: u32 = miner.name["miner-".len()..].parse().unwrap_or(1);
-    let nonce_start = args.nonce_start.unwrap_or(idx - 1);
-    // The single local miner sits at position 0: with --mixed that is the
-    // full-range class (start = nonce_start, stride = full-range class size,
-    // no gaps); odd positions would run the gap ranges with their own stride.
-    let (start, stride, gaps) = if args.mixed {
-        (nonce_start, (args.miners + 1) / 2, None)
-    } else {
-        (nonce_start, args.miners, gaps_toml.as_deref())
-    };
-    println!("Pool is live. Starting miner (Ctrl-C to stop)...");
-    start_cpu_miner(
-        &miner.name,
-        miner.api,
-        start,
-        stride,
-        gaps,
-        args.cpu_percent,
-        delay_ms.as_deref(),
-    );
+    }
+    // One CPU miner per miner node, each with its own nonce partition
+    // (shell miner_partition parity): without --mixed, position j hashes
+    // start = nonce_start + j with stride N over the full (or --gaps) space;
+    // with --mixed, even positions run the full range as a class (stride =
+    // class size) and odd positions run the gap ranges with theirs.
+    let n = miner_nodes.len() as u32;
+    let base = args.nonce_start.unwrap_or(0);
+    println!("Pool is live. Starting {n} miner(s) (Ctrl-C to stop)...");
+    let mut j: u32 = 0;
+    for miner in &miner_nodes {
+        let (start, stride, gaps) = if args.mixed {
+            if j % 2 == 0 {
+                (base + j / 2, (n + 1) / 2, None)
+            } else {
+                (base + j / 2, n / 2, gaps_toml.as_deref())
+            }
+        } else {
+            (base + j, n, gaps_toml.as_deref())
+        };
+        j += 1;
+        let name = miner.name.clone();
+        let api = miner.api;
+        let gaps_owned = gaps.map(String::from);
+        let delay = delay_ms.clone();
+        let cpu_percent = args.cpu_percent;
+        std::thread::spawn(move || {
+            start_cpu_miner(
+                &name,
+                api,
+                start,
+                stride,
+                gaps_owned.as_deref(),
+                cpu_percent,
+                delay.as_deref(),
+            );
+        });
+    }
+    loop {
+        std::thread::sleep(Duration::from_secs(3600));
+    }
 }

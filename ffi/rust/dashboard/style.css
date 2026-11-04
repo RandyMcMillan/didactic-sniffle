@@ -134,6 +134,24 @@ main { padding: 24px; flex: 1; min-height: 0; }
     margin: 0 0 12px;
 }
 
+/* Foldable card: <details class="card fold">, the h2 lives in <summary>.
+   No `open` attribute = starts closed. */
+details.card.fold > summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+}
+details.card.fold > summary::-webkit-details-marker { display: none; }
+details.card.fold > summary::before {
+    content: "\25B8"; /* ▸ */
+    color: var(--dim);
+    font-size: 11px;
+    margin-right: 8px;
+}
+details.card.fold[open] > summary::before { content: "\25BE"; } /* ▾ */
+details.card.fold > summary h2 { display: inline; margin: 0; }
+details.card.fold[open] > summary { margin-bottom: 12px; }
+
 dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
 dt { color: var(--dim); font-size: 13px; }
 dd { margin: 0; font-size: 13px; word-break: break-all; }

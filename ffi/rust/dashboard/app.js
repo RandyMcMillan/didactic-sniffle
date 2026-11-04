@@ -126,6 +126,9 @@ function saveState() {
         const iso = (d) => (d instanceof Date ? d.toISOString() : d);
         const miners = {};
         for (const [peer, m] of Object.entries(state.miners)) {
+            // Prune ghosts (past runs, dead heartbeats) so the snapshot — and
+            // the Pool Miners panel after a reload — reflects live miners.
+            if (Date.now() - m.lastSeen.getTime() > STALE_MS) continue;
             miners[peer] = { ...m, lastSeen: iso(m.lastSeen) };
         }
         const lastSeen = {};
@@ -136,7 +139,7 @@ function saveState() {
             v: 1,
             savedAt: Date.now(),
             names: keep(state.names, prev.names),
-            miners: keep(miners, prev.miners),
+            miners, // pruned above; never fall back to prev ghosts
             lastSeen: keep(lastSeen, prev.lastSeen),
             peerFacts: keep(state.peerFacts, prev.peerFacts),
             peerTopics: keep(state.peerTopics, prev.peerTopics),
@@ -296,6 +299,10 @@ function renderMiners() {
     if (!tb) return; // network view has no miners panel
     const rows = Object.entries(state.miners)
         .map(([peer, m]) => ({ peer, ...m }))
+        // Only live miners: heartbeats stop when a run ends, and --clean
+        // changes every peer ID, so anything older than STALE_MS is a ghost
+        // from a previous run.
+        .filter((m) => Date.now() - m.lastSeen.getTime() <= STALE_MS)
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     el("miner-count").textContent = rows.length;
     tb.innerHTML = "";
@@ -482,6 +489,9 @@ async function fetchSelf() {
 // headers never jump as the swarm churns.
 let peerFold = {};
 try { peerFold = JSON.parse(localStorage.getItem("peerFoldOpen") || "{}"); } catch { /* private mode */ }
+// Stale peers fold the same way, default closed, separate storage key.
+let staleFold = {};
+try { staleFold = JSON.parse(localStorage.getItem("staleFoldOpen") || "{}"); } catch { /* private mode */ }
 
 async function refreshPeers() {
     // verbose adds the per-connection stream list (protocols in use).
@@ -677,6 +687,19 @@ function renderStalePeers() {
     const card = el("stale-card");
     if (card) card.hidden = !stale.length;
     el("stale-count").textContent = stale.length;
+    // Delegated mousedown toggle (stream re-renders can't swallow a click).
+    if (!list.dataset.foldBound) {
+        list.dataset.foldBound = "1";
+        list.addEventListener("mousedown", (e) => {
+            const head = e.target.closest(".msg-group-head");
+            if (!head || !list.contains(head)) return;
+            const id = head.parentElement.dataset.peer;
+            if (!id) return;
+            staleFold[id] = !staleFold[id];
+            try { localStorage.setItem("staleFoldOpen", JSON.stringify(staleFold)); } catch { /* ignore */ }
+            renderStalePeers();
+        });
+    }
     list.innerHTML = "";
     for (const [peer, seen] of stale) {
         const f = state.peerFacts[peer] || {};
@@ -687,26 +710,36 @@ function renderStalePeers() {
             ? humanBytes(d.bw.RateIn || 0) + "/s in · " + humanBytes(d.bw.RateOut || 0) + "/s out" +
               "  (" + humanBytes(d.bw.TotalIn || 0) + " in · " + humanBytes(d.bw.TotalOut || 0) + " out total)"
             : "—";
+        const open = !!staleFold[peer];
         const group = document.createElement("div");
-        group.className = "msg-group open";
-        group.innerHTML =
-            "<div class='msg-group-head'>" +
+        group.className = "msg-group" + (open ? " open" : "");
+        group.dataset.peer = peer;
+        const head = document.createElement("div");
+        head.className = "msg-group-head";
+        head.innerHTML =
+            "<span class='fold'></span>" +
             roleIcon(peer) +
             "<span class='mono' title='" + peer + "'>" + (name || shortPeer(peer)) + "</span>" +
-            "<span class='group-latest'>last seen " + fmtAgo(Date.now() - seen.getTime()) + "</span>" +
-            "</div>" +
-            "<div class='msgs'><dl class='peer-detail'>" +
-            "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + peer + "</dd>" +
-            (name ? "<dt>Name</dt><dd>" + roleIcon(peer) + name + "</dd>" : "") +
-            (f.addr ? "<dt>Address</dt><dd class='copyable' title='click to copy'>" + f.addr + "</dd>" : "") +
-            "<dt>Latency</dt><dd>" + (f.latency || "—") + "</dd>" +
-            "<dt>Bandwidth</dt><dd>" + bwText + "</dd>" +
-            "<dt>Agent</dt><dd>" + ((d && d.agent) || f.agent || "—") + "</dd>" +
-            (topics.length
-                ? "<dt>Topics</dt><dd>" + topics.map((t) =>
-                    "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
-            "<dt>Heartbeat</dt><dd class='clock-bad'>stale — " + fmtAgo(Date.now() - seen.getTime()) + "</dd>" +
-            "</dl></div>";
+            "<span class='group-latest'>last seen " + fmtAgo(Date.now() - seen.getTime()) + "</span>";
+        group.appendChild(head);
+        if (open) {
+            const body = document.createElement("div");
+            body.className = "msgs";
+            body.innerHTML =
+                "<dl class='peer-detail'>" +
+                "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + peer + "</dd>" +
+                (name ? "<dt>Name</dt><dd>" + roleIcon(peer) + name + "</dd>" : "") +
+                (f.addr ? "<dt>Address</dt><dd class='copyable' title='click to copy'>" + f.addr + "</dd>" : "") +
+                "<dt>Latency</dt><dd>" + (f.latency || "—") + "</dd>" +
+                "<dt>Bandwidth</dt><dd>" + bwText + "</dd>" +
+                "<dt>Agent</dt><dd>" + ((d && d.agent) || f.agent || "—") + "</dd>" +
+                (topics.length
+                    ? "<dt>Topics</dt><dd>" + topics.map((t) =>
+                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+                "<dt>Heartbeat</dt><dd class='clock-bad'>stale — " + fmtAgo(Date.now() - seen.getTime()) + "</dd>" +
+                "</dl>";
+            group.appendChild(body);
+        }
         list.appendChild(group);
     }
 }
