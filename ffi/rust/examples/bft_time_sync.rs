@@ -124,6 +124,7 @@ fn decode_base64url(s: &str) -> Option<Vec<u8>> {
 fn spawn_subscription(api: u16) -> (Child, mpsc::Receiver<String>) {
     let mut child = Command::new("curl")
         .args([
+            "--disable",
             "-sfN",
             "-X",
             "POST",
@@ -165,6 +166,7 @@ fn spawn_subscription(api: u16) -> (Child, mpsc::Receiver<String>) {
 fn publish_alert(api: u16, payload: &str) {
     if let Ok(mut c) = Command::new("curl")
         .args([
+            "--disable",
             "-sf",
             "-X",
             "POST",

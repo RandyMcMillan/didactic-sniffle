@@ -368,9 +368,11 @@ fn encode_topic(t: &str) -> String {
 
 /// POST to a kubo node's CoreAPI; returns the body on success.
 fn kubo_api(api_port: u16, path: &str) -> Option<String> {
+    // Keep --disable first so user curl defaults cannot alter local API requests.
     run(
         "curl",
         &[
+            "--disable",
             "-sf",
             "-X",
             "POST",
@@ -383,6 +385,7 @@ fn kubo_api(api_port: u16, path: &str) -> Option<String> {
 fn kubo_pub(api_port: u16, topic_enc: &str, payload: &str) {
     let child = Command::new("curl")
         .args([
+            "--disable",
             "-sf",
             "-X",
             "POST",
@@ -1014,7 +1017,10 @@ fn claim_and_start(kind: NodeKind, skip: &mut Vec<String>, locks: &mut Vec<Strin
             });
         }
         let _ = std::fs::remove_dir_all(&lock_dir);
-        eprintln!("{name} failed to start (repo lock or port race); trying next index");
+        eprintln!(
+            "{name} API readiness check failed; see {}; trying next index",
+            ipfs_home().join(format!("{name}.log")).display()
+        );
     }
     None
 }
@@ -1065,6 +1071,7 @@ fn subscribe_pool_topics(api: u16) {
         let te = encode_topic(t);
         if let Ok(child) = Command::new("curl")
             .args([
+                "--disable",
                 "-sf",
                 "-N",
                 "-X",
