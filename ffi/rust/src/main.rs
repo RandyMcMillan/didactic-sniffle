@@ -1,6 +1,7 @@
 //! gnostr-pool — the demo mesh orchestrator (this crate's binary).
 //!
-//! Boots a local gnostr-pool demo mesh: regtest bitcoind, N pool IPFS nodes
+//! Boots a local gnostr-pool demo mesh: a regtest rbitcoin node, N pool
+//! IPFS nodes
 //! + miner nodes (kubo daemons), the pleblottery SV2 pool, the sv2 CPU miner,
 //! the pool dashboard, and optionally a Bitcoin Qt GUI node and a mempool
 //! filler. Heartbeats go to gnostr-pool/control/v1, mempool snapshots to
@@ -85,7 +86,8 @@ struct Args {
 
     /// (regtest) Self-send 0.001 BTC every SECS seconds.
     ///
-    /// Decimals allowed.
+    /// Decimals allowed. Currently disabled: needs the regtest signer
+    /// (RBITCOIN_PLAN.md Step 4).
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     tx_spam: f64,
 
@@ -189,10 +191,9 @@ const POOL_TOPICS: [&str; 5] = [
 /// 50 BTC >> 33 == 0).
 const LAST_SUBSIDY_HEIGHT: u64 = 4949;
 
-/// Node network/RPC settings — hardcoded defaults (no conf file) so every
-/// checkout on every machine runs the node identically; the chain, ports and
-/// auth never drift. `./bitcoin.toml` (or <crate>/bitcoin.toml) overrides
-/// individual values — see the keys in NodeCfg::load.
+/// Node network/RPC settings — hardcoded (no conf file) so every checkout
+/// on every machine runs the node identically; the chain, ports and auth
+/// never drift.
 const RPC_USER: &str = "pleb";
 const RPC_PASSWORD: &str = "pleb";
 const P2P_PORT: u16 = 18444;
@@ -203,56 +204,16 @@ const FALLBACK_FEE: &str = "0.00001";
 const QT_RPC_PORT: u16 = 18543;
 const QT_P2P_PORT: u16 = 18445;
 
-/// Effective node settings: the const defaults above with any bitcoin.toml
-/// overrides applied. Resolved once.
-struct NodeCfg {
-    rpc_user: String,
-    rpc_password: String,
-    p2p_port: u16,
-    rpc_port: u16,
-    fallback_fee: String,
-}
+/// SV2 Template Provider listen address served by the rbitcoin node;
+/// pleblottery's committed config.toml already points here.
+const SV2_TP_ADDR: &str = "127.0.0.1:8442";
 
-fn node_cfg() -> &'static NodeCfg {
-    static CFG: OnceLock<NodeCfg> = OnceLock::new();
-    CFG.get_or_init(|| {
-        let mut cfg = NodeCfg {
-            rpc_user: RPC_USER.to_string(),
-            rpc_password: RPC_PASSWORD.to_string(),
-            p2p_port: P2P_PORT,
-            rpc_port: RPC_PORT,
-            fallback_fee: FALLBACK_FEE.to_string(),
-        };
-        // cwd first, then the crate root; first file found wins.
-        for path in
-            [PathBuf::from("./bitcoin.toml"), root().join("bitcoin.toml")]
-        {
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            for line in text.lines() {
-                let line = line.split('#').next().unwrap_or("").trim();
-                let Some((k, v)) = line.split_once('=') else {
-                    continue;
-                };
-                let v = v.trim().trim_matches('"');
-                match k.trim() {
-                    "rpcuser" => cfg.rpc_user = v.to_string(),
-                    "rpcpassword" => cfg.rpc_password = v.to_string(),
-                    "port" => cfg.p2p_port = v.parse().unwrap_or(cfg.p2p_port),
-                    "rpcport" => {
-                        cfg.rpc_port = v.parse().unwrap_or(cfg.rpc_port)
-                    }
-                    "fallbackfee" => cfg.fallback_fee = v.to_string(),
-                    _ => {}
-                }
-            }
-            println!("node settings: overrides from {}", path.display());
-            break;
-        }
-        cfg
-    })
-}
+/// Pool payout and maturity-bootstrap address on regtest: the deterministic
+/// BIP39 test-vector wallet (m/44'/1'/0'/0/0) — pleblottery's
+/// `default_payout_address()` (src/regtest.rs) derives this exact string,
+/// pinned by its unit test. Public keys; never real funds.
+const REGTEST_PAYOUT_ADDR: &str =
+    "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -377,19 +338,48 @@ fn run_stdin(
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// bitcoin-cli against the main node.
+/// JSON-RPC against the main chain node (rbitcoin-node). Speaks Core's HTTP
+/// Basic shape, which the node accepts via --rpc-cookie-file. Args follow
+/// bitcoin-cli conventions: each param is parsed as JSON when possible
+/// ("101", "true"), otherwise passed as a string. Returns the unwrapped
+/// `result` (strings unquoted), like bitcoin-cli's stdout.
 fn btc(args: &[&str]) -> Option<String> {
-    let cfg = node_cfg();
-    let mut a: Vec<String> = vec![
-        "-regtest".to_string(),
-        format!("-datadir={}", datadir().display()),
-        format!("-rpcuser={}", cfg.rpc_user),
-        format!("-rpcpassword={}", cfg.rpc_password),
-        format!("-rpcport={}", cfg.rpc_port),
-    ];
-    a.extend(args.iter().map(|s| s.to_string()));
-    let aref: Vec<&str> = a.iter().map(String::as_str).collect();
-    run("bitcoin-cli", &aref)
+    let params: Vec<serde_json::Value> = args[1..]
+        .iter()
+        .map(|a| {
+            serde_json::from_str(a)
+                .unwrap_or_else(|_| serde_json::Value::String(a.to_string()))
+        })
+        .collect();
+    let body = serde_json::json!({
+        "jsonrpc": "1.0",
+        "id": "gnostr-pool",
+        "method": args[0],
+        "params": params,
+    });
+    let userpass = format!("{RPC_USER}:{RPC_PASSWORD}");
+    let url = format!("http://127.0.0.1:{RPC_PORT}/");
+    let out = run(
+        "curl",
+        &[
+            "-sf",
+            "-u",
+            &userpass,
+            "--data-binary",
+            &body.to_string(),
+            "-H",
+            "content-type: application/json",
+            &url,
+        ],
+    )?;
+    let v: serde_json::Value = serde_json::from_str(&out).ok()?;
+    if !v["error"].is_null() {
+        return None;
+    }
+    match &v["result"] {
+        serde_json::Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
 }
 
 fn port_in_use(port: u16) -> bool {
@@ -513,7 +503,7 @@ fn delay_to_ms(spec: &str) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
-// bitcoind bootstrap
+// chain node bootstrap (rbitcoin)
 // ---------------------------------------------------------------------------
 
 /// (--clean, regtest only) Wipe everything a run creates so the boot that
@@ -594,7 +584,10 @@ fn clean_regtest_state() {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    let datadir_pat = format!("-datadir={}", datadir().display());
+    // rbitcoin's argv carries `--datadir <abs path>`; match on the
+    // canonical path itself so the pattern fits both argv forms.
+    let data = chain_datadir();
+    let datadir_pat = data.to_string_lossy().to_string();
     let node_gone =
         || run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty());
     for _ in 0..30 {
@@ -625,7 +618,10 @@ fn clean_regtest_state() {
             std::thread::sleep(Duration::from_secs(1));
         }
     }
-    let _ = std::fs::remove_dir_all(datadir().join("regtest"));
+    // rbitcoin keeps the whole chain state in the datadir root (no
+    // regtest/blocks+chainstate split); the cookie and SV2 key inside are
+    // regenerated at the next boot.
+    let _ = std::fs::remove_dir_all(datadir());
     let _ = std::fs::remove_dir_all(ipfs_home());
     // TP side chains live in template-provider/.bitcoin-<port>.
     let tp_dir = root().join("pleblottery/template-provider");
@@ -639,44 +635,128 @@ fn clean_regtest_state() {
     }
     let _ = std::fs::remove_file(log_path());
     let _ = std::fs::remove_file(root().join("qt-node.log"));
+    let _ = std::fs::remove_file(root().join("rbitcoin-node.log"));
     println!("--clean: wiped regtest chain, mesh repos, TP chains and logs.");
 }
 
 struct BtcNode {
     chain: String,
     p2p_port: u16,
-    /// Fresh address from the main node's "miner" wallet (regtest only).
+    /// Pool payout address on regtest: the deterministic test-vector
+    /// wallet's address (REGTEST_PAYOUT_ADDR).
     regtest_addr: Option<String>,
 }
 
-fn ensure_bitcoind() -> BtcNode {
-    if btc(&["getblockchaininfo"]).is_none() {
-        let cfg = node_cfg();
-        let _ = std::fs::create_dir_all(datadir());
-        // Network, datadir, ports and auth explicit on the command line (no
-        // conf file) so the node can never boot onto the wrong chain.
-        let status = Command::new("bitcoind")
-            .args([
-                "-regtest",
-                "-listen=1",
-                "-server=1",
-                &format!("-datadir={}", datadir().display()),
-                &format!("-rpcuser={}", cfg.rpc_user),
-                &format!("-rpcpassword={}", cfg.rpc_password),
-                &format!("-fallbackfee={}", cfg.fallback_fee),
-                &format!("-port={}", cfg.p2p_port),
-                &format!("-rpcport={}", cfg.rpc_port),
-                "-daemon",
-            ])
-            .status();
-        println!(
-            "bitcoind launching: -regtest -datadir={} -port={} -rpcport={}",
-            datadir().display(),
-            cfg.p2p_port,
-            cfg.rpc_port
+/// The rbitcoin-node binary, building it from the in-tree workspace first
+/// when missing (debug profile is plenty for regtest).
+fn ensure_rbitcoin_built() -> Option<PathBuf> {
+    let rbitcoin = root().join("rbitcoin");
+    let bin = target_dir(&rbitcoin).join("debug/rbitcoin-node");
+    if bin.exists() {
+        return Some(bin);
+    }
+    println!("building rbitcoin-node (first run only)...");
+    let ok = Command::new("cargo")
+        .args(["build", "-p", "rbitcoin-node"])
+        .current_dir(&rbitcoin)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?
+        .success();
+    if ok && bin.exists() {
+        Some(bin)
+    } else {
+        eprintln!(
+            "error: could not build rbitcoin-node in {}",
+            rbitcoin.display()
         );
-        if let Err(e) = status {
-            eprintln!("error: could not launch bitcoind: {e}");
+        None
+    }
+}
+
+/// Write a secret file (RPC cookie, SV2 authority key) owner-only.
+fn write_secret(path: &Path, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::write(path, content).is_ok() {
+        let _ = std::fs::set_permissions(
+            path,
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
+}
+
+/// 32 bytes of randomness as hex (SV2 TP authority secret).
+fn random_hex_32() -> String {
+    use std::io::Read;
+    let mut buf = [0u8; 32];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = f.read_exact(&mut buf);
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The chain datadir, canonicalized so pgrep patterns and rbitcoin's argv
+/// agree on one absolute spelling of the path.
+fn chain_datadir() -> PathBuf {
+    let _ = std::fs::create_dir_all(datadir());
+    std::fs::canonicalize(datadir()).unwrap_or_else(|_| datadir())
+}
+
+fn ensure_chain_node() -> BtcNode {
+    if btc(&["getblockchaininfo"]).is_none() {
+        let Some(bin) = ensure_rbitcoin_built() else {
+            eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
+            std::process::exit(1);
+        };
+        let data = chain_datadir();
+        // RPC auth (Core-format cookie; rbitcoin accepts Basic against it)
+        // and the SV2 TP authority key live in the datadir as 0600 files —
+        // never in argv, where `ps` would show them.
+        write_secret(
+            &data.join("rpc.cookie"),
+            &format!("{RPC_USER}:{RPC_PASSWORD}"),
+        );
+        let key_path = data.join("sv2-authority.key");
+        if !key_path.exists() {
+            write_secret(&key_path, &random_hex_32());
+        }
+        let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
+            .expect("create rbitcoin-node.log");
+        // Network, datadir and listeners explicit on the command line (no
+        // conf file) so the node can never boot onto the wrong chain.
+        // rbitcoin has no -daemon; it stays our child and dies with us.
+        let child = Command::new(&bin)
+            .args([
+                "--network",
+                "regtest",
+                "--datadir",
+                &data.to_string_lossy(),
+                "--rpc-listen",
+                &format!("127.0.0.1:{RPC_PORT}"),
+                "--rpc-cookie-file",
+                &data.join("rpc.cookie").to_string_lossy(),
+                "--sv2-tp-listen",
+                SV2_TP_ADDR,
+                "--sv2-tp-authority-sec-file",
+                &key_path.to_string_lossy(),
+            ])
+            .stdout(logf.try_clone().expect("clone log fd"))
+            .stderr(logf)
+            .spawn();
+        println!(
+            "rbitcoin-node launching: --network regtest --datadir {} \
+             (rpc 127.0.0.1:{RPC_PORT}, sv2-tp {SV2_TP_ADDR}, p2p {P2P_PORT})",
+            data.display(),
+        );
+        match child {
+            Ok(c) => {
+                track(&c);
+            }
+            Err(e) => {
+                eprintln!("error: could not launch rbitcoin-node: {e}");
+                std::process::exit(1);
+            }
         }
         for _ in 0..30 {
             if btc(&["getblockchaininfo"]).is_some() {
@@ -694,33 +774,32 @@ fn ensure_bitcoind() -> BtcNode {
 
     let mut regtest_addr = None;
     if chain == "regtest" {
-        // The wallet survives bitcoind restarts on disk: create it the first
-        // time, load it on later runs.
-        if btc(&["createwallet", "miner"]).is_none() {
-            let _ = btc(&["loadwallet", "miner"]);
-        }
-        regtest_addr = btc(&["-rpcwallet=miner", "getnewaddress"]);
+        // No wallet RPC (rbitcoin has none by design): maturity bootstrap
+        // mines to the deterministic test-vector address, whose key the
+        // demo signer (and --gui wallet) already controls.
         let height: u64 = btc(&["getblockcount"])
             .and_then(|h| h.parse().ok())
             .unwrap_or(0);
-        if let (Some(addr), true) = (&regtest_addr, height < 101) {
-            let _ =
-                btc(&["generatetoaddress", &(101 - height).to_string(), addr]);
+        if height < 101 {
+            let _ = btc(&[
+                "generatetoaddress",
+                &(101 - height).to_string(),
+                REGTEST_PAYOUT_ADDR,
+            ]);
         }
+        regtest_addr = Some(REGTEST_PAYOUT_ADDR.to_string());
         if height > LAST_SUBSIDY_HEIGHT {
             eprintln!(
-                "warning: regtest chain is at height {height} — the block subsidy has\n\
-                 \x20        halved to 0 BTC (halving every 150 blocks), so pool coinbases\n\
-                 \x20        pay nothing. For visible rewards, reset the chain:\n\
-                 \x20          stop this script and bitcoind, then remove\n\
-                 \x20          {}/regtest/{{blocks,chainstate}}",
-                datadir().display()
+                "warning: regtest chain is at height {height} — the block \
+                 subsidy has\n\x20        halved to 0 BTC (halving every 150 \
+                 blocks), so pool coinbases\n\x20        pay nothing. For \
+                 visible rewards, reset the chain with --clean."
             );
         }
     }
     BtcNode {
         chain,
-        p2p_port: node_cfg().p2p_port,
+        p2p_port: P2P_PORT,
         regtest_addr,
     }
 }
@@ -733,13 +812,12 @@ fn start_tx_spam(secs: f64, chain: &str) {
     if secs <= 0.0 || chain != "regtest" {
         return;
     }
-    std::thread::spawn(move || loop {
-        if let Some(a) = btc(&["-rpcwallet=miner", "getnewaddress"]) {
-            let _ = btc(&["-rpcwallet=miner", "sendtoaddress", &a, "0.001"]);
-        }
-        std::thread::sleep(Duration::from_secs_f64(secs));
-    });
-    println!("mempool filler: self-sending 0.001 BTC every {secs}s");
+    // rbitcoin has no wallet RPC by design; self-sends need the in-tree
+    // regtest signer (RBITCOIN_PLAN.md Step 4). Disabled until then.
+    eprintln!(
+        "note: --tx-spam is off until the regtest signer lands \
+         (RBITCOIN_PLAN.md Step 4)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -768,16 +846,18 @@ fn start_gui() -> Option<String> {
         return None;
     }
     let qt_datadir = qt_datadir();
-    let cfg = node_cfg();
-    let qt_user = cfg.rpc_user.clone();
-    let qt_pass = cfg.rpc_password.clone();
+    // bitcoin-qt (unlike bitcoind -daemon) refuses a missing datadir.
+    if let Err(e) = std::fs::create_dir_all(&qt_datadir) {
+        eprintln!("warning: could not create Qt datadir {qt_datadir}: {e}");
+        return None;
+    }
     let cli_datadir = qt_datadir.clone();
     let cli = move |args: &[&str]| -> Option<String> {
         let mut a: Vec<String> = vec![
             "-regtest".to_string(),
             format!("-datadir={cli_datadir}"),
-            format!("-rpcuser={qt_user}"),
-            format!("-rpcpassword={qt_pass}"),
+            format!("-rpcuser={RPC_USER}"),
+            format!("-rpcpassword={RPC_PASSWORD}"),
             format!("-rpcport={QT_RPC_PORT}"),
         ];
         a.extend(args.iter().map(|s| s.to_string()));
@@ -827,9 +907,9 @@ fn start_gui() -> Option<String> {
                 "-server=1",
                 "-listen=1",
                 &format!("-datadir={qt_datadir}"),
-                &format!("-rpcuser={}", cfg.rpc_user),
-                &format!("-rpcpassword={}", cfg.rpc_password),
-                &format!("-fallbackfee={}", cfg.fallback_fee),
+                &format!("-rpcuser={RPC_USER}"),
+                &format!("-rpcpassword={RPC_PASSWORD}"),
+                &format!("-fallbackfee={FALLBACK_FEE}"),
                 &format!("-port={QT_P2P_PORT}"),
                 &format!("-rpcport={QT_RPC_PORT}"),
             ])
@@ -860,12 +940,12 @@ fn start_gui() -> Option<String> {
         std::thread::sleep(Duration::from_secs(1));
     }
     if cli(&["getblockchaininfo"]).is_none() {
-        eprintln!("warning: Qt node RPC did not come up; pool pays the main node's wallet.");
+        eprintln!("warning: Qt node RPC did not come up; pool pays the test-vector address.");
         return None;
     }
     // Peer the GUI node onto the main node's chain so the payout wallet
     // actually sees the pool's blocks.
-    let _ = cli(&["addnode", &format!("127.0.0.1:{}", cfg.p2p_port), "add"]);
+    let _ = cli(&["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
     if cli(&["createwallet", "miner"]).is_none() {
         let _ = cli(&["loadwallet", "miner"]);
     }
@@ -873,7 +953,7 @@ fn start_gui() -> Option<String> {
     match &addr {
         Some(a) => println!("Qt miner wallet loaded; pool payout address: {a}"),
         None => eprintln!(
-            "warning: could not get a Qt wallet address; pool pays the main node's wallet."
+            "warning: could not get a Qt wallet address; pool pays the test-vector address."
         ),
     }
     addr
@@ -1810,7 +1890,7 @@ fn main() {
         clean_regtest_state();
     }
 
-    let btc_node = ensure_bitcoind();
+    let btc_node = ensure_chain_node();
     start_tx_spam(args.tx_spam, &btc_node.chain);
     let qt_payout = if args.gui { start_gui() } else { None };
 
@@ -2032,7 +2112,7 @@ fn main() {
         Some(a) if from_qt => {
             println!("Pool pays the Qt node's miner wallet: {a}")
         }
-        Some(a) => println!("Pool pays regtest wallet: {a}"),
+        Some(a) => println!("Pool pays the test-vector address: {a}"),
         None => {}
     }
     let first_pool_api = nodes.first().map(|n| n.api);

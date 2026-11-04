@@ -38,46 +38,21 @@ struct Args {
     datadir: String,
 }
 
-/// Node RPC settings — hardcoded defaults (no conf file) so every checkout on
-/// every machine speaks to the node identically. `./bitcoin.toml` (or
-/// <crate>/bitcoin.toml) overrides individual values.
+/// Node RPC settings — hardcoded (no conf file) so every checkout on
+/// every machine speaks to the node identically.
 const RPC_USER: &str = "pleb";
 const RPC_PASSWORD: &str = "pleb";
 const RPC_PORT: u16 = 18443;
 
-/// Effective RPC settings: the const defaults with any bitcoin.toml overrides.
+/// Core RPC args shared by every bitcoin-cli call.
+/// NOTE: this example still shells out to bitcoin-cli and wallet RPC; it
+/// gets the regtest signer treatment in RBITCOIN_PLAN.md Step 4.
 fn rpc_args() -> Vec<String> {
-    let mut user = RPC_USER.to_string();
-    let mut pass = RPC_PASSWORD.to_string();
-    let mut port = RPC_PORT;
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for path in [
-        std::path::PathBuf::from("./bitcoin.toml"),
-        root.join("bitcoin.toml"),
-    ] {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        for line in text.lines() {
-            let line = line.split('#').next().unwrap_or("").trim();
-            let Some((k, v)) = line.split_once('=') else {
-                continue;
-            };
-            let v = v.trim().trim_matches('"');
-            match k.trim() {
-                "rpcuser" => user = v.to_string(),
-                "rpcpassword" => pass = v.to_string(),
-                "rpcport" => port = v.parse().unwrap_or(port),
-                _ => {}
-            }
-        }
-        break;
-    }
     vec![
         "-regtest".to_string(),
-        format!("-rpcuser={user}"),
-        format!("-rpcpassword={pass}"),
-        format!("-rpcport={port}"),
+        format!("-rpcuser={RPC_USER}"),
+        format!("-rpcpassword={RPC_PASSWORD}"),
+        format!("-rpcport={RPC_PORT}"),
     ]
 }
 
