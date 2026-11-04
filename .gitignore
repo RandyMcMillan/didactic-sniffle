@@ -4,14 +4,6 @@
 /data-wallet/
 /bin/
 
-# Pool runtime state lives under ipfs/ beside the vendored kubo tree:
-# per-node kubo repos, claim files, miner checkpoints/clocks/shares.
-/ipfs/.claims/
-/ipfs/dashboard/
-/ipfs/miner-*/
-/ipfs/pool-*/
-/ipfs/*.ckpt
-/ipfs/*.clock
-/ipfs/*.nonce
-/ipfs/*.shares
-/ipfs/*.pid
+# Pool runtime state: per-node kubo repos, claims, checkpoints, logs.
+# ./ipfs is the vendored kubo source tree and stays tracked.
+/.gnostr/

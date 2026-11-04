@@ -282,7 +282,10 @@ fn log_path() -> PathBuf {
     root().join("pool_server.log")
 }
 fn ipfs_home() -> PathBuf {
-    root().join("ipfs")
+    // Hidden runtime dir: per-node kubo repos, claims, checkpoints, logs.
+    // Kept out of ./ipfs, which is the vendored kubo source tree — --clean
+    // may wipe everything under ipfs_home() but must never touch source.
+    root().join(".gnostr/pool/.ipfs")
 }
 
 /// Cargo's target directory for builds run in `dir`. Resolved via

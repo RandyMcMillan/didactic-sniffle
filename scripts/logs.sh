@@ -3,4 +3,4 @@
 set -u
 cd "$(dirname "$0")/.."
 tail -f rbitcoin-node.log wallet-node.log qt-node.log pool_server.log \
-  ipfs/ipfs-nodes.log smoke-run.log 2>/dev/null
+  .gnostr/pool/.ipfs/ipfs-nodes.log smoke-run.log 2>/dev/null
