@@ -39,74 +39,74 @@ use std::time::Duration;
 struct Args {
     /// Boot a cluster of N pool nodes + 1 miner node (headless; add
     /// --dashboard to also serve the dashboard).
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=20))]
+    #[arg(long, help_heading = "Cluster", value_parser = clap::value_parser!(u32).range(1..=20))]
     pools: Option<u32>,
 
     /// Join a running mesh through this peer (multiaddr or bare peer ID).
-    #[arg(long)]
+    #[arg(long, help_heading = "Cluster")]
     connect: Option<String>,
 
     /// Limit the CPU miner to half-open nonce ranges: "example" or
     /// start-end,start-end,... (start < end <= 2^32-1).
-    #[arg(long)]
+    #[arg(long, help_heading = "Mining")]
     gaps: Option<String>,
 
     /// (cluster mode, needs --miners >= 2) run a mixed miner set: even
     /// positions hash the full 32-bit nonce range, odd positions hash only
     /// the --gaps ranges (defaulting to the 'example' preset).
-    #[arg(long)]
+    #[arg(long, help_heading = "Mining")]
     mixed: bool,
 
     /// Fixed delay between hash attempts: bare milliseconds, Nms, or
     /// (fractional) Ns — e.g. --delay 1s keeps the chain under the
     /// height-4950 subsidy cliff on long runs.
-    #[arg(long)]
+    #[arg(long, help_heading = "Mining")]
     delay: Option<String>,
 
     /// Declare N cooperating CPU miners in the mesh (nonce stride).
-    #[arg(long, default_value_t = 1)]
+    #[arg(long, help_heading = "Mining", default_value_t = 1)]
     miners: u32,
 
     /// Override the derived nonce_start partition.
-    #[arg(long)]
+    #[arg(long, help_heading = "Mining")]
     nonce_start: Option<u32>,
 
     /// (regtest) Self-send 0.001 BTC every SECS seconds (decimals allowed).
-    #[arg(long, default_value_t = 0.0)]
+    #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     tx_spam: f64,
 
     /// CPU usage cap (duty cycle, 1-100) for each CPU miner.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=100))]
+    #[arg(long, help_heading = "Mining", default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=100))]
     cpu_percent: u64,
 
     /// Also launch a Bitcoin Qt node wired into this regtest network.
-    #[arg(long)]
+    #[arg(long, help_heading = "Chain")]
     gui: bool,
 
     /// Join the broader IPFS network: default bootstrap peers + public DHT,
     /// and every node runs a discovery sidecar that re-provides the pool's
     /// rendezvous CID and connects out to the other providers.
-    #[arg(long)]
+    #[arg(long, help_heading = "Cluster")]
     public: bool,
 
     /// (regtest only) Full reset before boot: stop the chain node, pool
     /// server, miners and IPFS daemons, then wipe the regtest chain +
     /// wallets, the mesh repos (peer IDs change!), TP chains and logs.
-    #[arg(long)]
+    #[arg(long, help_heading = "Lifecycle")]
     clean: bool,
 
     /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default —
     /// runs are headless, terminal logging only). POOL_DASHBOARD=0 forces
     /// it off even with the flag.
-    #[arg(long)]
+    #[arg(long, help_heading = "Cluster")]
     dashboard: bool,
 
     /// Mesh node only, do not mine.
-    #[arg(long)]
+    #[arg(long, help_heading = "Lifecycle")]
     no_mine: bool,
 
     /// Bitcoin node datadir (created if missing).
-    #[arg(long, default_value = "./data")]
+    #[arg(long, help_heading = "Chain", default_value = "./data")]
     datadir: PathBuf,
 }
 
