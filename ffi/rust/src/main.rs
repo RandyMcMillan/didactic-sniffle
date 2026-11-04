@@ -241,6 +241,11 @@ const FALLBACK_FEE: &str = "0.00001";
 /// RPC_PORT), so both can be up at once.
 const QT_RPC_PORT: u16 = 18543;
 const QT_P2P_PORT: u16 = 18445;
+/// Headless wallet sidecar: the in-tree Core bitcoind from `make core`,
+/// holding the test-vector HD wallet so fill_mempool / --tx-spam can sign.
+/// Its own datadir and ports, so it runs next to rbitcoin (chain) and Qt.
+const WALLET_RPC_PORT: u16 = 18643;
+const WALLET_P2P_PORT: u16 = 18646;
 
 /// SV2 Template Provider listen address served by the rbitcoin node;
 /// pleblottery's committed config.toml already points here.
@@ -252,6 +257,14 @@ const SV2_TP_ADDR: &str = "127.0.0.1:8442";
 /// pinned by its unit test. Public keys; never real funds.
 const REGTEST_PAYOUT_ADDR: &str =
     "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
+
+/// BIP39 test-vector HD account key at m/44'/1'/0' — the demo wallet that
+/// owns the regtest bootstrap coinbases. Same key material as
+/// examples/fill_mempool.rs and pleblottery; never real funds. NOTE:
+/// pleblottery's BIP32_ROOT_XPRV does NOT derive this account (its
+/// tprv8hJX… root maps elsewhere); the account-level key is authoritative —
+/// pinned by FIRST_RECEIVE_PUBKEY / FIRST_LEGACY_ADDRESS.
+const HD_ACCOUNT_XPRV: &str = "tprv8g1nJcBzrQy3NKfYUhU23uQ1fGptLiiTzrpnVCmz88NEMsjoVxFyBK6fwC89TQFrXGK18YAJKgKSdippujScJUNBZgtJR1T7Xh9grNZa8F2";
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -333,12 +346,24 @@ fn run(cmd: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-/// JSON-RPC against the main chain node (rbitcoin-node). Speaks Core's HTTP
-/// Basic shape, which the node accepts via --rpc-cookie-file. Args follow
+/// JSON-RPC against the main chain node (rbitcoin-node).
+fn btc(args: &[&str]) -> Option<String> {
+    rpc(RPC_PORT, None, args)
+}
+
+/// JSON-RPC against the wallet sidecar: node-level calls with None, wallet
+/// calls with Some(name) (bitcoin-cli's -rpcwallet maps to the
+/// /wallet/<name> URL prefix).
+fn wbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
+    rpc(WALLET_RPC_PORT, wallet, args)
+}
+
+/// JSON-RPC against a Core-shaped node on `port`. Speaks Core's HTTP Basic
+/// shape, which rbitcoin accepts via --rpc-cookie-file. Args follow
 /// bitcoin-cli conventions: each param is parsed as JSON when possible
 /// ("101", "true"), otherwise passed as a string. Returns the unwrapped
 /// `result` (strings unquoted), like bitcoin-cli's stdout.
-fn btc(args: &[&str]) -> Option<String> {
+fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
     let params: Vec<serde_json::Value> = args[1..]
         .iter()
         .map(|a| {
@@ -353,7 +378,11 @@ fn btc(args: &[&str]) -> Option<String> {
         "params": params,
     });
     let userpass = format!("{RPC_USER}:{RPC_PASSWORD}");
-    let url = format!("http://127.0.0.1:{RPC_PORT}/");
+    let path = match wallet {
+        Some(w) => format!("/wallet/{w}"),
+        None => "/".to_string(),
+    };
+    let url = format!("http://127.0.0.1:{port}{path}");
     let out = run(
         "curl",
         &[
@@ -492,6 +521,21 @@ fn clean_regtest_state() {
     // A stale GUI node holds its datadir lock and blocks the next --gui.
     let qt_pat = format!("bitcoin-qt.*-datadir={}", qt_datadir());
     let _ = Command::new("pkill").args(["-f", &qt_pat]).status();
+    // The wallet sidecar (in-tree bitcoind) likewise holds ./data-wallet;
+    // its argv carries the canonical datadir path. Wait for it to actually
+    // die — a slow exit would still hold the RPC port when the fresh
+    // sidecar starts below, and our RPCs would hit the stale process.
+    let wallet_dir = wallet_data_dir();
+    let wallet_pat = wallet_dir.to_string_lossy().to_string();
+    let _ = Command::new("pkill").args(["-f", &wallet_pat]).status();
+    let wallet_gone =
+        || run("pgrep", &["-f", &wallet_pat]).is_none_or(|p| p.is_empty());
+    for _ in 0..15 {
+        if wallet_gone() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
     // IPFS daemons recorded in pidfiles are ours by definition; --clean
     // kills them regardless of whether their owning run is still alive.
     if let Ok(rd) = std::fs::read_dir(ipfs_home()) {
@@ -571,6 +615,7 @@ fn clean_regtest_state() {
     // regtest/blocks+chainstate split); the cookie and SV2 key inside are
     // regenerated at the next boot.
     let _ = std::fs::remove_dir_all(datadir());
+    let _ = std::fs::remove_dir_all(wallet_datadir());
     let _ = std::fs::remove_dir_all(ipfs_home());
     // TP side chains live in template-provider/.bitcoin-<port>.
     let tp_dir = root().join("pleblottery/template-provider");
@@ -585,6 +630,7 @@ fn clean_regtest_state() {
     let _ = std::fs::remove_file(log_path());
     let _ = std::fs::remove_file(root().join("qt-node.log"));
     let _ = std::fs::remove_file(root().join("rbitcoin-node.log"));
+    let _ = std::fs::remove_file(root().join("wallet-node.log"));
     println!("--clean: wiped regtest chain, mesh repos, TP chains and logs.");
 }
 
@@ -754,6 +800,204 @@ fn ensure_chain_node() -> BtcNode {
 }
 
 // ---------------------------------------------------------------------------
+// Wallet sidecar: in-tree Core bitcoind holding the test-vector HD wallet
+// ---------------------------------------------------------------------------
+
+/// The sidecar's datadir (its own, so it can run next to the chain node and
+/// a --gui Qt). Local to the checkout by default, like ./data.
+fn wallet_datadir() -> String {
+    std::env::var("BITCOIN_WALLET_DATADIR")
+        .unwrap_or_else(|_| "./data-wallet".to_string())
+}
+
+/// Canonical absolute spelling (created if missing), so argv and pgrep
+/// patterns agree on one path.
+fn wallet_data_dir() -> PathBuf {
+    let p = PathBuf::from(wallet_datadir());
+    let _ = std::fs::create_dir_all(&p);
+    std::fs::canonicalize(&p).unwrap_or(p)
+}
+
+/// A Bitcoin Core binary: BITCOIND_BIN / BITCOIN_CLI_BIN wins, then the
+/// in-tree submodule build (`make core`), then PATH.
+fn core_bin(name: &str) -> Option<String> {
+    let env_key = match name {
+        "bitcoind" => "BITCOIND_BIN",
+        "bitcoin-cli" => "BITCOIN_CLI_BIN",
+        _ => "",
+    };
+    if let Ok(p) = std::env::var(env_key) {
+        if !p.is_empty() && Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    let local =
+        root().join(format!("rbitcoin/third_party/bitcoin/build/bin/{name}"));
+    if local.exists() {
+        return Some(local.to_string_lossy().to_string());
+    }
+    run("which", &[name])
+}
+
+/// Start (or attach to) the wallet sidecar and make sure the demo HD wallet
+/// `miner-hd` exists with the test-vector descriptors imported, so it owns
+/// the bootstrap and pool coinbases. Returns true when the wallet RPC is
+/// usable. No-op (false) on non-regtest chains.
+fn start_wallet_sidecar(chain: &str) -> bool {
+    if chain != "regtest" {
+        return false;
+    }
+    if wbtc(None, &["getblockchaininfo"]).is_none() {
+        let Some(bin) = core_bin("bitcoind") else {
+            eprintln!(
+                "note: bitcoind not found (run `make core`) — wallet sidecar \
+                 off; fill_mempool and --tx-spam need it."
+            );
+            return false;
+        };
+        let data = wallet_data_dir();
+        let logf = match std::fs::File::create(root().join("wallet-node.log"))
+        {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("warning: could not create wallet-node.log: {e}");
+                return false;
+            }
+        };
+        // Like rbitcoin-node, the sidecar stays our child and dies with us.
+        // It only ever peers with the chain node (addnode) and never mines.
+        let child = Command::new(&bin)
+            .args([
+                "-regtest",
+                "-server=1",
+                "-listen=0",
+                &format!("-datadir={}", data.display()),
+                &format!("-rpcuser={RPC_USER}"),
+                &format!("-rpcpassword={RPC_PASSWORD}"),
+                &format!("-fallbackfee={FALLBACK_FEE}"),
+                &format!("-port={WALLET_P2P_PORT}"),
+                &format!("-rpcport={WALLET_RPC_PORT}"),
+                &format!("-addnode=127.0.0.1:{P2P_PORT}"),
+            ])
+            .stdout(logf.try_clone().expect("clone log fd"))
+            .stderr(logf)
+            .spawn();
+        match child {
+            Ok(c) => {
+                track(&c);
+                println!(
+                    "wallet sidecar launching: {bin}\n  datadir: {} (rpc \
+                     127.0.0.1:{WALLET_RPC_PORT}, peered to the chain node)",
+                    data.display()
+                );
+            }
+            Err(e) => {
+                eprintln!("warning: could not launch wallet sidecar: {e}");
+                return false;
+            }
+        }
+        for _ in 0..30 {
+            if wbtc(None, &["getblockchaininfo"]).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if wbtc(None, &["getblockchaininfo"]).is_none() {
+        eprintln!(
+            "warning: wallet sidecar RPC did not come up on :{WALLET_RPC_PORT}"
+        );
+        return false;
+    }
+    // Attached or freshly started: make sure it peers with the chain node.
+    let _ = wbtc(None, &["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
+    ensure_hd_wallet()
+}
+
+/// Create/load `miner-hd` on the sidecar and make sure it owns the demo
+/// payout key: import the test-vector BIP44 receive/change chains (legacy
+/// pkh + bech32 wpkh) when it does not. Fresh imports rescan from 0, so the
+/// wallet picks up every bootstrap and pool coinbase paying
+/// REGTEST_PAYOUT_ADDR.
+fn ensure_hd_wallet() -> bool {
+    const WALLET: &str = "miner-hd";
+    let loaded = wbtc(Some(WALLET), &["getwalletinfo"]).is_some()
+        || wbtc(None, &["loadwallet", WALLET]).is_some()
+        || wbtc(
+            None,
+            // blank=true: no random seed descriptors, only what we import.
+            &[
+                "createwallet",
+                WALLET,
+                "false",
+                "true",
+                "",
+                "false",
+                "true",
+                "true",
+            ],
+        )
+        .is_some();
+    if !loaded {
+        eprintln!("warning: could not create/load sidecar wallet '{WALLET}'");
+        return false;
+    }
+    if owns_payout_addr(WALLET) {
+        return true;
+    }
+    let bodies = [
+        format!("pkh({HD_ACCOUNT_XPRV}/0/*)"),
+        format!("pkh({HD_ACCOUNT_XPRV}/1/*)"),
+        format!("wpkh({HD_ACCOUNT_XPRV}/0/*)"),
+        format!("wpkh({HD_ACCOUNT_XPRV}/1/*)"),
+    ];
+    let mut descs = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let desc = wbtc(None, &["getdescriptorinfo", body]).and_then(|out| {
+            let v = serde_json::from_str::<serde_json::Value>(&out).ok()?;
+            // Core v32 getdescriptorinfo strips private keys from its
+            // `descriptor` field; keep our tprv body and take only the
+            // checksum.
+            let c = v["checksum"].as_str()?;
+            Some(format!("{body}#{c}"))
+        });
+        let Some(d) = desc else {
+            eprintln!("warning: getdescriptorinfo failed on the sidecar");
+            return false;
+        };
+        descs.push(serde_json::json!({
+            "desc": d, "timestamp": 0, "active": true,
+            "internal": i % 2 == 1, "range": [0, 999],
+        }));
+    }
+    let payload = serde_json::Value::Array(descs).to_string();
+    if wbtc(Some(WALLET), &["importdescriptors", &payload]).is_none() {
+        eprintln!("warning: importdescriptors failed on the sidecar");
+        return false;
+    }
+    // importdescriptors reports per-item failures inside a successful call;
+    // the real contract is that the wallet ends up owning the payout key.
+    if !owns_payout_addr(WALLET) {
+        eprintln!("warning: descriptor import did not take on the sidecar");
+        return false;
+    }
+    println!(
+        "sidecar wallet '{WALLET}': test-vector HD descriptors imported \
+         (rescanning from 0)"
+    );
+    true
+}
+
+/// Does the sidecar wallet own REGTEST_PAYOUT_ADDR (i.e. the test-vector
+/// descriptors are imported)?
+fn owns_payout_addr(wallet: &str) -> bool {
+    wbtc(Some(wallet), &["getaddressinfo", REGTEST_PAYOUT_ADDR])
+        .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
+        .and_then(|v| v["ismine"].as_bool())
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
 // --tx-spam mempool filler (regtest only)
 // ---------------------------------------------------------------------------
 
@@ -761,12 +1005,28 @@ fn start_tx_spam(secs: f64, chain: &str) {
     if secs <= 0.0 || chain != "regtest" {
         return;
     }
-    // rbitcoin has no wallet RPC by design; self-sends need the in-tree
-    // regtest signer (RBITCOIN_PLAN.md Step 4). Disabled until then.
-    eprintln!(
-        "note: --tx-spam is off until the regtest signer lands \
-         (RBITCOIN_PLAN.md Step 4)"
-    );
+    // rbitcoin has no wallet RPC by design; self-sends sign through the
+    // wallet sidecar's 'miner-hd' (the bootstrap coinbases it owns).
+    if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
+        eprintln!(
+            "note: --tx-spam needs the wallet sidecar (unavailable) — off"
+        );
+        return;
+    }
+    println!("--tx-spam: self-sending 0.001 BTC every {secs}s from 'miner-hd'");
+    std::thread::spawn(move || loop {
+        let addr = wbtc(Some("miner-hd"), &["getnewaddress"]);
+        // sendtoaddress address amount "" "" subtractfeefromamount=true
+        let _sent = addr.and_then(|a| {
+            wbtc(
+                Some("miner-hd"),
+                &["sendtoaddress", &a, "0.001", "", "", "true"],
+            )
+        });
+        // Failures (e.g. the 25-unconfirmed-descendant limit) just skip one
+        // interval; the pool mines several regtest blocks per second.
+        std::thread::sleep(Duration::from_secs_f64(secs));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -781,16 +1041,22 @@ fn qt_datadir() -> String {
 }
 
 fn start_gui() -> Option<String> {
-    // BITCOIN_QT_BIN wins; otherwise whatever `which` finds on PATH.
+    // BITCOIN_QT_BIN wins; then the in-tree build (`make install-gui`);
+    // otherwise whatever `which` finds on PATH.
     let qt_bin = std::env::var("BITCOIN_QT_BIN")
         .ok()
         .filter(|p| !p.is_empty())
+        .or_else(|| {
+            let local = root().join("bin/bitcoin-qt");
+            local.exists().then(|| local.to_string_lossy().to_string())
+        })
         .or_else(|| run("which", &["bitcoin-qt"]))
         .unwrap_or_default();
     if qt_bin.is_empty() || !Path::new(&qt_bin).exists() {
-        eprintln!("warning: bitcoin-qt not found on PATH");
+        eprintln!("warning: bitcoin-qt not found (PATH or in-tree bundle)");
         eprintln!(
-            "         set BITCOIN_QT_BIN to your build's bitcoin-qt path."
+            "         run `make install-gui` or set BITCOIN_QT_BIN to a \
+             bitcoin-qt path."
         );
         return None;
     }
@@ -1886,6 +2152,7 @@ fn main() {
     }
 
     let btc_node = ensure_chain_node();
+    let _wallet_ok = start_wallet_sidecar(&btc_node.chain);
     start_tx_spam(args.tx_spam, &btc_node.chain);
     let qt_payout = if args.gui { start_gui() } else { None };
 

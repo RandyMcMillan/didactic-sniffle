@@ -4,9 +4,10 @@
 //! (subtractfeefromamount), so the loop never dies on a fee shortfall — the
 //! outputs just shrink as the balance drains.
 //!
-//! Talks to the node through `bitcoin-cli` (no extra dependencies); expects
-//! the node/wallet layout created by the gnostr-pool orchestrator
-//! (`src/main.rs` in this crate).
+//! Talks to the wallet sidecar through `bitcoin-cli` (no extra
+//! dependencies); expects the node/wallet layout created by the gnostr-pool
+//! orchestrator (`src/main.rs` in this crate): rbitcoin owns the chain, the
+//! in-tree Core bitcoind (RPC 18643) holds the 'miner-hd' HD wallet.
 //!
 //!   cargo run --example fill_mempool
 //!   cargo run --example fill_mempool -- --sleep 0.2 --max 0.01
@@ -33,26 +34,48 @@ struct Args {
     /// Wallet to spend from.
     #[arg(long, default_value = "miner-hd")]
     wallet: String,
+    /// Wallet node RPC port: the orchestrator's sidecar by default (18543
+    /// reaches a --gui Qt node instead).
+    #[arg(long, default_value_t = DEFAULT_RPC_PORT)]
+    rpcport: u16,
     /// Node datadir (created if missing).
-    #[arg(long, default_value = "./data")]
+    #[arg(long, default_value = "./data-wallet")]
     datadir: String,
 }
 
 /// Node RPC settings — hardcoded (no conf file) so every checkout on
-/// every machine speaks to the node identically.
+/// every machine speaks to the node identically. The port defaults to the
+/// orchestrator's wallet sidecar (the in-tree Core bitcoind); the chain
+/// node itself (rbitcoin, 18443) has no wallet RPC by design.
 const RPC_USER: &str = "pleb";
 const RPC_PASSWORD: &str = "pleb";
-const RPC_PORT: u16 = 18443;
+const DEFAULT_RPC_PORT: u16 = 18643;
+
+/// bitcoin-cli from the in-tree Core build (`make core`) when present,
+/// else whatever PATH finds. BITCOIN_CLI_BIN overrides both.
+fn bitcoin_cli() -> String {
+    if let Ok(p) = std::env::var("BITCOIN_CLI_BIN") {
+        if !p.is_empty() {
+            return p;
+        }
+    }
+    let local = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/rbitcoin/third_party/bitcoin/build/bin/bitcoin-cli"
+    );
+    if std::path::Path::new(local).exists() {
+        return local.to_string();
+    }
+    "bitcoin-cli".to_string()
+}
 
 /// Core RPC args shared by every bitcoin-cli call.
-/// NOTE: this example still shells out to bitcoin-cli and wallet RPC; it
-/// gets the regtest signer treatment in RBITCOIN_PLAN.md Step 4.
-fn rpc_args() -> Vec<String> {
+fn rpc_args(port: u16) -> Vec<String> {
     vec![
         "-regtest".to_string(),
         format!("-rpcuser={RPC_USER}"),
         format!("-rpcpassword={RPC_PASSWORD}"),
-        format!("-rpcport={RPC_PORT}"),
+        format!("-rpcport={port}"),
     ]
 }
 
@@ -62,9 +85,9 @@ struct Cli {
 }
 
 impl Cli {
-    fn new(datadir: &str, wallet: &str) -> Self {
-        let mut base = vec!["bitcoin-cli".to_string()];
-        base.extend(rpc_args());
+    fn new(datadir: &str, wallet: &str, port: u16) -> Self {
+        let mut base = vec![bitcoin_cli()];
+        base.extend(rpc_args(port));
         base.push(format!("-datadir={datadir}"));
         let mut wallet_args = base.clone();
         wallet_args.push(format!("-rpcwallet={wallet}"));
@@ -122,18 +145,78 @@ impl Cli {
 /// xorshift64 seeded from the clock — demo-grade randomness, no rand crate.
 struct Rng(u64);
 
-// The deterministic demo wallet the orchestrator bootstraps (well-known
-// BIP39 test mnemonic, BIP44 account m/44'/1'/0'). Demo/test only — never
-// real funds. Kept identical to the gnostr-pool orchestrator (src/main.rs)
-// so every run on every machine pays the same keys.
-const HD_ROOT_XPRV: &str = "tprv8hJX9z3mbffPbh5VZC3GpSP7sDdY7c7NDP4UbPVzph1wbPMMzPxaDbqGF8WxszWdyJFGGamtL4ZFJmcNcw9BiKz7igFuDzh2RM41u5prwUq";
+// The deterministic demo wallet the orchestrator bootstraps (pleblottery's
+// BIP39 "abandon…art" test mnemonic, BIP44 account m/44'/1'/0'). Demo/test
+// only — never real funds. NOTE: pleblottery's BIP32_ROOT_XPRV does NOT
+// derive this account; the account-level key below (its BIP44_ACCOUNT_XPRV)
+// is authoritative — pinned by FIRST_RECEIVE_PUBKEY / FIRST_LEGACY_ADDRESS.
+// Kept identical to the gnostr-pool orchestrator (src/main.rs) so every run
+// on every machine pays the same keys.
+const HD_ACCOUNT_XPRV: &str = "tprv8g1nJcBzrQy3NKfYUhU23uQ1fGptLiiTzrpnVCmz88NEMsjoVxFyBK6fwC89TQFrXGK18YAJKgKSdippujScJUNBZgtJR1T7Xh9grNZa8F2";
 
-/// Resolve a descriptor's checksum through the node.
+/// First receive address of that wallet (m/44'/1'/0'/0/0) — the pool's
+/// payout and bootstrap target. Used to detect whether the descriptors are
+/// actually imported. Kept identical to src/main.rs.
+const REGTEST_PAYOUT_ADDR: &str =
+    "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
+
+/// Resolve a descriptor's checksum through the node. Core v32's
+/// getdescriptorinfo strips private keys from its `descriptor` field, so
+/// keep our tprv body and take only the checksum.
 fn hd_desc(cli: &Cli, body: &str) -> Option<String> {
     let out = cli.run(false, &["getdescriptorinfo", body]).ok()?;
-    serde_json::from_str::<serde_json::Value>(&out).ok()?["descriptor"]
-        .as_str()
-        .map(String::from)
+    let c = serde_json::from_str::<serde_json::Value>(&out).ok()?["checksum"]
+        .as_str()?
+        .to_string();
+    Some(format!("{body}#{c}"))
+}
+
+/// Import the BIP44 receive/change chains (legacy pkh + bech32 wpkh) with a
+/// from-0 rescan. importdescriptors reports per-item failures inside an
+/// otherwise successful call, so check each item.
+fn import_hd_descriptors(cli: &Cli) -> Result<(), String> {
+    let bodies = [
+        format!("pkh({HD_ACCOUNT_XPRV}/0/*)"),
+        format!("pkh({HD_ACCOUNT_XPRV}/1/*)"),
+        format!("wpkh({HD_ACCOUNT_XPRV}/0/*)"),
+        format!("wpkh({HD_ACCOUNT_XPRV}/1/*)"),
+    ];
+    let mut descs = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let d = hd_desc(cli, body).ok_or("getdescriptorinfo failed")?;
+        descs.push(serde_json::json!({
+            "desc": d, "timestamp": 0, "active": true,
+            "internal": i % 2 == 1, "range": [0, 999],
+        }));
+    }
+    let payload = serde_json::to_string(&descs).map_err(|e| e.to_string())?;
+    let out = cli
+        .run(true, &["importdescriptors", &payload])
+        .map_err(|e| format!("importdescriptors: {e}"))?;
+    let ok = serde_json::from_str::<serde_json::Value>(&out)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .is_some_and(|items| {
+            items.iter().all(|i| {
+                i["success"].as_bool().unwrap_or(false)
+                    || i["error"]["message"]
+                        .as_str()
+                        .is_some_and(|m| m.contains("already exist"))
+            })
+        });
+    if !ok {
+        return Err(format!("importdescriptors rejected: {out}"));
+    }
+    Ok(())
+}
+
+/// Does the wallet own the demo payout key (i.e. our descriptors imported)?
+fn owns_payout_addr(cli: &Cli) -> bool {
+    cli.run(true, &["getaddressinfo", REGTEST_PAYOUT_ADDR])
+        .ok()
+        .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
+        .and_then(|v| v["ismine"].as_bool())
+        .unwrap_or(false)
 }
 
 /// Make sure the spend wallet exists, is loaded and funded — after a --clean
@@ -156,15 +239,15 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
                 "wallet '{wallet}' not available and the chain is '{chain}' — wallets are auto-created on regtest only"
             ));
         }
-        // Fresh regtest wallet: create with descriptors, import the BIP44
-        // receive/change chains (legacy pkh + bech32 wpkh), rescanning from 0.
+        // Fresh regtest wallet: create blank (no random seed descriptors —
+        // only what we import below).
         cli.run(
             false,
             &[
                 "createwallet",
                 wallet,
                 "false",
-                "false",
+                "true",
                 "",
                 "false",
                 "true",
@@ -172,33 +255,40 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
             ],
         )
         .map_err(|e| format!("createwallet: {e}"))?;
-        let bodies = [
-            format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
-            format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
-            format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
-            format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
-        ];
-        let mut descs = Vec::new();
-        for (i, body) in bodies.iter().enumerate() {
-            let d = hd_desc(cli, body).ok_or("getdescriptorinfo failed")?;
-            descs.push(serde_json::json!({
-                "desc": d, "timestamp": 0, "active": true,
-                "internal": i % 2 == 1, "range": [0, 999],
-            }));
+    }
+    // Make sure the wallet owns the demo payout key — wallets created before
+    // the descriptor import worked (or handed down from older runs) do not.
+    if !owns_payout_addr(cli) {
+        import_hd_descriptors(cli)?;
+        if !owns_payout_addr(cli) {
+            return Err(
+                "descriptor import did not take (wallet cannot see the payout key)"
+                    .to_string(),
+            );
         }
-        let payload =
-            serde_json::to_string(&descs).map_err(|e| e.to_string())?;
-        cli.run(true, &["importdescriptors", &payload])
-            .map_err(|e| format!("importdescriptors: {e}"))?;
     }
     // Fund the wallet when the chain is fresh (coinbases need 100 blocks to
-    // mature, so 101 blocks minimum).
+    // mature, so 101 blocks minimum). The sidecar is normally peered to the
+    // chain node: a low height then means "still syncing", and mining here
+    // would fork the demo chain — only a peerless (standalone) node may
+    // mine.
+    let peers: u64 = cli
+        .run(false, &["getconnectioncount"])
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(0);
     let height: u64 = cli
         .run(false, &["getblockcount"])
         .ok()
         .and_then(|h| h.parse().ok())
         .unwrap_or(0);
     if height < 101 {
+        if peers > 0 {
+            return Err(format!(
+                "wallet node is at height {height}, still syncing from the \
+                 chain node — retry in a few seconds"
+            ));
+        }
         let addr = cli
             .run(true, &["getnewaddress", "", "bech32"])
             .map_err(|e| format!("getnewaddress: {e}"))?;
@@ -213,8 +303,12 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
         match fund_from_donor(cli, wallet) {
             Ok(()) => {}
             Err(e) => {
-                // No donor funds — on regtest the filler can fund itself by
-                // mining, as long as the subsidy has not halved away.
+                if peers > 0 {
+                    return Err(e);
+                }
+                // Standalone node, no donor funds — the filler can fund
+                // itself by mining, as long as the subsidy has not halved
+                // away.
                 eprintln!("note: {e}");
                 eprintln!("mining blocks to '{wallet}' instead...");
                 let addr = cli
@@ -294,7 +388,7 @@ fn fmt_btc(v: f64) -> String {
 fn main() {
     let args = Args::parse();
     let _ = std::fs::create_dir_all(&args.datadir);
-    let cli = Cli::new(&args.datadir, &args.wallet);
+    let cli = Cli::new(&args.datadir, &args.wallet, args.rpcport);
 
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
