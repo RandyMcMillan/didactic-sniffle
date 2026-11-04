@@ -2,4 +2,4 @@ ipfs/*
 *.log
 data-qt/
 data-wallet/
-Bitcoin-Qt.app/
+bin/
