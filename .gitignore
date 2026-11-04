@@ -1,5 +1,6 @@
 ipfs/*
 *.log
+data/
 data-qt/
 data-wallet/
 bin/

@@ -186,7 +186,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Instantiate the template provider pointing at local bitcoind.
     // Defaults match the hardcoded node settings in the gnostr-pool
-    // orchestrator (ffi/rust/src/main.rs)
+    // orchestrator (src/main.rs)
     // (regtest, RPC 18443, pleb/pleb);
     // override for other networks with PLEBLOTTERY_BITCOIN_RPC_URL /
     // PLEBLOTTERY_BITCOIN_RPC_USER / PLEBLOTTERY_BITCOIN_RPC_PASS.

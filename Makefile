@@ -1,4 +1,4 @@
-# ffi/rust/Makefile — build helpers for the gnostr-pool demo stack.
+# Makefile — build helpers for the gnostr-pool demo stack.
 #
 # core:        build bitcoind + bitcoin-cli from the pinned Bitcoin Core
 #              submodule (rbitcoin/third_party/bitcoin @ v32.1) — the wallet
@@ -34,6 +34,8 @@ all: rbitcoin core
 # of src/ plus cmake/).
 core-checkout:
 	@test -e $(CORE_DIR)/.git || git submodule update --init $(CORE_DIR)
+	@git -C $(CORE_DIR) cat-file -e $(CORE_PIN) 2>/dev/null \
+		|| git -C $(CORE_DIR) fetch --depth 1 origin tag v32.1
 	@git -C $(CORE_DIR) checkout -q $(CORE_PIN)
 	@git -C $(CORE_DIR) sparse-checkout add src cmake 2>/dev/null \
 		|| git -C $(CORE_DIR) sparse-checkout disable

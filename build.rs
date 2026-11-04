@@ -7,7 +7,7 @@ fn main() {
     let manifest_dir = PathBuf::from(
         env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"),
     );
-    let ffi_dir = manifest_dir.join("..");
+    let ffi_dir = manifest_dir.join("./ipfs/ffi");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let target = env::var("TARGET").expect("TARGET not set");
     let host = env::var("HOST").expect("HOST not set");
@@ -30,7 +30,7 @@ fn main() {
             "kubo-ffi build script does not support cross-compilation \
              for this target/host pair. TARGET ({}) != HOST ({}). \
              To cross-compile, set up a C cross-toolchain and \
-             manually compile go/ffi/ with CGO_ENABLED=1.",
+             manually compile ipfs/ffi/ with CGO_ENABLED=1.",
             target, host
         );
     }
