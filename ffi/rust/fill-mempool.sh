@@ -15,15 +15,16 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-CONF="$ROOT/bitcoin.conf"
 DATADIR="$ROOT/data"
 WALLET="${WALLET:-miner-hd}"
 SLEEP="${1:-0}"
 MIN_AMT="${MIN_AMT:-0.00001}"
 MAX_AMT="${MAX_AMT:-0.005}"
 
-CLI=(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$WALLET")
-NODE=(bitcoin-cli -conf="$CONF" -datadir="$DATADIR")
+# Node RPC settings hardcoded (no conf file) — same values as
+# run-bitcoin-miner.sh so every tool speaks to the node identically.
+CLI=(bitcoin-cli -regtest -datadir="$DATADIR" -rpcuser=pleb -rpcpassword=pleb -rpcport=18443 -rpcwallet="$WALLET")
+NODE=(bitcoin-cli -regtest -datadir="$DATADIR" -rpcuser=pleb -rpcpassword=pleb -rpcport=18443)
 
 trap 'echo; echo "stopped by Ctrl+C after $n send(s)."; exit 0' INT
 

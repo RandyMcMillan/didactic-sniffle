@@ -185,7 +185,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // 4. Instantiate the template provider pointing at local bitcoind.
-    // Defaults match ffi/rust/bitcoin.conf (regtest, RPC 18443, pleb/pleb);
+    // Defaults match the hardcoded node settings in run-bitcoin-miner.sh
+    // (regtest, RPC 18443, pleb/pleb);
     // override for other networks with PLEBLOTTERY_BITCOIN_RPC_URL /
     // PLEBLOTTERY_BITCOIN_RPC_USER / PLEBLOTTERY_BITCOIN_RPC_PASS.
     let provider = BitcoindTemplateProvider::new(
