@@ -1,14 +1,10 @@
-//! Minimal FFI probe: version, repo init, node start, API bind.
 fn main() {
-    println!("version: {}", gnostr_pool::version());
-    let dir = std::env::temp_dir()
-        .join(format!("ffi-probe-{}", std::process::id()));
-    let p = dir.to_string_lossy().to_string();
-    println!("init_repo({p}): {:?}", gnostr_pool::init_repo(&p));
+    let p = std::env::args().nth(1).unwrap();
+    eprintln!("starting node on {p}");
     match gnostr_pool::Node::start(&p, true) {
         Ok(n) => {
             println!("node up, peer {:?}", n.peer_id());
-            println!("api: {:?}", n.start_api("/ip4/127.0.0.1/tcp/5199"));
+            println!("api: {:?}", n.start_api("/ip4/127.0.0.1/tcp/5198"));
             n.stop();
             println!("stopped cleanly");
         }

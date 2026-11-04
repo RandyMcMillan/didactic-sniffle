@@ -1,6 +1,6 @@
 [package]
 name = "gnostr-pool"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Safe Rust bindings to the Kubo C FFI layer"
 license = "MIT OR Apache-2.0"
@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 # Orchestrator binary (src/main.rs): CLI parsing, JSON for RPC/payloads,
 # signal + process control.
 clap = { version = "4", features = ["derive"] }
+log = "0.4"
 serde_json = "1"
 ctrlc = "3"
 libc = "0.2"
