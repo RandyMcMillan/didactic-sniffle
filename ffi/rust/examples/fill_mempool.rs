@@ -5,7 +5,7 @@
 //! outputs just shrink as the balance drains.
 //!
 //! Talks to the node through `bitcoin-cli` (no extra dependencies); expects
-//! the node/wallet layout created by run-bitcoin-miner.sh.
+//! the node/wallet layout created by the run-bitcoin-miner example.
 //!
 //!   cargo run --example fill_mempool
 //!   cargo run --example fill_mempool -- --sleep 0.2 --max 0.01
@@ -32,13 +32,16 @@ struct Args {
     /// Wallet to spend from.
     #[arg(long, default_value = "miner-hd")]
     wallet: String,
-    /// Path to bitcoin.conf (defaults to ../bitcoin.conf next to this crate).
-    #[arg(long)]
-    conf: Option<String>,
-    /// Node datadir (defaults to ../data next to this crate).
-    #[arg(long)]
-    datadir: Option<String>,
+    /// Node datadir (created if missing).
+    #[arg(long, default_value = "./data")]
+    datadir: String,
 }
+
+/// Node RPC settings — hardcoded (no conf file) so every checkout on every
+/// machine speaks to the node identically; the chain and auth never drift.
+const RPC_USER: &str = "pleb";
+const RPC_PASSWORD: &str = "pleb";
+const RPC_PORT: u16 = 18443;
 
 struct Cli {
     base: Vec<String>,
@@ -46,11 +49,14 @@ struct Cli {
 }
 
 impl Cli {
-    fn new(conf: &str, datadir: &str, wallet: &str) -> Self {
+    fn new(datadir: &str, wallet: &str) -> Self {
         let base = vec![
             "bitcoin-cli".to_string(),
-            format!("-conf={conf}"),
+            "-regtest".to_string(),
             format!("-datadir={datadir}"),
+            format!("-rpcuser={RPC_USER}"),
+            format!("-rpcpassword={RPC_PASSWORD}"),
+            format!("-rpcport={RPC_PORT}"),
         ];
         let mut wallet_args = base.clone();
         wallet_args.push(format!("-rpcwallet={wallet}"));
@@ -86,6 +92,80 @@ impl Cli {
 /// xorshift64 seeded from the clock — demo-grade randomness, no rand crate.
 struct Rng(u64);
 
+// The deterministic demo wallet the orchestrator bootstraps (well-known
+// BIP39 test mnemonic, BIP44 account m/44'/1'/0'). Demo/test only — never
+// real funds. Kept identical to run-bitcoin-miner.sh so every run on every
+// machine pays the same keys.
+const HD_ROOT_XPRV: &str = "tprv8hJX9z3mbffPbh5VZC3GpSP7sDdY7c7NDP4UbPVzph1wbPMMzPxaDbqGF8WxszWdyJFGGamtL4ZFJmcNcw9BiKz7igFuDzh2RM41u5prwUq";
+
+/// Resolve a descriptor's checksum through the node.
+fn hd_desc(cli: &Cli, body: &str) -> Option<String> {
+    let out = cli.run(false, &["getdescriptorinfo", body]).ok()?;
+    serde_json::from_str::<serde_json::Value>(&out).ok()?["descriptor"]
+        .as_str()
+        .map(String::from)
+}
+
+/// Make sure the spend wallet exists, is loaded and (on a fresh regtest
+/// chain) funded — after a --clean wipe the wallet is gone, and a standalone
+/// fill_mempool run must not depend on the orchestrator having run first.
+fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
+    if cli.balance().is_ok() {
+        return Ok(());
+    }
+    // Wallet file exists but is not loaded.
+    if cli.run(false, &["loadwallet", wallet]).is_ok() && cli.balance().is_ok() {
+        return Ok(());
+    }
+    let info = cli.run(false, &["getblockchaininfo"])?;
+    let chain = serde_json::from_str::<serde_json::Value>(&info)
+        .ok()
+        .and_then(|v| v["chain"].as_str().map(String::from))
+        .unwrap_or_else(|| "unknown".into());
+    if chain != "regtest" {
+        return Err(format!(
+            "wallet '{wallet}' not available and the chain is '{chain}' — wallets are auto-created on regtest only"
+        ));
+    }
+    // Fresh regtest wallet: create with descriptors, import the BIP44
+    // receive/change chains (legacy pkh + bech32 wpkh), rescanning from 0.
+    cli.run(false, &["createwallet", wallet, "false", "false", "", "false", "true", "true"])
+        .map_err(|e| format!("createwallet: {e}"))?;
+    let bodies = [
+        format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
+        format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
+        format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
+        format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
+    ];
+    let mut descs = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let d = hd_desc(cli, body).ok_or("getdescriptorinfo failed")?;
+        descs.push(serde_json::json!({
+            "desc": d, "timestamp": 0, "active": true,
+            "internal": i % 2 == 1, "range": [0, 999],
+        }));
+    }
+    let payload = serde_json::to_string(&descs).map_err(|e| e.to_string())?;
+    cli.run(true, &["importdescriptors", &payload])
+        .map_err(|e| format!("importdescriptors: {e}"))?;
+    // Fund the wallet when the chain is fresh (coinbases need 100 blocks to
+    // mature, so 101 blocks minimum).
+    let height: u64 = cli
+        .run(false, &["getblockcount"])
+        .ok()
+        .and_then(|h| h.parse().ok())
+        .unwrap_or(0);
+    if height < 101 {
+        let addr = cli
+            .run(true, &["getnewaddress", "", "bech32"])
+            .map_err(|e| format!("getnewaddress: {e}"))?;
+        cli.run(false, &["generatetoaddress", &(101 - height).to_string(), &addr])
+            .map_err(|e| format!("generatetoaddress: {e}"))?;
+        println!("bootstrapped regtest chain to height 101 (wallet funded)");
+    }
+    cli.balance().map(|_| ())
+}
+
 impl Rng {
     fn new() -> Self {
         let seed = SystemTime::now()
@@ -109,24 +189,18 @@ fn fmt_btc(v: f64) -> String {
 
 fn main() {
     let args = Args::parse();
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let conf = args
-        .conf
-        .unwrap_or_else(|| root.join("bitcoin.conf").display().to_string());
-    let datadir = args
-        .datadir
-        .unwrap_or_else(|| root.join("data").display().to_string());
-    let cli = Cli::new(&conf, &datadir, &args.wallet);
+    let _ = std::fs::create_dir_all(&args.datadir);
+    let cli = Cli::new(&args.datadir, &args.wallet);
 
     let running = Arc::new(AtomicBool::new(true));
     let r = running.clone();
     ctrlc::set_handler(move || r.store(false, Ordering::SeqCst))
         .expect("failed to install Ctrl+C handler");
 
-    if let Err(e) = cli.balance() {
+    if let Err(e) = ensure_wallet(&cli, &args.wallet) {
         eprintln!(
-            "error: wallet '{}' not available on {datadir} (is the node up?): {e}",
-            args.wallet
+            "error: wallet '{}' not available on {} (is the node up?): {e}",
+            args.wallet, args.datadir
         );
         std::process::exit(1);
     }

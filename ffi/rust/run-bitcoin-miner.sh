@@ -4,17 +4,22 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-CONF="$ROOT/bitcoin.conf"
 DATADIR="$ROOT/data"
 LOG="$ROOT/pool_server.log"
 
-# Main node network/ports — passed to bitcoind explicitly on the command
-# line (a conf could be edited; the CLI wins and is visible in ps). The conf
-# may still override via port=/rpcport=.
-BTC_P2P_PORT="$(sed -n 's/^port=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
-BTC_P2P_PORT="${BTC_P2P_PORT:-18444}"
-BTC_RPC_PORT="$(sed -n 's/^rpcport=\([0-9]*\).*/\1/p' "$CONF" | head -1)"
-BTC_RPC_PORT="${BTC_RPC_PORT:-18443}"
+# Node network/RPC settings — hardcoded (no conf file) so every checkout on
+# every machine runs the node identically; the chain, ports and auth never
+# drift. Passed explicitly on the bitcoind/bitcoin-qt/bitcoin-cli command
+# line, so the settings are visible in ps.
+RPC_USER="pleb"
+RPC_PASSWORD="pleb"
+BTC_P2P_PORT=18444
+BTC_RPC_PORT=18443
+FALLBACK_FEE="0.00001"
+# Args shared by the bitcoind / bitcoin-qt launch (datadir added at launch).
+BTC_NODE_ARGS=(-regtest -listen=1 -server=1 -rpcuser="$RPC_USER" -rpcpassword="$RPC_PASSWORD" -fallbackfee="$FALLBACK_FEE" -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT")
+# bitcoin-cli against the main node.
+BTC_CLI=(bitcoin-cli -regtest -datadir="$DATADIR" -rpcuser="$RPC_USER" -rpcpassword="$RPC_PASSWORD" -rpcport="$BTC_RPC_PORT")
 
 # --- args ------------------------------------------------------------------
 
@@ -417,8 +422,8 @@ trap cleanup EXIT INT TERM
 # The chain node: headless bitcoind, or bitcoin-qt when --gui is given. Both
 # serve the same RPC on $BTC_RPC_PORT, so everything below (wallet bootstrap,
 # tx-spam, mempool feed, pool) is identical either way. Network, datadir and
-# ports are always explicit on the command line (CLI wins over the conf) so
-# the node can never boot onto the wrong chain/ports/datadir.
+# ports are always explicit on the command line (no conf file) so the node
+# can never boot onto the wrong chain/ports/datadir.
 QT_BIN="${BITCOIN_QT_BIN:-$(command -v bitcoin-qt || true)}"
 if [[ "$GUI" == "1" && ( -z "$QT_BIN" || ! -x "$QT_BIN" ) ]]; then
     echo "warning: bitcoin-qt not found${BITCOIN_QT_BIN:+ at $BITCOIN_QT_BIN}" >&2
@@ -428,21 +433,19 @@ fi
 
 launch_node() {
     if [[ "$GUI" == "1" ]]; then
-        "$QT_BIN" -datadir="$DATADIR" -conf="$CONF" \
-            -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" \
+        "$QT_BIN" "${BTC_NODE_ARGS[@]}" -datadir="$DATADIR" \
             >"$ROOT/qt-node.log" 2>&1 &
         QT_PID=$!
         PIDS+=("$QT_PID")
         echo "bitcoin-qt launching: -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
     else
-        bitcoind -regtest -datadir="$DATADIR" -conf="$CONF" \
-            -port="$BTC_P2P_PORT" -rpcport="$BTC_RPC_PORT" -daemon
+        bitcoind "${BTC_NODE_ARGS[@]}" -datadir="$DATADIR" -daemon
         echo "bitcoind launching: -regtest -datadir=$DATADIR -port=$BTC_P2P_PORT -rpcport=$BTC_RPC_PORT"
     fi
 }
 
 node_rpc_up() {
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo >/dev/null 2>&1
+    "${BTC_CLI[@]}" getblockchaininfo >/dev/null 2>&1
 }
 
 wait_for_node() {
@@ -518,14 +521,14 @@ if [[ "$CLEAN" == "1" ]]; then
     # chain's datadir. Waits are bounded: if the node will not stop
     # politely, escalate to SIGTERM, then SIGKILL.
     if node_rpc_up; then
-        CLEAN_CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo 2>/dev/null | \
+        CLEAN_CHAIN="$("${BTC_CLI[@]}" getblockchaininfo 2>/dev/null | \
             sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
         if [[ "$CLEAN_CHAIN" != "regtest" ]]; then
             echo "error: --clean refused: the running node is on chain '${CLEAN_CHAIN:-unknown}'." >&2
             exit 1
         fi
         echo "--clean: stopping the chain node..."
-        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
+        "${BTC_CLI[@]}" stop >/dev/null 2>&1 || true
         for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
     fi
     node_gone() {
@@ -558,7 +561,7 @@ elif [[ "$GUI" == "1" ]] && ! gui_owns_datadir; then
     # shows the pool's chain and wallet (two processes can never share one
     # datadir, and the user asked for the GUI on ffi/rust/data).
     echo "headless bitcoind is running on $DATADIR — restarting it as the GUI node..."
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" stop >/dev/null 2>&1 || true
+    "${BTC_CLI[@]}" stop >/dev/null 2>&1 || true
     for _ in $(seq 1 60); do node_rpc_up || break; sleep 1; done
     while pgrep -f "bitcoind.*-datadir=$DATADIR" >/dev/null 2>&1; do sleep 1; done
     launch_node_with_fallback ||
@@ -568,7 +571,7 @@ fi
 # Detect the network from the node itself (main, test, testnet4, signet,
 # regtest) instead of assuming regtest. Reported in every heartbeat so the
 # dashboard shows which chain the pool mines on.
-CHAIN="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockchaininfo | \
+CHAIN="$("${BTC_CLI[@]}" getblockchaininfo | \
     sed -n 's/.*"chain": *"\([^"]*\)".*/\1/p')"
 CHAIN="${CHAIN:-unknown}"
 echo "Bitcoin node chain: $CHAIN"
@@ -588,7 +591,7 @@ HD_ROOT_XPRV="tprv8hJX9z3mbffPbh5VZC3GpSP7sDdY7c7NDP4UbPVzph1wbPMMzPxaDbqGF8Wxsz
 
 # hd_desc <body>: resolve the descriptor checksum through the node.
 hd_desc() {
-    bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getdescriptorinfo "$1" 2>/dev/null | \
+    "${BTC_CLI[@]}" getdescriptorinfo "$1" 2>/dev/null | \
         sed -n 's/.*"descriptor": *"\([^"]*\)".*/\1/p'
 }
 
@@ -596,7 +599,7 @@ if [[ "$CHAIN" == "regtest" ]]; then
     # Create the descriptor wallet the first time, load it on later runs.
     # If neither works, skip the bootstrap instead of dying — mining still
     # works, just without fresh blocks.
-    if bitcoin-cli -conf="$CONF" -datadir="$DATADIR" \
+    if "${BTC_CLI[@]}" \
         createwallet "$HD_WALLET" false false "" false true true >/dev/null 2>&1; then
         # Fresh wallet: import the BIP44 receive/change chains as active
         # descriptors, legacy pkh (the m/n… test-vector addresses) and
@@ -607,7 +610,7 @@ if [[ "$CHAIN" == "regtest" ]]; then
         D3="$(hd_desc "wpkh($HD_ROOT_XPRV/44h/1h/0h/0/*)")"
         D4="$(hd_desc "wpkh($HD_ROOT_XPRV/44h/1h/0h/1/*)")"
         if [[ -n "$D1" && -n "$D2" && -n "$D3" && -n "$D4" ]]; then
-            bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+            "${BTC_CLI[@]}" -rpcwallet="$HD_WALLET" \
                 importdescriptors '[
                   {"desc":"'"$D1"'","timestamp":0,"active":true,"internal":false,"range":[0,999]},
                   {"desc":"'"$D2"'","timestamp":0,"active":true,"internal":true,"range":[0,999]},
@@ -619,13 +622,13 @@ if [[ "$CHAIN" == "regtest" ]]; then
             echo "warning: getdescriptorinfo failed; HD descriptors not imported" >&2
         fi
     else
-        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" loadwallet "$HD_WALLET" >/dev/null 2>&1 || true
+        "${BTC_CLI[@]}" loadwallet "$HD_WALLET" >/dev/null 2>&1 || true
     fi
-    ADDR="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+    ADDR="$("${BTC_CLI[@]}" -rpcwallet="$HD_WALLET" \
         getnewaddress "" bech32 2>/dev/null || true)"
-    HEIGHT="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount)"
+    HEIGHT="$("${BTC_CLI[@]}" getblockcount)"
     if [[ -n "$ADDR" ]] && [[ "$HEIGHT" -lt 101 ]]; then
-        bitcoin-cli -conf="$CONF" -datadir="$DATADIR" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
+        "${BTC_CLI[@]}" generatetoaddress "$((101 - HEIGHT))" "$ADDR" >/dev/null
     elif [[ -z "$ADDR" ]]; then
         echo "warning: no regtest wallet available; skipping block bootstrap" >&2
     fi
@@ -649,9 +652,9 @@ fi
 if [[ "$TX_SPAM" != "0" && "$CHAIN" == "regtest" ]]; then
     (
         while true; do
-            A="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+            A="$("${BTC_CLI[@]}" -rpcwallet="$HD_WALLET" \
                 getnewaddress 2>/dev/null)" && \
-                bitcoin-cli -conf="$CONF" -datadir="$DATADIR" -rpcwallet="$HD_WALLET" \
+                "${BTC_CLI[@]}" -rpcwallet="$HD_WALLET" \
                     sendtoaddress "$A" 0.001 >/dev/null 2>&1 || true
             sleep "$TX_SPAM"
         done
@@ -873,14 +876,14 @@ start_mempool_feed() {
     fi
     (
         while true; do
-            INFO="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getmempoolinfo 2>/dev/null)" || {
+            INFO="$("${BTC_CLI[@]}" getmempoolinfo 2>/dev/null)" || {
                 sleep 5; continue;
             }
-            TXS="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getrawmempool true 2>/dev/null | \
+            TXS="$("${BTC_CLI[@]}" getrawmempool true 2>/dev/null | \
                 jq -c '[to_entries | sort_by(.value.time) | reverse | .[0:40][] |
                         {txid: .key, vsize: .value.vsize, fee: .value.fees.base, time: .value.time}]' \
                 2>/dev/null)" || TXS="[]"
-            HEIGHT_NOW="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null)" \
+            HEIGHT_NOW="$("${BTC_CLI[@]}" getblockcount 2>/dev/null)" \
                 || HEIGHT_NOW=0
             jq -cn --argjson info "$INFO" --argjson txs "${TXS:-[]}" \
                 --argjson height "${HEIGHT_NOW:-0}" --argjson ts "$(date +%s)" \
@@ -1394,7 +1397,7 @@ if [[ "$TP_RPC_PORT" =~ ^[0-9]+$ ]] && \
     echo "TP bitcoind peered with main node — pool blocks land on the main chain."
     # Wait until the TP has synced the main chain so the miner starts
     # on the real tip instead of a stale private chain.
-    TARGET="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getblockcount 2>/dev/null || echo 0)"
+    TARGET="$("${BTC_CLI[@]}" getblockcount 2>/dev/null || echo 0)"
     for _ in $(seq 1 120); do
         H="$(bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
             getblockcount 2>/dev/null || echo 0)"
@@ -1407,9 +1410,9 @@ if [[ "$TP_RPC_PORT" =~ ^[0-9]+$ ]] && \
         # (Bitcoin does not sync mempools on connect); replay them into the
         # TP node so pool templates include them and mining drains them.
         REPLAYED=0
-        for TXID in $(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" getrawmempool 2>/dev/null | \
+        for TXID in $("${BTC_CLI[@]}" getrawmempool 2>/dev/null | \
             sed -n 's/.*"\([0-9a-f]\{64\}\)".*/\1/p'); do
-            RAW="$(bitcoin-cli -conf="$CONF" -datadir="$DATADIR" \
+            RAW="$("${BTC_CLI[@]}" \
                 getrawtransaction "$TXID" 2>/dev/null)" && \
                 bitcoin-cli -datadir="$TP_DIR" -regtest -rpcport="$TP_RPC_PORT" \
                     sendrawtransaction "$RAW" >/dev/null 2>&1 && REPLAYED=$((REPLAYED + 1)) || true

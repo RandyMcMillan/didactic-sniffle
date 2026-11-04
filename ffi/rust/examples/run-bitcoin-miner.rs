@@ -51,6 +51,18 @@ struct Args {
     #[arg(long)]
     gaps: Option<String>,
 
+    /// (cluster mode, needs --miners >= 2) run a mixed miner set: even
+    /// positions hash the full 32-bit nonce range, odd positions hash only
+    /// the --gaps ranges (defaulting to the 'example' preset).
+    #[arg(long)]
+    mixed: bool,
+
+    /// Fixed delay between hash attempts: bare milliseconds, Nms, or
+    /// (fractional) Ns — e.g. --delay 1s keeps the chain under the
+    /// height-4950 subsidy cliff on long runs.
+    #[arg(long)]
+    delay: Option<String>,
+
     /// Declare N cooperating CPU miners in the mesh (nonce stride).
     #[arg(long, default_value_t = 1)]
     miners: u32,
@@ -92,6 +104,10 @@ struct Args {
     /// Mesh node only, do not mine.
     #[arg(long)]
     no_mine: bool,
+
+    /// Bitcoin node datadir (created if missing).
+    #[arg(long, default_value = "./data")]
+    datadir: PathBuf,
 }
 
 // ---------------------------------------------------------------------------
@@ -127,14 +143,29 @@ const POOL_TOPICS: [&str; 5] = [
 /// 50 BTC >> 33 == 0).
 const LAST_SUBSIDY_HEIGHT: u64 = 4949;
 
+/// Node network/RPC settings — hardcoded (no conf file) so every checkout on
+/// every machine runs the node identically; the chain, ports and auth never
+/// drift.
+const RPC_USER: &str = "pleb";
+const RPC_PASSWORD: &str = "pleb";
+const P2P_PORT: u16 = 18444;
+const RPC_PORT: u16 = 18443;
+const FALLBACK_FEE: &str = "0.00001";
+/// The --gui Qt node runs on its own datadir/RPC port (the main node keeps
+/// RPC_PORT), so both can be up at once.
+const QT_RPC_PORT: u16 = 18543;
+
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
-fn conf() -> PathBuf {
-    root().join("bitcoin.conf")
-}
+/// Bitcoin node datadir, set once from --datadir in main (default ./data).
+static DATADIR: OnceLock<PathBuf> = OnceLock::new();
+
 fn datadir() -> PathBuf {
-    root().join("data")
+    DATADIR
+        .get()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("./data"))
 }
 fn log_path() -> PathBuf {
     root().join("pool_server.log")
@@ -241,8 +272,11 @@ fn run_stdin(cmd: &str, args: &[&str], envs: &[(&str, &str)], input: &str) -> Op
 /// bitcoin-cli against the main node.
 fn btc(args: &[&str]) -> Option<String> {
     let mut a: Vec<String> = vec![
-        format!("-conf={}", conf().display()),
+        "-regtest".to_string(),
         format!("-datadir={}", datadir().display()),
+        format!("-rpcuser={RPC_USER}"),
+        format!("-rpcpassword={RPC_PASSWORD}"),
+        format!("-rpcport={RPC_PORT}"),
     ];
     a.extend(args.iter().map(|s| s.to_string()));
     let aref: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -338,6 +372,21 @@ fn gaps_to_toml(spec: &str) -> Result<String, String> {
         parts.push(format!("[{s}, {e}]"));
     }
     Ok(format!("[{}]", parts.join(", ")))
+}
+
+/// --delay accepts a bare millisecond count, a 250ms form, or (fractional)
+/// seconds; normalize to milliseconds for CPU_MINER__HASH_DELAY_MS.
+fn delay_to_ms(spec: &str) -> Result<String, String> {
+    let bad = || format!("invalid --delay '{spec}' (want e.g. 250, 250ms or 2s)");
+    let digits = spec.strip_suffix("ms").unwrap_or(spec);
+    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(digits.to_string());
+    }
+    if let Some(secs) = spec.strip_suffix('s') {
+        let s: f64 = secs.parse().map_err(|_| bad())?;
+        return Ok(format!("{}", (s * 1000.0) as u64));
+    }
+    Err(bad())
 }
 
 // ---------------------------------------------------------------------------
@@ -468,38 +517,27 @@ struct BtcNode {
     regtest_addr: Option<String>,
 }
 
-fn conf_value(key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(conf()).ok()?;
-    for line in text.lines() {
-        if let Some(v) = line.strip_prefix(&format!("{key}=")) {
-            return Some(v.trim().to_string());
-        }
-    }
-    None
-}
-
 fn ensure_bitcoind() -> BtcNode {
-    let p2p_port = conf_value("port").and_then(|v| v.parse().ok()).unwrap_or(18444);
-    let rpc_port = conf_value("rpcport")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(18443);
-
     if btc(&["getblockchaininfo"]).is_none() {
         let _ = std::fs::create_dir_all(datadir());
-        // Network, datadir and ports explicit on the command line (CLI wins
-        // over the conf) so the node can never boot onto the wrong chain.
+        // Network, datadir, ports and auth explicit on the command line (no
+        // conf file) so the node can never boot onto the wrong chain.
         let status = Command::new("bitcoind")
             .args([
                 "-regtest",
+                "-listen=1",
+                "-server=1",
                 &format!("-datadir={}", datadir().display()),
-                &format!("-conf={}", conf().display()),
-                &format!("-port={p2p_port}"),
-                &format!("-rpcport={rpc_port}"),
+                &format!("-rpcuser={RPC_USER}"),
+                &format!("-rpcpassword={RPC_PASSWORD}"),
+                &format!("-fallbackfee={FALLBACK_FEE}"),
+                &format!("-port={P2P_PORT}"),
+                &format!("-rpcport={RPC_PORT}"),
                 "-daemon",
             ])
             .status();
         println!(
-            "bitcoind launching: -regtest -datadir={} -port={p2p_port} -rpcport={rpc_port}",
+            "bitcoind launching: -regtest -datadir={} -port={P2P_PORT} -rpcport={RPC_PORT}",
             datadir().display()
         );
         if let Err(e) = status {
@@ -546,7 +584,7 @@ fn ensure_bitcoind() -> BtcNode {
     }
     BtcNode {
         chain,
-        p2p_port,
+        p2p_port: P2P_PORT,
         regtest_addr,
     }
 }
@@ -579,17 +617,19 @@ fn start_gui() -> Option<String> {
             .to_string_lossy()
             .to_string()
     });
-    let qt_conf = root().join("bitcoin-qt-node.conf");
     let qt_datadir = std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| {
         format!(
-            "{}/Library/Application Support/Bitcoin2",
+            "{}/Library/Application Support/Bitcoin",
             std::env::var("HOME").unwrap_or_default()
         )
     });
     let cli = |args: &[&str]| -> Option<String> {
         let mut a: Vec<String> = vec![
+            "-regtest".to_string(),
             format!("-datadir={qt_datadir}"),
-            format!("-conf={}", qt_conf.display()),
+            format!("-rpcuser={RPC_USER}"),
+            format!("-rpcpassword={RPC_PASSWORD}"),
+            format!("-rpcport={QT_RPC_PORT}"),
         ];
         a.extend(args.iter().map(|s| s.to_string()));
         let aref: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -601,14 +641,18 @@ fn start_gui() -> Option<String> {
         eprintln!("         set BITCOIN_QT_BIN to your build's bitcoin-qt path.");
         return None;
     }
-    if port_in_use(18543) {
-        println!("Qt node RPC port 18543 already in use — attaching to the running GUI.");
+    if port_in_use(QT_RPC_PORT) {
+        println!("Qt node RPC port {QT_RPC_PORT} already in use — attaching to the running GUI.");
     } else {
         let logf = std::fs::File::create(root().join("qt-node.log")).ok()?;
         match Command::new(&qt_bin)
             .args([
+                "-regtest",
                 &format!("-datadir={qt_datadir}"),
-                &format!("-conf={}", qt_conf.display()),
+                &format!("-rpcuser={RPC_USER}"),
+                &format!("-rpcpassword={RPC_PASSWORD}"),
+                &format!("-fallbackfee={FALLBACK_FEE}"),
+                &format!("-rpcport={QT_RPC_PORT}"),
             ])
             .stdout(logf.try_clone().ok()?)
             .stderr(logf)
@@ -1290,6 +1334,7 @@ fn start_cpu_miner(
     miners_total: u32,
     gaps_toml: Option<&str>,
     cpu_percent: u64,
+    delay_ms: Option<&str>,
 ) {
     let miner_dir = root().join("sv2-cpu-miner");
     let mut conf_path = miner_dir.join("config.toml");
@@ -1319,8 +1364,8 @@ fn start_cpu_miner(
         gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
     );
 
-    let mut child = Command::new("cargo")
-        .args(["run", "--", "-c"])
+    let mut cmd = Command::new("cargo");
+    cmd.args(["run", "--", "-c"])
         .arg(&conf_path)
         .current_dir(&miner_dir)
         .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
@@ -1330,9 +1375,11 @@ fn start_cpu_miner(
         .env("CPU_MINER__IPFS_API", format!("127.0.0.1:{miner_api}"))
         .env("CPU_MINER__MINER_ID", miner_name)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("failed to start cpu miner (cargo run)");
+        .stderr(Stdio::piped());
+    if let Some(d) = delay_ms {
+        cmd.env("CPU_MINER__HASH_DELAY_MS", d);
+    }
+    let mut child = cmd.spawn().expect("failed to start cpu miner (cargo run)");
     track(&child);
 
     // Forward both streams; count submitted shares into the sidecar file.
@@ -1437,6 +1484,11 @@ fn start_dashboard(cluster: &[MeshNode], branch_target: Option<&str>, enabled: b
 
 fn main() {
     let args = Args::parse();
+    let _ = DATADIR.set(args.datadir.clone());
+    if let Err(e) = std::fs::create_dir_all(&args.datadir) {
+        eprintln!("error: could not create datadir {}: {e}", args.datadir.display());
+        std::process::exit(1);
+    }
     if args.miners < 1 {
         eprintln!("--miners must be a positive integer");
         std::process::exit(1);
@@ -1447,8 +1499,28 @@ fn main() {
         }
         let _ = ns;
     }
-    let gaps_toml = match args.gaps.as_deref().map(gaps_to_toml) {
+    // --mixed (cluster mode) splits the run's miners into two classes: even
+    // positions hash the full 32-bit nonce range, odd positions hash only the
+    // --gaps ranges (defaulting to the 'example' preset when --gaps is absent).
+    if args.mixed && args.miners < 2 {
+        eprintln!("--mixed requires --miners 2 or more");
+        std::process::exit(1);
+    }
+    let gaps_spec = match (args.gaps.as_deref(), args.mixed) {
+        (Some(g), _) => Some(g),
+        (None, true) => Some("example"),
+        (None, false) => None,
+    };
+    let gaps_toml = match gaps_spec.map(gaps_to_toml) {
         Some(Ok(g)) => Some(g),
+        Some(Err(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        None => None,
+    };
+    let delay_ms = match args.delay.as_deref().map(delay_to_ms) {
+        Some(Ok(d)) => Some(d),
         Some(Err(e)) => {
             eprintln!("error: {e}");
             std::process::exit(1);
@@ -1539,6 +1611,7 @@ fn main() {
             args.miners,
             gaps_toml.as_deref(),
             args.cpu_percent,
+            delay_ms.as_deref(),
         );
         return;
     }
@@ -1646,13 +1719,22 @@ fn main() {
     };
     let idx: u32 = miner.name["miner-".len()..].parse().unwrap_or(1);
     let nonce_start = args.nonce_start.unwrap_or(idx - 1);
+    // The single local miner sits at position 0: with --mixed that is the
+    // full-range class (start = nonce_start, stride = full-range class size,
+    // no gaps); odd positions would run the gap ranges with their own stride.
+    let (start, stride, gaps) = if args.mixed {
+        (nonce_start, (args.miners + 1) / 2, None)
+    } else {
+        (nonce_start, args.miners, gaps_toml.as_deref())
+    };
     println!("Pool is live. Starting miner (Ctrl-C to stop)...");
     start_cpu_miner(
         &miner.name,
         miner.api,
-        nonce_start,
-        args.miners,
-        gaps_toml.as_deref(),
+        start,
+        stride,
+        gaps,
         args.cpu_percent,
+        delay_ms.as_deref(),
     );
 }
