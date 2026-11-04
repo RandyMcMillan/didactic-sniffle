@@ -5,7 +5,8 @@
 //! outputs just shrink as the balance drains.
 //!
 //! Talks to the node through `bitcoin-cli` (no extra dependencies); expects
-//! the node/wallet layout created by the run-bitcoin-miner example.
+//! the node/wallet layout created by the gnostr-pool orchestrator
+//! (`src/main.rs` in this crate).
 //!
 //!   cargo run --example fill_mempool
 //!   cargo run --example fill_mempool -- --sleep 0.2 --max 0.01
@@ -135,8 +136,8 @@ struct Rng(u64);
 
 // The deterministic demo wallet the orchestrator bootstraps (well-known
 // BIP39 test mnemonic, BIP44 account m/44'/1'/0'). Demo/test only — never
-// real funds. Kept identical to run-bitcoin-miner.sh so every run on every
-// machine pays the same keys.
+// real funds. Kept identical to the gnostr-pool orchestrator (src/main.rs)
+// so every run on every machine pays the same keys.
 const HD_ROOT_XPRV: &str = "tprv8hJX9z3mbffPbh5VZC3GpSP7sDdY7c7NDP4UbPVzph1wbPMMzPxaDbqGF8WxszWdyJFGGamtL4ZFJmcNcw9BiKz7igFuDzh2RM41u5prwUq";
 
 /// Resolve a descriptor's checksum through the node.

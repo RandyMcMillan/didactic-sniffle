@@ -2,7 +2,8 @@
 
 ## Goal
 
-The gnostr-pool regtest demo stack (`ffi/rust/examples/run-bitcoin-miner.rs`,
+The gnostr-pool regtest demo stack (`ffi/rust/src/main.rs` — the
+`gnostr-pool` orchestrator binary,
 `pleblottery`, `sv2-cpu-miner`, `fill_mempool`, the shell wrappers) currently
 depends on three external/vendored Bitcoin Core artifacts:
 
@@ -24,7 +25,7 @@ chain, one mempool.
 
 | Consumer | Core surface used | rbitcoin equivalent |
 |----------|-------------------|---------------------|
-| `run-bitcoin-miner.rs` `ensure_bitcoind` | `bitcoind -regtest -daemon` | `rbitcoin-node --network regtest --rpc-listen 127.0.0.1:18443` |
+| `src/main.rs` `ensure_bitcoind` (gnostr-pool binary) | `bitcoind -regtest -daemon` | `rbitcoin-node --network regtest --rpc-listen 127.0.0.1:18443` |
 | `btc()` wrapper | `bitcoin-cli` getblockchaininfo, getblockcount, addnode, stop, getmempoolinfo, getrawmempool (verbose) | same method names via `rbitcoin-cli` or direct JSON-RPC |
 | maturity bootstrap | `createwallet`, `loadwallet`, `getnewaddress`, `generatetoaddress 101` | `generatetoaddress` to a fixed regtest address (no wallet — see Gap 1) |
 | `--tx-spam`, `fill_mempool.rs` | wallet `sendtoaddress` self-sends | Gap 1: needs an in-tree regtest signer (Step 4) |
@@ -67,20 +68,40 @@ chain, one mempool.
 
 ### Step 0 — Spike: verify rbitcoin serves the demo's exact RPC calls
 
-- **Contract:** against a hand-started regtest `rbitcoin-node`, every call
-  the demo makes succeeds with the fields the demo parses:
-  `getblockchaininfo.chain`, `getblockcount`, `generatetoaddress`,
-  `getmempoolinfo` (size/bytes/usage/total_fee/mempoolminfee),
-  `getrawmempool true` (per-tx `vsize`, `fees.base`, `time`), `addnode`,
-  `stop`; plus `getblocktemplate` with `rules:["segwit"]` after 101 blocks.
-- **Action:** `cargo build --release` in `ffi/rust/rbitcoin`, start
-  `rbitcoin-node --network regtest --datadir /tmp/rbtc-spike
-  --rpc-listen 127.0.0.1:18443`, drive the calls with curl Bearer /
-  `rbitcoin-cli`. Note any field mismatch (rbitcoin `getrawmempool`
-  verbose carries both `vsize_bip141` and deprecated `vsize`; the feed
-  reads `vsize` — confirm it is present).
-- **Output:** written finding at the top of the PR; each mismatch becomes
-  an explicit later step.
+**DONE (2026-11-04).** Findings below; no demo-blocking mismatch found.
+Build: `cargo build -p rbitcoin-node -p rbitcoin-cli` in `ffi/rust/rbitcoin`
+(binaries land in the shared silo `/Users/git/.cache/cargo/debug/`, not
+`./target`). Node under test: `rbitcoin-node --network regtest --datadir
+/tmp/rbtc-spike --rpc-listen 127.0.0.1:18443 [--rpc-cookie-file ...]
+--sv2-tp-listen 127.0.0.1:8442 --sv2-tp-authority-sec-file ...`.
+
+- `getblockchaininfo` → `chain: "regtest"` ✔ (chain guard in `--clean` works)
+- `getblockcount` ✔; survives a restart (height 101 preserved) ✔
+- `generatetoaddress 101 <bcrt1…>` ✔ (no wallet needed — Step 2 model works)
+- `getblocktemplate` with `rules:["segwit"]` ✔ at height 0 and after 101
+  blocks; all fields `pool_server` parses are present:
+  `previousblockhash`, `height`, `bits`, `curtime`, `target`,
+  `coinbasevalue`, plus `longpollid` and `default_witness_commitment`
+- `getmempoolinfo` → `size` / `bytes` / `usage` / `total_fee` /
+  `mempoolminfee` all present ✔
+- `getrawmempool true` → per-tx `vsize`, `time`, `fees.base` confirmed in
+  source (`crates/rbitcoin-rpc/src/methods/mempool.rs`); empty pool returns
+  `{}`. Live-shape check with a nonempty pool waits on Step 4's signer
+- `addnode 127.0.0.1:18444 onetry` → `null` ✔
+- `stop` ✔ ("rbitcoin stopping"; clean exit, no leftover process)
+- `rbitcoin-cli --datadir … getblockcount` over the unix socket ✔ — the
+  `bitcoin-cli` replacement for `btc()`
+- **Auth:** Bearer via `{datadir}/rpc.token` ✔; `--rpc-cookie-file
+  rpc.cookie` (`pleb:pleb`, mode 0600) accepts the exact HTTP Basic shape
+  `btc()` and `pool_server`'s bridge already send ✔, wrong password → 401 ✔
+  (Step 1 can keep every existing client unchanged)
+- **SV2 TP:** listens on 8442 and logs the authority pubkey in SRI
+  key-utils form (`sv2 TP on 127.0.0.1:8442 (authority pubkey 9cNY…G9c)`),
+  ready to be plumbed into pleblottery's `auth_pk` in Step 3 ✔
+
+Plan deltas from the spike: none. Step 1 keeps cookie-Basic auth (verified)
+instead of migrating clients to Bearer; Step 4's Red now doubles as the
+live verbose-mempool shape check.
 
 ### Step 1 — Main chain node: rbitcoin-node + Bearer/cookie auth
 

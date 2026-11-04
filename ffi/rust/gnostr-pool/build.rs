@@ -10,8 +10,9 @@
 //!   GNOSTR_POOL_AGENT_SUFFIX   e.g. "gnostr/pool/v1"  (name with '-' -> '/',
 //!                              plus the protocol version)
 //!
-//! run-bitcoin-miner.sh reads the same two Cargo.toml keys directly, so the
-//! shell-side identity can never drift from the compiled one.
+//! The orchestrator (the parent crate's `gnostr-pool` binary) reads the same
+//! identity through this crate's compiled consts, so the runtime identity can
+//! never drift from the compiled one.
 
 use std::env;
 use std::fs;

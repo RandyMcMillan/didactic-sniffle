@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(partition.first_nonce(), 1_500_000_000);
     }
 
-    /// The TOML shape run-bitcoin-miner.sh generates for --gaps must deserialize.
+    /// The TOML shape the gnostr-pool orchestrator generates for --gaps must deserialize.
     #[test]
     fn nonce_gaps_parse_from_toml_pairs() {
         let toml = r#"

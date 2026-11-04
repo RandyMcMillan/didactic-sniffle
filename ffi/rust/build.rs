@@ -129,6 +129,13 @@ fn main() {
     let status = go_build.status().expect("failed to run go");
     assert!(status.success(), "go build of ffi failed");
 
+    // Pool wire identity for the orchestrator binary (src/main.rs): the same
+    // GNOSTR_POOL_* vars the pool-bridge crate's own build.rs emits from
+    // gnostr-pool/Cargo.toml. The binary cannot depend on pool-bridge (that
+    // crate depends back on this lib), so both build scripts read the same
+    // metadata file — the single source of truth.
+    emit_pool_identity(&manifest_dir);
+
     println!("cargo:rustc-link-search=native={}", out_dir.display());
     println!("cargo:rustc-link-lib=static=kubo_ffi");
 
@@ -197,4 +204,55 @@ fn apple_compiler(target: &str) -> Option<(String, String, String)> {
         .to_string();
 
     Some((sdk.to_string(), cc, cxx))
+}
+
+/// Emits the pool's wire identity as GNOSTR_POOL_* env vars for src/main.rs,
+/// derived from gnostr-pool/Cargo.toml ([package] name and
+/// [package.metadata.pool] protocol) — the same derivation the pool-bridge
+/// crate's own build.rs performs, so both sides read one source of truth.
+fn emit_pool_identity(manifest_dir: &std::path::Path) {
+    let toml_path = manifest_dir.join("gnostr-pool").join("Cargo.toml");
+    let toml = std::fs::read_to_string(&toml_path).expect("read gnostr-pool/Cargo.toml");
+    println!("cargo:rerun-if-changed={}", toml_path.display());
+
+    // Minimal scan for the two keys; no TOML parser dependency.
+    let mut name = String::from("gnostr-pool");
+    let mut protocol = String::from("v1");
+    let mut section = "";
+    for line in toml.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            section = if line == "[package]" {
+                "package"
+            } else if line == "[package.metadata.pool]" {
+                "pool"
+            } else {
+                ""
+            };
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v.trim().trim_matches('"');
+        if v.is_empty() {
+            continue;
+        }
+        match (section, k.trim()) {
+            ("package", "name") => name = v.to_string(),
+            ("pool", "protocol") => protocol = v.to_string(),
+            _ => {}
+        }
+    }
+
+    let agent = format!("{}/{}", name.replace('-', "/"), protocol);
+    println!("cargo:rustc-env=GNOSTR_POOL_PROTOCOL={protocol}");
+    println!("cargo:rustc-env=GNOSTR_POOL_AGENT_SUFFIX={agent}");
+    println!("cargo:rustc-env=GNOSTR_POOL_PROTO_ID={name}/{protocol}");
+    for kind in ["shares", "templates", "blocks", "control", "mempool"] {
+        println!(
+            "cargo:rustc-env=GNOSTR_POOL_TOPIC_{}={name}/{kind}/{protocol}",
+            kind.to_uppercase()
+        );
+    }
 }
