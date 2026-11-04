@@ -143,9 +143,10 @@ const POOL_TOPICS: [&str; 5] = [
 /// 50 BTC >> 33 == 0).
 const LAST_SUBSIDY_HEIGHT: u64 = 4949;
 
-/// Node network/RPC settings — hardcoded (no conf file) so every checkout on
-/// every machine runs the node identically; the chain, ports and auth never
-/// drift.
+/// Node network/RPC settings — hardcoded defaults (no conf file) so every
+/// checkout on every machine runs the node identically; the chain, ports and
+/// auth never drift. `./bitcoin.toml` (or <crate>/bitcoin.toml) overrides
+/// individual values — see the keys in NodeCfg::load.
 const RPC_USER: &str = "pleb";
 const RPC_PASSWORD: &str = "pleb";
 const P2P_PORT: u16 = 18444;
@@ -154,6 +155,53 @@ const FALLBACK_FEE: &str = "0.00001";
 /// The --gui Qt node runs on its own datadir/RPC port (the main node keeps
 /// RPC_PORT), so both can be up at once.
 const QT_RPC_PORT: u16 = 18543;
+
+/// Effective node settings: the const defaults above with any bitcoin.toml
+/// overrides applied. Resolved once.
+struct NodeCfg {
+    rpc_user: String,
+    rpc_password: String,
+    p2p_port: u16,
+    rpc_port: u16,
+    fallback_fee: String,
+}
+
+fn node_cfg() -> &'static NodeCfg {
+    static CFG: OnceLock<NodeCfg> = OnceLock::new();
+    CFG.get_or_init(|| {
+        let mut cfg = NodeCfg {
+            rpc_user: RPC_USER.to_string(),
+            rpc_password: RPC_PASSWORD.to_string(),
+            p2p_port: P2P_PORT,
+            rpc_port: RPC_PORT,
+            fallback_fee: FALLBACK_FEE.to_string(),
+        };
+        // cwd first, then the crate root; first file found wins.
+        for path in [PathBuf::from("./bitcoin.toml"), root().join("bitcoin.toml")] {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in text.lines() {
+                let line = line.split('#').next().unwrap_or("").trim();
+                let Some((k, v)) = line.split_once('=') else {
+                    continue;
+                };
+                let v = v.trim().trim_matches('"');
+                match k.trim() {
+                    "rpcuser" => cfg.rpc_user = v.to_string(),
+                    "rpcpassword" => cfg.rpc_password = v.to_string(),
+                    "port" => cfg.p2p_port = v.parse().unwrap_or(cfg.p2p_port),
+                    "rpcport" => cfg.rpc_port = v.parse().unwrap_or(cfg.rpc_port),
+                    "fallbackfee" => cfg.fallback_fee = v.to_string(),
+                    _ => {}
+                }
+            }
+            println!("node settings: overrides from {}", path.display());
+            break;
+        }
+        cfg
+    })
+}
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -271,12 +319,13 @@ fn run_stdin(cmd: &str, args: &[&str], envs: &[(&str, &str)], input: &str) -> Op
 
 /// bitcoin-cli against the main node.
 fn btc(args: &[&str]) -> Option<String> {
+    let cfg = node_cfg();
     let mut a: Vec<String> = vec![
         "-regtest".to_string(),
         format!("-datadir={}", datadir().display()),
-        format!("-rpcuser={RPC_USER}"),
-        format!("-rpcpassword={RPC_PASSWORD}"),
-        format!("-rpcport={RPC_PORT}"),
+        format!("-rpcuser={}", cfg.rpc_user),
+        format!("-rpcpassword={}", cfg.rpc_password),
+        format!("-rpcport={}", cfg.rpc_port),
     ];
     a.extend(args.iter().map(|s| s.to_string()));
     let aref: Vec<&str> = a.iter().map(String::as_str).collect();
@@ -519,6 +568,7 @@ struct BtcNode {
 
 fn ensure_bitcoind() -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
+        let cfg = node_cfg();
         let _ = std::fs::create_dir_all(datadir());
         // Network, datadir, ports and auth explicit on the command line (no
         // conf file) so the node can never boot onto the wrong chain.
@@ -528,17 +578,19 @@ fn ensure_bitcoind() -> BtcNode {
                 "-listen=1",
                 "-server=1",
                 &format!("-datadir={}", datadir().display()),
-                &format!("-rpcuser={RPC_USER}"),
-                &format!("-rpcpassword={RPC_PASSWORD}"),
-                &format!("-fallbackfee={FALLBACK_FEE}"),
-                &format!("-port={P2P_PORT}"),
-                &format!("-rpcport={RPC_PORT}"),
+                &format!("-rpcuser={}", cfg.rpc_user),
+                &format!("-rpcpassword={}", cfg.rpc_password),
+                &format!("-fallbackfee={}", cfg.fallback_fee),
+                &format!("-port={}", cfg.p2p_port),
+                &format!("-rpcport={}", cfg.rpc_port),
                 "-daemon",
             ])
             .status();
         println!(
-            "bitcoind launching: -regtest -datadir={} -port={P2P_PORT} -rpcport={RPC_PORT}",
-            datadir().display()
+            "bitcoind launching: -regtest -datadir={} -port={} -rpcport={}",
+            datadir().display(),
+            cfg.p2p_port,
+            cfg.rpc_port
         );
         if let Err(e) = status {
             eprintln!("error: could not launch bitcoind: {e}");
@@ -584,7 +636,7 @@ fn ensure_bitcoind() -> BtcNode {
     }
     BtcNode {
         chain,
-        p2p_port: P2P_PORT,
+        p2p_port: node_cfg().p2p_port,
         regtest_addr,
     }
 }
@@ -623,12 +675,16 @@ fn start_gui() -> Option<String> {
             std::env::var("HOME").unwrap_or_default()
         )
     });
-    let cli = |args: &[&str]| -> Option<String> {
+    let cfg = node_cfg();
+    let qt_user = cfg.rpc_user.clone();
+    let qt_pass = cfg.rpc_password.clone();
+    let cli_datadir = qt_datadir.clone();
+    let cli = move |args: &[&str]| -> Option<String> {
         let mut a: Vec<String> = vec![
             "-regtest".to_string(),
-            format!("-datadir={qt_datadir}"),
-            format!("-rpcuser={RPC_USER}"),
-            format!("-rpcpassword={RPC_PASSWORD}"),
+            format!("-datadir={cli_datadir}"),
+            format!("-rpcuser={qt_user}"),
+            format!("-rpcpassword={qt_pass}"),
             format!("-rpcport={QT_RPC_PORT}"),
         ];
         a.extend(args.iter().map(|s| s.to_string()));
@@ -649,9 +705,9 @@ fn start_gui() -> Option<String> {
             .args([
                 "-regtest",
                 &format!("-datadir={qt_datadir}"),
-                &format!("-rpcuser={RPC_USER}"),
-                &format!("-rpcpassword={RPC_PASSWORD}"),
-                &format!("-fallbackfee={FALLBACK_FEE}"),
+                &format!("-rpcuser={}", cfg.rpc_user),
+                &format!("-rpcpassword={}", cfg.rpc_password),
+                &format!("-fallbackfee={}", cfg.fallback_fee),
                 &format!("-rpcport={QT_RPC_PORT}"),
             ])
             .stdout(logf.try_clone().ok()?)
