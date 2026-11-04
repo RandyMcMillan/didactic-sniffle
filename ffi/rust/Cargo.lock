@@ -911,7 +911,7 @@ dependencies = [
 name = "gnostr-pool"
 version = "0.1.0"
 dependencies = [
- "gnostr-pool 0.4.0",
+ "gnostr-pool 0.5.0",
  "serde",
  "serde_json",
  "stratum-core",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "gnostr-pool"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "crossterm",
