@@ -1,0 +1,13 @@
+# Node settings override for the gnostr-pool regtest demo.
+#
+# The defaults are hardcoded in examples/run-bitcoin-miner.rs (RPC_USER,
+# RPC_PASSWORD, P2P_PORT, RPC_PORT, FALLBACK_FEE) so every checkout runs the
+# node identically with no config file. Values set here override those
+# defaults for the run-bitcoin-miner and fill_mempool examples — the chain
+# stays regtest either way.
+
+rpcuser = "pleb"
+rpcpassword = "pleb"
+port = 18444
+rpcport = 18443
+fallbackfee = "0.00001"
