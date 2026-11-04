@@ -59,6 +59,15 @@ function isStale(peer) {
     const t = state.lastSeen[peer];
     return !!t && Date.now() - t.getTime() > STALE_MS;
 }
+
+// Pool membership test, shared by the peers page filter and the mesh walk:
+// a peer counts as a gnostr-pool node if it heartbeats (lastSeen) or shows
+// up in a pool topic's pubsub membership. Anything else — DHT, relays,
+// random --public swarm connections — is infrastructure noise.
+function isPoolPeer(id) {
+    if (state.lastSeen[id]) return true;
+    return Object.values(state.topicPeers).some((members) => members.includes(id));
+}
 function fmtAgo(ms) {
     const s = Math.max(0, Math.round(ms / 1000));
     if (s < 90) return s + "s ago";
@@ -678,6 +687,20 @@ async function fetchPeerDetail(peer, addr) {
     sel.addEventListener("mousedown", (e) => e.stopPropagation());
 })();
 
+// Pool-only vs full-swarm scope toggle (peers page), persisted. The filter
+// itself lives in renderPeers.
+(function () {
+    const box = el("peer-all");
+    if (!box) return;
+    box.checked = showAllSwarm;
+    box.addEventListener("change", () => {
+        showAllSwarm = box.checked;
+        try { localStorage.setItem("showAllSwarm", showAllSwarm ? "1" : "0"); } catch { /* ignore */ }
+        renderPeers();
+    });
+    box.addEventListener("mousedown", (e) => e.stopPropagation());
+})();
+
 function renderPeers() {
     const list = el("peer-list");
     if (!list) return; // only the peers view has the panel; the network view
@@ -698,7 +721,7 @@ function renderPeers() {
     }
     list.innerHTML = "";
     let peers = [...state.peers];
-    if (!showAllSwarm) peers = peers.filter((p) => state.lastSeen[p.Peer]);
+    if (!showAllSwarm) peers = peers.filter((p) => isPoolPeer(p.Peer));
     el("peer-count").textContent = showAllSwarm
         ? peers.length
         : peers.length + " / " + state.peers.length;
@@ -934,7 +957,8 @@ async function refreshTopicMesh() {
 // on loopback with CORS enabled (the run script sets
 // API.HTTPHeaders.Access-Control-Allow-Origin) and follow fixed port
 // mappings (pool-<i>: swarm 4100+i -> api 5100+i, miner-<n>: 4200+n ->
-// 5200+n). Starting from our own swarm peers, we query each node's
+// 5200+n). Starting from our own swarm peers — pool nodes only, the same
+// isPoolPeer filter the peers page uses — we query each node's
 // /swarm/peers and /pubsub/peers and accumulate the real adjacency.
 // Node names (pool-3, miner-2, ...) are learned from heartbeat messages.
 
@@ -997,6 +1021,7 @@ async function refreshTopology() {
     };
     state.peers.forEach((p) => {
         if (isStale(p.Peer)) return; // heartbeat went quiet: off the graph
+        if (!isPoolPeer(p.Peer)) return; // DHT/relay noise: off the graph
         if (selfId) edge(selfId, p.Peer);
         enqueue(p.Peer, p.Addr);
     });
@@ -1042,6 +1067,7 @@ async function refreshTopology() {
                 }
                 for (const sp of sw.Peers || []) {
                     if (isStale(sp.Peer)) continue;
+                    if (!isPoolPeer(sp.Peer)) continue;
                     edge(pid, sp.Peer);
                     enqueue(sp.Peer, sp.Addr);
                 }

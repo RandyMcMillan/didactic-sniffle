@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Peers — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=46">
+    <link rel="stylesheet" href="style.css?v=47">
 </head>
 <body data-view="peers">
     <header>
@@ -23,10 +23,13 @@
 
     <main>
         <div class="card wide">
-            <h2 id="peers-head" class="foldable-head"><span class="fold"></span>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
+            <h2 id="peers-head" class="foldable-head"><span class="fold"></span>Pool Peers <span id="peer-count" class="badge">0</span></h2>
             <div class="feed-head-row">
                 <span></span>
                 <div class="feed-controls">
+                    <label class="toggle" title="Show every libp2p swarm connection, not just heartbeating pool nodes">
+                        <input type="checkbox" id="peer-all"> all swarm
+                    </label>
                     <select id="peer-sort" title="Sort swarm peers">
                         <option value="peer">peer id</option>
                         <option value="xor">xor distance (kad)</option>
@@ -50,6 +53,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=57"></script>
+    <script src="app.js?v=59"></script>
 </body>
 </html>

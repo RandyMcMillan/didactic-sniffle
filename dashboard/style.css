@@ -387,6 +387,18 @@ body[data-view="peers"] #stale-list { max-height: 30vh; overflow-y: auto; }
     padding: 6px 8px;
     font: inherit;
 }
+.feed-controls .toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--dim);
+    padding: 6px 8px;
+    cursor: pointer;
+    user-select: none;
+}
 .sort-toggle {
     background: var(--bg);
     border: 1px solid var(--border);
