@@ -37,11 +37,45 @@ struct Args {
     datadir: String,
 }
 
-/// Node RPC settings — hardcoded (no conf file) so every checkout on every
-/// machine speaks to the node identically; the chain and auth never drift.
+/// Node RPC settings — hardcoded defaults (no conf file) so every checkout on
+/// every machine speaks to the node identically. `./bitcoin.toml` (or
+/// <crate>/bitcoin.toml) overrides individual values.
 const RPC_USER: &str = "pleb";
 const RPC_PASSWORD: &str = "pleb";
 const RPC_PORT: u16 = 18443;
+
+/// Effective RPC settings: the const defaults with any bitcoin.toml overrides.
+fn rpc_args() -> Vec<String> {
+    let mut user = RPC_USER.to_string();
+    let mut pass = RPC_PASSWORD.to_string();
+    let mut port = RPC_PORT;
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for path in [std::path::PathBuf::from("./bitcoin.toml"), root.join("bitcoin.toml")] {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let v = v.trim().trim_matches('"');
+            match k.trim() {
+                "rpcuser" => user = v.to_string(),
+                "rpcpassword" => pass = v.to_string(),
+                "rpcport" => port = v.parse().unwrap_or(port),
+                _ => {}
+            }
+        }
+        break;
+    }
+    vec![
+        "-regtest".to_string(),
+        format!("-rpcuser={user}"),
+        format!("-rpcpassword={pass}"),
+        format!("-rpcport={port}"),
+    ]
+}
 
 struct Cli {
     base: Vec<String>,
@@ -50,14 +84,9 @@ struct Cli {
 
 impl Cli {
     fn new(datadir: &str, wallet: &str) -> Self {
-        let base = vec![
-            "bitcoin-cli".to_string(),
-            "-regtest".to_string(),
-            format!("-datadir={datadir}"),
-            format!("-rpcuser={RPC_USER}"),
-            format!("-rpcpassword={RPC_PASSWORD}"),
-            format!("-rpcport={RPC_PORT}"),
-        ];
+        let mut base = vec!["bitcoin-cli".to_string()];
+        base.extend(rpc_args());
+        base.push(format!("-datadir={datadir}"));
         let mut wallet_args = base.clone();
         wallet_args.push(format!("-rpcwallet={wallet}"));
         Cli { base, wallet_args }
@@ -65,6 +94,18 @@ impl Cli {
 
     fn run(&self, wallet: bool, args: &[&str]) -> Result<String, String> {
         let argv = if wallet { &self.wallet_args } else { &self.base };
+        Self::exec(argv, args)
+    }
+
+    /// Run against a different wallet than the one this Cli was built for
+    /// (e.g. the bootstrap 'miner' wallet acting as a funding donor).
+    fn run_wallet(&self, wallet: &str, args: &[&str]) -> Result<String, String> {
+        let mut argv = self.base.clone();
+        argv.push(format!("-rpcwallet={wallet}"));
+        Self::exec(&argv, args)
+    }
+
+    fn exec(argv: &[String], args: &[&str]) -> Result<String, String> {
         let out = Command::new(&argv[0])
             .args(&argv[1..])
             .args(args)
@@ -106,48 +147,47 @@ fn hd_desc(cli: &Cli, body: &str) -> Option<String> {
         .map(String::from)
 }
 
-/// Make sure the spend wallet exists, is loaded and (on a fresh regtest
-/// chain) funded — after a --clean wipe the wallet is gone, and a standalone
-/// fill_mempool run must not depend on the orchestrator having run first.
+/// Make sure the spend wallet exists, is loaded and funded — after a --clean
+/// wipe the wallet is gone, and a standalone fill_mempool run must not depend
+/// on the orchestrator having run first. On a fresh chain the wallet is
+/// funded by mining the first 101 blocks to it; on an older chain an empty
+/// wallet pulls a stake from the bootstrap 'miner' wallet.
 fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
-    if cli.balance().is_ok() {
-        return Ok(());
+    if cli.balance().is_err()
+        && (cli.run(false, &["loadwallet", wallet]).is_err() || cli.balance().is_err())
+    {
+        let info = cli.run(false, &["getblockchaininfo"])?;
+        let chain = serde_json::from_str::<serde_json::Value>(&info)
+            .ok()
+            .and_then(|v| v["chain"].as_str().map(String::from))
+            .unwrap_or_else(|| "unknown".into());
+        if chain != "regtest" {
+            return Err(format!(
+                "wallet '{wallet}' not available and the chain is '{chain}' — wallets are auto-created on regtest only"
+            ));
+        }
+        // Fresh regtest wallet: create with descriptors, import the BIP44
+        // receive/change chains (legacy pkh + bech32 wpkh), rescanning from 0.
+        cli.run(false, &["createwallet", wallet, "false", "false", "", "false", "true", "true"])
+            .map_err(|e| format!("createwallet: {e}"))?;
+        let bodies = [
+            format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
+            format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
+            format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
+            format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
+        ];
+        let mut descs = Vec::new();
+        for (i, body) in bodies.iter().enumerate() {
+            let d = hd_desc(cli, body).ok_or("getdescriptorinfo failed")?;
+            descs.push(serde_json::json!({
+                "desc": d, "timestamp": 0, "active": true,
+                "internal": i % 2 == 1, "range": [0, 999],
+            }));
+        }
+        let payload = serde_json::to_string(&descs).map_err(|e| e.to_string())?;
+        cli.run(true, &["importdescriptors", &payload])
+            .map_err(|e| format!("importdescriptors: {e}"))?;
     }
-    // Wallet file exists but is not loaded.
-    if cli.run(false, &["loadwallet", wallet]).is_ok() && cli.balance().is_ok() {
-        return Ok(());
-    }
-    let info = cli.run(false, &["getblockchaininfo"])?;
-    let chain = serde_json::from_str::<serde_json::Value>(&info)
-        .ok()
-        .and_then(|v| v["chain"].as_str().map(String::from))
-        .unwrap_or_else(|| "unknown".into());
-    if chain != "regtest" {
-        return Err(format!(
-            "wallet '{wallet}' not available and the chain is '{chain}' — wallets are auto-created on regtest only"
-        ));
-    }
-    // Fresh regtest wallet: create with descriptors, import the BIP44
-    // receive/change chains (legacy pkh + bech32 wpkh), rescanning from 0.
-    cli.run(false, &["createwallet", wallet, "false", "false", "", "false", "true", "true"])
-        .map_err(|e| format!("createwallet: {e}"))?;
-    let bodies = [
-        format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
-        format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
-        format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
-        format!("wpkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
-    ];
-    let mut descs = Vec::new();
-    for (i, body) in bodies.iter().enumerate() {
-        let d = hd_desc(cli, body).ok_or("getdescriptorinfo failed")?;
-        descs.push(serde_json::json!({
-            "desc": d, "timestamp": 0, "active": true,
-            "internal": i % 2 == 1, "range": [0, 999],
-        }));
-    }
-    let payload = serde_json::to_string(&descs).map_err(|e| e.to_string())?;
-    cli.run(true, &["importdescriptors", &payload])
-        .map_err(|e| format!("importdescriptors: {e}"))?;
     // Fund the wallet when the chain is fresh (coinbases need 100 blocks to
     // mature, so 101 blocks minimum).
     let height: u64 = cli
@@ -163,7 +203,45 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
             .map_err(|e| format!("generatetoaddress: {e}"))?;
         println!("bootstrapped regtest chain to height 101 (wallet funded)");
     }
+    if cli.balance().map(|b| b < 0.01).unwrap_or(false) {
+        fund_from_donor(cli, wallet)?;
+    }
     cli.balance().map(|_| ())
+}
+
+/// Old chain, empty wallet: pull a stake from the bootstrap 'miner' wallet
+/// and confirm it with one block so the outputs are spendable.
+fn fund_from_donor(cli: &Cli, wallet: &str) -> Result<(), String> {
+    const DONOR: &str = "miner";
+    if wallet == DONOR {
+        return Err(format!(
+            "wallet '{wallet}' is empty and it IS the donor wallet — mine some blocks first"
+        ));
+    }
+    if cli.run_wallet(DONOR, &["getbalance"]).is_err() {
+        let _ = cli.run(false, &["loadwallet", DONOR]);
+    }
+    let donor_bal: f64 = cli
+        .run_wallet(DONOR, &["getbalance"])
+        .map_err(|e| format!("donor wallet '{DONOR}' unavailable: {e}"))?
+        .parse()
+        .map_err(|e| format!("bad donor getbalance output: {e}"))?;
+    if donor_bal < 1.0 {
+        return Err(format!(
+            "wallet '{wallet}' is empty and donor '{DONOR}' has only {donor_bal:.8} BTC — mine some blocks first"
+        ));
+    }
+    let amt = (donor_bal / 2.0).min(50.0);
+    let addr = cli
+        .run(true, &["getnewaddress", "", "bech32"])
+        .map_err(|e| format!("getnewaddress: {e}"))?;
+    cli.run_wallet(DONOR, &["sendtoaddress", &addr, &fmt_btc(amt)])
+        .map_err(|e| format!("donor sendtoaddress: {e}"))?;
+    // Confirm the funding tx so the received outputs are spendable.
+    cli.run(false, &["generatetoaddress", "1", &addr])
+        .map_err(|e| format!("generatetoaddress: {e}"))?;
+    println!("funded '{wallet}' with {} BTC from '{DONOR}'", fmt_btc(amt));
+    Ok(())
 }
 
 impl Rng {
@@ -258,6 +336,13 @@ fn main() {
             }
             other => {
                 let msg = other.unwrap_or_else(|e| e);
+                // -6 "chain of transactions" is the 25-unconfirmed-descendant
+                // limit, not a real failure — the pool mines several blocks a
+                // second, so wait for a confirmation and keep going.
+                if msg.contains("code: -6") || msg.contains("chain of transactions") {
+                    std::thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
                 eprintln!("send failed: {msg}");
                 eprintln!("stopping after {n} send(s).");
                 std::process::exit(1);
