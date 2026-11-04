@@ -20,7 +20,8 @@ use std::time::Duration;
 // metadata (build.rs): bump the crate name or [package.metadata.pool]
 // protocol and every consumer follows.
 use pool_bridge::{
-    AGENT_SUFFIX, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL, TOPIC_SHARES, TOPIC_TEMPLATES,
+    AGENT_SUFFIX, PROTO_ID, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL, TOPIC_SHARES,
+    TOPIC_TEMPLATES,
 };
 
 const POOL_TOPICS: [&str; 5] = [
@@ -79,6 +80,8 @@ fn main() {
             return;
         }
     };
+    // Shared with the heartbeat thread below.
+    let node = std::sync::Arc::new(node);
     println!("peer id: {:?}", node.peer_id());
 
     // Join the pool swarm if a coordinator address is given.
@@ -101,6 +104,26 @@ fn main() {
             Ok(sub) => subs.push(sub),
             Err(e) => eprintln!("warning: subscribe {topic}: {e}"),
         }
+    }
+
+    // Publish a health heartbeat like every other pool node, so the
+    // dashboard itself is a named, stale-detectable citizen of the mesh
+    // graph (a quiet dashboard otherwise lingers on the graph as an
+    // anonymous node forever).
+    {
+        let peer = node.peer_id().unwrap_or_default();
+        let node = std::sync::Arc::clone(&node);
+        thread::spawn(move || loop {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let payload = format!(
+                "{{\"type\":\"health\",\"pool\":\"dashboard\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"ts\":{ts}}}"
+            );
+            let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
+            thread::sleep(Duration::from_secs(5));
+        });
     }
 
     // Mount the vendored dashboard assets and serve API + dashboard on a

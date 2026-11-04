@@ -320,6 +320,10 @@ body[data-view="topics"] .card.wide {
 }
 body[data-view="peers"] #peer-list,
 body[data-view="topics"] #topic-mesh { flex: 1; min-height: 0; overflow-y: auto; }
+/* The stale-peers log stays compact below the live swarm list. */
+body[data-view="peers"] #stale-card { flex: none; }
+body[data-view="peers"] #stale-card[hidden] { display: none; }
+body[data-view="peers"] #stale-list { max-height: 30vh; overflow-y: auto; }
 
 /* Mesh node detail panel: opens beside the graph when a node circle is
    pressed; the graph flexes smaller to make room. */
