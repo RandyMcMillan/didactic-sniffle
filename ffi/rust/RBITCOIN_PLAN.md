@@ -28,7 +28,7 @@ chain, one mempool.
 | `src/main.rs` `ensure_bitcoind` (gnostr-pool binary) | `bitcoind -regtest -daemon` | `rbitcoin-node --network regtest --rpc-listen 127.0.0.1:18443` |
 | `btc()` wrapper | `bitcoin-cli` getblockchaininfo, getblockcount, addnode, stop, getmempoolinfo, getrawmempool (verbose) | same method names via `rbitcoin-cli` or direct JSON-RPC |
 | maturity bootstrap | `createwallet`, `loadwallet`, `getnewaddress`, `generatetoaddress 101` | `generatetoaddress` to a fixed regtest address (no wallet — see Gap 1) |
-| `--tx-spam`, `fill_mempool.rs` | wallet `sendtoaddress` self-sends | Gap 1: needs an in-tree regtest signer (Step 4) |
+| `--tx-spam`, `fill_mempool.rs` | wallet `sendtoaddress` self-sends | **done via the Core wallet sidecar** (supersedes Step 4 — see below) |
 | pleblottery `pool_server` | `start_template_provider()` → vendored bitcoin-sv2-tp bitcoind | rbitcoin `--sv2-tp-listen 127.0.0.1:8442` (TDP push, no polling) |
 | `peer_tp_bitcoind` | cookie RPC `addnode` to sync the TP's private chain | **deleted** — TP is in-process on the same node |
 | `--gui` (start_gui) | bitcoin-qt second node + wallet payout address | second `rbitcoin-node --sh-index` + Esplora REST (Step 5), or drop the flag |
@@ -144,8 +144,8 @@ BIP39 "abandon … art" test vector at m/44'/1'/0'/0/0 — computed via BIP173,
 **not** the committed config.toml address). The pool pays that same address
 unless `--gui` overrides. Live boot verified end-to-end: fresh `--clean`
 boot reached height 101+, pool coinbases flow, CPU miner shares advance the
-chain. `--tx-spam` is gated off with a pointer to Step 4 (signer scope);
-`fill_mempool` still uses wallet RPC and fails until Step 4 lands.
+chain. `--tx-spam` and `fill_mempool` sign through the Core wallet sidecar
+(Step 4 superseded below).
 
 - **Contract:** drop `createwallet`/`loadwallet`/`getnewaddress` from
   `ensure_chain_node`. Maturity bootstrap mines
@@ -183,6 +183,27 @@ chain. `--tx-spam` is gated off with a pointer to Step 4 (signer scope);
   advances `getblockcount` (SubmitSolution → rbitcoin `accept_block`).
 
 ### Step 4 — Regtest mempool filler without a wallet (`--tx-spam`, `fill_mempool`)
+
+**Superseded (2026-11-04):** the user decided to keep the Bitcoin Core
+dependency for wallet duties, so no in-tree signer is being built. Instead
+the orchestrator runs a **Core wallet sidecar**: the in-tree `bitcoind`
+built from `rbitcoin/third_party/bitcoin` (`make core`, pinned v32.1) on
+`./data-wallet`, RPC 18643, P2P 18646, peered to rbitcoin via
+`addnode 127.0.0.1:18444`. The orchestrator creates/loads a `miner-hd`
+descriptor wallet on it and imports the test-vector BIP44 receive/change
+chains (pkh + wpkh, `timestamp: 0`), so one rescan assigns it every
+bootstrap and pool coinbase. `fill_mempool` (now `--rpcport 18643`,
+`--datadir ./data-wallet`, preferring the in-tree `bitcoin-cli`) and
+`--tx-spam` both sign through it, headless or with `--gui`. The original
+signer contract below is kept for reference should the Core dependency ever
+be dropped. Live-verified end-to-end by `scripts/smoke.sh`.
+
+Two v32 gotchas this surfaced: `getdescriptorinfo` strips private keys from
+its returned `descriptor` field (take the `checksum` field, keep your tprv
+body), and pleblottery's `BIP32_ROOT_XPRV` does **not** derive its
+`BIP44_ACCOUNT_XPRV` — import descriptors from the account key
+(`tprv8g1n…`) with relative `/0/*` `/1/*` paths; the account key is pinned
+by `FIRST_RECEIVE_PUBKEY` / `FIRST_LEGACY_ADDRESS`.
 
 - **Contract:** a small in-tree regtest-only signer replaces wallet
   `sendtoaddress`: derive the test-vector wallet key (same BIP39 seed as
