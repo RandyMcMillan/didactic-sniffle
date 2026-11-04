@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Peers — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=42">
+    <link rel="stylesheet" href="style.css?v=43">
 </head>
 <body data-view="peers">
     <header>
@@ -26,8 +26,15 @@
             <h2 id="peers-head" class="foldable-head"><span class="fold"></span>Swarm Peers <span id="peer-count" class="badge">0</span></h2>
             <div id="peer-list" class="mono"></div>
         </div>
+
+        <!-- Pool nodes whose heartbeats went quiet: dropped from the mesh
+             graph, logged here with their last known vitals. -->
+        <div class="card wide" id="stale-card" hidden>
+            <h2>Stale Peers <span id="stale-count" class="badge">0</span></h2>
+            <div id="stale-list" class="mono"></div>
+        </div>
     </main>
 
-    <script src="app.js?v=52"></script>
+    <script src="app.js?v=54"></script>
 </body>
 </html>

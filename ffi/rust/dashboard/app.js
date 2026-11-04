@@ -49,6 +49,24 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
     drawMesh();
 });
 
+// Stale peer detection: every pool node heartbeats every 5s; missing four
+// beats (20s) means the node is gone or wedged. Stale peers drop out of the
+// mesh graph (refreshTopology skips them) and are logged on the peers page
+// with their last known vitals instead. Peers that never heartbeated (random
+// IPFS peers in --public mode) are never stale by this measure.
+const STALE_MS = 20000;
+function isStale(peer) {
+    const t = state.lastSeen[peer];
+    return !!t && Date.now() - t.getTime() > STALE_MS;
+}
+function fmtAgo(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 90) return s + "s ago";
+    const m = Math.round(s / 60);
+    if (m < 90) return m + "m ago";
+    return Math.round(m / 60) + "h ago";
+}
+
 // Default pool protocol namespace, derived from the topic list:
 // "gnostr-pool/shares/v1" -> "gnostr-pool/v1". Heartbeats carrying a
 // "proto" field override this — the dashboard detects the namespace the
@@ -65,6 +83,9 @@ const state = {
     nodes: {},           // peerId -> {api?, self?, leaf?} (network view)
     edges: {},           // "a|b" -> {a, b, topics: {}} (network view)
     names: {},           // peerId -> node name learned from heartbeats
+    lastSeen: {},        // peerId -> Date of the last heartbeat (all pool nodes)
+    peerFacts: {},       // peerId -> {latency, agent, addr, when} last known
+    peerTopics: {},      // peerId -> [topics] last known memberships
     miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
     clocks: {},          // peerId -> {offset_ms, slew_rate, status, samples} from heartbeats
     protocols: {},       // pool protocol namespace -> heartbeat count
@@ -107,11 +128,18 @@ function saveState() {
         for (const [peer, m] of Object.entries(state.miners)) {
             miners[peer] = { ...m, lastSeen: iso(m.lastSeen) };
         }
+        const lastSeen = {};
+        for (const [peer, t] of Object.entries(state.lastSeen)) {
+            lastSeen[peer] = iso(t);
+        }
         localStorage.setItem(STATE_KEY, JSON.stringify({
             v: 1,
             savedAt: Date.now(),
             names: keep(state.names, prev.names),
             miners: keep(miners, prev.miners),
+            lastSeen: keep(lastSeen, prev.lastSeen),
+            peerFacts: keep(state.peerFacts, prev.peerFacts),
+            peerTopics: keep(state.peerTopics, prev.peerTopics),
             clocks: keep(state.clocks, prev.clocks),
             protocols: keep(state.protocols, prev.protocols),
             chains: keep(state.chains, prev.chains),
@@ -138,6 +166,11 @@ function loadState() {
     for (const [peer, m] of Object.entries(snap.miners || {})) {
         state.miners[peer] = { ...m, lastSeen: new Date(m.lastSeen || Date.now()) };
     }
+    for (const [peer, t] of Object.entries(snap.lastSeen || {})) {
+        state.lastSeen[peer] = new Date(t);
+    }
+    state.peerFacts = snap.peerFacts || {};
+    state.peerTopics = snap.peerTopics || {};
     state.messages = (snap.messages || [])
         .slice(0, MAX_FEED)
         .map((m) => ({ ...m, when: new Date(m.when || Date.now()) }));
@@ -454,6 +487,17 @@ async function refreshPeers() {
     // verbose adds the per-connection stream list (protocols in use).
     const res = await apiJson("/swarm/peers?verbose=true");
     state.peers = res.Peers || [];
+    // Remember each peer's vitals; when a pool node goes stale its last
+    // known latency/agent/address are what the peers page logs.
+    const now = Date.now();
+    for (const p of state.peers) {
+        const f = state.peerFacts[p.Peer] || {};
+        if (p.Addr) f.addr = p.Addr;
+        if (p.Latency) f.latency = p.Latency;
+        if (p.Identify && p.Identify.AgentVersion) f.agent = fmtAgent(p.Identify.AgentVersion);
+        f.when = now;
+        state.peerFacts[p.Peer] = f;
+    }
     renderPeers();
 }
 
@@ -539,6 +583,7 @@ function renderPeers() {
     const peers = [...state.peers].sort((a, b) => a.Peer.localeCompare(b.Peer));
     if (!peers.length) {
         list.innerHTML = "<div class='empty'>No swarm peers</div>";
+        renderStalePeers();
         return;
     }
     // Deep link: peers.html?peer=<id> opens and highlights that peer's card
@@ -617,6 +662,53 @@ function renderPeers() {
         }
         list.appendChild(group);
     }
+    renderStalePeers();
+}
+
+// Stale peers log (peers page): pool nodes whose heartbeats went quiet
+// (STALE_MS). They are off the mesh graph; here they keep their last known
+// latency, bandwidth, agent and topics until the page session ends.
+function renderStalePeers() {
+    const list = el("stale-list");
+    if (!list) return;
+    const stale = Object.entries(state.lastSeen)
+        .filter(([, t]) => Date.now() - t.getTime() > STALE_MS)
+        .sort((a, b) => b[1].getTime() - a[1].getTime());
+    const card = el("stale-card");
+    if (card) card.hidden = !stale.length;
+    el("stale-count").textContent = stale.length;
+    list.innerHTML = "";
+    for (const [peer, seen] of stale) {
+        const f = state.peerFacts[peer] || {};
+        const d = peerDetails[peer];
+        const name = state.names[peer];
+        const topics = (state.peerTopics[peer] || []).slice().sort();
+        const bwText = d && d.bw
+            ? humanBytes(d.bw.RateIn || 0) + "/s in · " + humanBytes(d.bw.RateOut || 0) + "/s out" +
+              "  (" + humanBytes(d.bw.TotalIn || 0) + " in · " + humanBytes(d.bw.TotalOut || 0) + " out total)"
+            : "—";
+        const group = document.createElement("div");
+        group.className = "msg-group open";
+        group.innerHTML =
+            "<div class='msg-group-head'>" +
+            roleIcon(peer) +
+            "<span class='mono' title='" + peer + "'>" + (name || shortPeer(peer)) + "</span>" +
+            "<span class='group-latest'>last seen " + fmtAgo(Date.now() - seen.getTime()) + "</span>" +
+            "</div>" +
+            "<div class='msgs'><dl class='peer-detail'>" +
+            "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + peer + "</dd>" +
+            (name ? "<dt>Name</dt><dd>" + roleIcon(peer) + name + "</dd>" : "") +
+            (f.addr ? "<dt>Address</dt><dd class='copyable' title='click to copy'>" + f.addr + "</dd>" : "") +
+            "<dt>Latency</dt><dd>" + (f.latency || "—") + "</dd>" +
+            "<dt>Bandwidth</dt><dd>" + bwText + "</dd>" +
+            "<dt>Agent</dt><dd>" + ((d && d.agent) || f.agent || "—") + "</dd>" +
+            (topics.length
+                ? "<dt>Topics</dt><dd>" + topics.map((t) =>
+                    "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+            "<dt>Heartbeat</dt><dd class='clock-bad'>stale — " + fmtAgo(Date.now() - seen.getTime()) + "</dd>" +
+            "</dl></div>";
+        list.appendChild(group);
+    }
 }
 
 async function refreshTopicMesh() {
@@ -638,6 +730,13 @@ async function refreshTopicMesh() {
     POOL_TOPICS.forEach((topic, i) => {
         const peers = results[i];
         state.topicPeers[topic] = peers;
+        // Last-known membership per peer: stale peers keep their topics so
+        // the peers page can log what they were part of.
+        for (const m of peers) {
+            const set = new Set(state.peerTopics[m] || []);
+            set.add(topic);
+            state.peerTopics[m] = [...set];
+        }
         if (!box) return;
 
         const row = document.createElement("div");
@@ -730,12 +829,14 @@ async function refreshTopology() {
         }
     };
     state.peers.forEach((p) => {
+        if (isStale(p.Peer)) return; // heartbeat went quiet: off the graph
         if (selfId) edge(selfId, p.Peer);
         enqueue(p.Peer, p.Addr);
     });
     // Our own topic-mesh memberships (dashboard node's view).
     for (const [topic, members] of Object.entries(state.topicPeers)) {
         members.forEach((m) => {
+            if (isStale(m)) return;
             if (selfId) edge(selfId, m).topics[topic] = true;
         });
     }
@@ -749,22 +850,42 @@ async function refreshTopology() {
             try {
                 const id = await peerApi(n.api, "/id");
                 const pid = id.ID;
+                // Capture vitals during the walk so the detail panel and the
+                // stale log have data even for nodes our own daemon never
+                // connected to directly.
+                const f = state.peerFacts[pid] || (state.peerFacts[pid] = {});
+                if (id.AgentVersion) f.agent = fmtAgent(id.AgentVersion);
+                f.when = Date.now();
                 nodes[pid] = { api: n.api };
-                // Peers and all topic memberships in parallel — sequential
-                // round trips made a dead node cost ~20s per walk round.
-                const [sw, ...topicResults] = await Promise.all([
+                // Peers, bandwidth and all topic memberships in parallel —
+                // sequential round trips made a dead node cost ~20s per walk
+                // round.
+                const [sw, bw, ...topicResults] = await Promise.all([
                     peerApi(n.api, "/swarm/peers"),
+                    peerApi(n.api, "/stats/bw").catch(() => null),
                     ...POOL_TOPICS.map((t) =>
                         peerApi(n.api, "/pubsub/peers?arg=" + encodeTopic(t)).catch(() => null)),
                 ]);
+                if (bw) {
+                    const d = peerDetails[pid] || (peerDetails[pid] = { when: 0 });
+                    if (!d.when || Date.now() - d.when > 3000) {
+                        d.bw = bw;
+                        d.when = Date.now();
+                    }
+                }
                 for (const sp of sw.Peers || []) {
+                    if (isStale(sp.Peer)) continue;
                     edge(pid, sp.Peer);
                     enqueue(sp.Peer, sp.Addr);
                 }
                 POOL_TOPICS.forEach((topic, i) => {
                     const tp = topicResults[i];
                     for (const member of (tp && tp.Strings) || []) {
+                        if (isStale(member)) continue;
                         edge(pid, member).topics[topic] = true;
+                        const set = new Set(state.peerTopics[member] || []);
+                        set.add(topic);
+                        state.peerTopics[member] = [...set];
                     }
                 });
             } catch { /* node unreachable or CORS off; it stays a leaf */ }
@@ -935,23 +1056,32 @@ async function refreshMeshDetail() {
     const id = state.meshDetailPeer;
     if (!id) return;
     const p = state.peers.find((x) => x.Peer === id);
-    el("md-latency").textContent = (p && p.Latency) || "—";
+    const f = state.peerFacts[id] || {};
+    const d = peerDetails[id];
+    const bwText = (bw) => humanBytes(bw.RateIn || 0) + "/s in · " + humanBytes(bw.RateOut || 0) + "/s out";
+    el("md-latency").textContent = (p && p.Latency) || f.latency || "—";
     const api = state.nodes[id] && state.nodes[id].api;
     if (!api) {
-        el("md-bw").textContent = "—";
+        // Leaf node (API unknown): show the last vitals the walk captured.
+        el("md-bw").textContent = d && d.bw ? bwText(d.bw) : "—";
+        if (f.agent) el("md-agent").textContent = f.agent;
         return;
     }
     try {
         const bw = await peerApi(api, "/stats/bw");
-        el("md-bw").textContent = humanBytes(bw.RateIn) + "/s in · " + humanBytes(bw.RateOut) + "/s out";
-    } catch { el("md-bw").textContent = "api unreachable"; }
+        el("md-bw").textContent = bwText(bw);
+    } catch {
+        el("md-bw").textContent = d && d.bw ? bwText(d.bw) + " (last known)" : "api unreachable";
+    }
     try {
         const nid = await peerApi(api, "/id");
         el("md-agent").textContent = fmtAgent(nid.AgentVersion);
         const addrs = nid.Addresses || [];
         el("md-addrs").innerHTML = addrs.slice(0, 4).map((a) => "<div>" + a + "</div>").join("") +
             (addrs.length > 4 ? "<div>+" + (addrs.length - 4) + " more</div>" : "");
-    } catch { /* leave stale */ }
+    } catch {
+        if (f.agent) el("md-agent").textContent = f.agent + " (last known)";
+    }
 }
 
 function openMeshDetail(id) {
@@ -1065,6 +1195,7 @@ function pushMessage(topic, msg) {
     // carry the run's nonce partition and share count for the miners panel.
     if (obj && obj.peer && obj.pool) {
         state.names[obj.peer] = obj.pool;
+        state.lastSeen[obj.peer] = new Date(); // liveness for stale detection
         if (obj.clock) state.clocks[obj.peer] = obj.clock;
         if (obj.proto) {
             const isNew = !(obj.proto in state.protocols);
