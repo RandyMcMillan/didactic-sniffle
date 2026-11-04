@@ -6,3 +6,4 @@
 	path = ffi/rust/rbitcoin/third_party/bitcoin
 	url = https://github.com/bitcoin/bitcoin.git
 	shallow = true
+        ignore = dirty
