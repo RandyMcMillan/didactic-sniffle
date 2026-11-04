@@ -1664,6 +1664,42 @@ fn start_mempool_feed(node: Arc<ipfs::Node>) {
     println!("mempool feed: publishing {TOPIC_MEMPOOL} every 2s");
 }
 
+/// Publish the current block template — what the miners are mining right
+/// now — on gnostr-pool/templates/v1 every 2s for the dashboard's local tab.
+fn start_template_feed(node: Arc<ipfs::Node>) {
+    std::thread::spawn(move || loop {
+        let tpl: Option<serde_json::Value> =
+            btc(&["getblocktemplate", "{\"rules\":[\"segwit\"]}"])
+                .and_then(|s| serde_json::from_str(&s).ok());
+        let Some(tpl) = tpl else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = serde_json::json!({
+            "type": "template",
+            "height": tpl["height"].as_u64().unwrap_or(0),
+            "prev_hash": tpl["previousblockhash"].as_str().unwrap_or(""),
+            "bits": tpl["bits"].as_str().unwrap_or(""),
+            "target": tpl["target"].as_str().unwrap_or(""),
+            "curtime": tpl["curtime"].as_u64().unwrap_or(0),
+            "coinbase_value": tpl["coinbasevalue"].as_u64().unwrap_or(0),
+            "tx_count": tpl["transactions"]
+                .as_array()
+                .map(|t| t.len())
+                .unwrap_or(0),
+            "ts": ts,
+        });
+        let _ = node
+            .pubsub_publish(TOPIC_TEMPLATES, payload.to_string().as_bytes());
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    println!("template feed: publishing {TOPIC_TEMPLATES} every 2s");
+}
+
 /// Launch the BFT time-sync sidecar for a node: samples peer heartbeats on
 /// the control topic, runs the Marzullo/BFT consensus, and writes the clock
 /// state to `$IPFS_HOME/<name>.clock` for the heartbeat to embed.
@@ -2229,6 +2265,7 @@ fn main() {
             start_discovery_sidecar(node.api, node.handle.clone());
         }
         start_mempool_feed(node.handle.clone());
+        start_template_feed(node.handle.clone());
 
         println!("{} up: peer {}", node.name, node.peer);
         println!(
@@ -2353,6 +2390,7 @@ fn main() {
             }
         }
         start_mempool_feed(nodes[0].handle.clone());
+        start_template_feed(nodes[0].handle.clone());
 
         println!("IPFS pool cluster up ({} nodes):", all.len());
         for n in &all {

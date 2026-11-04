@@ -493,6 +493,89 @@ try { peerFold = JSON.parse(localStorage.getItem("peerFoldOpen") || "{}"); } cat
 let staleFold = {};
 try { staleFold = JSON.parse(localStorage.getItem("staleFoldOpen") || "{}"); } catch { /* private mode */ }
 
+// Swarm peer sort order, persisted. "xor" is the libp2p kad distance from
+// our own peer ID: kbucket keys are sha256 of the peer's multihash bytes
+// (go-libp2p kb.ConvertKey / rust-libp2p KeyBytes), distance is the 256-bit
+// XOR ordered big-endian — closest first.
+let peerSort = "peer";
+try { peerSort = localStorage.getItem("peerSort") || "peer"; } catch { /* private mode */ }
+
+const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function b58decode(s) {
+    const out = [];
+    for (const ch of s) {
+        let carry = B58_ALPHABET.indexOf(ch);
+        if (carry < 0) return null;
+        for (let i = 0; i < out.length; i++) {
+            carry += out[i] * 58;
+            out[i] = carry & 0xff;
+            carry >>= 8;
+        }
+        while (carry) { out.push(carry & 0xff); carry >>= 8; }
+    }
+    for (const ch of s) { if (ch === "1") out.push(0); else break; }
+    return new Uint8Array(out.reverse());
+}
+
+// peerId -> Uint8Array(32) | null, filled on demand (sha256 is async).
+const kadKeyCache = {};
+async function kadKey(id) {
+    if (!(id in kadKeyCache)) {
+        const raw = b58decode(id);
+        kadKeyCache[id] = raw
+            ? new Uint8Array(await crypto.subtle.digest("SHA-256", raw))
+            : null;
+    }
+    return kadKeyCache[id];
+}
+// Fill the cache for our own ID + all swarm peers before an xor render.
+async function ensureKadKeys() {
+    const ids = state.peers.map((p) => p.Peer);
+    if (state.self && state.self.ID) ids.push(state.self.ID);
+    await Promise.all(ids.map(kadKey));
+}
+
+// XOR distance to our own peer ID as {hex, cpl} (common prefix length, the
+// kad "closeness" measure); null until both kad keys are cached.
+function kadDistance(peerId) {
+    const self = state.self && state.self.ID;
+    const local = self && kadKeyCache[self];
+    const remote = kadKeyCache[peerId];
+    if (!local || !remote) return null;
+    const d = new Uint8Array(32);
+    let cpl = 0, seen = false;
+    for (let i = 0; i < 32; i++) {
+        d[i] = local[i] ^ remote[i];
+        for (let b = 7; b >= 0 && !seen; b--) {
+            if (d[i] & (1 << b)) seen = true; else cpl++;
+        }
+    }
+    const hex = [...d.subarray(0, 8)]
+        .map((x) => x.toString(16).padStart(2, "0"))
+        .join("");
+    return { hex, cpl };
+}
+
+function xorDistanceCmp(a, b) {
+    const self = state.self && state.self.ID;
+    const local = self && kadKeyCache[self];
+    const ka = kadKeyCache[a], kb = kadKeyCache[b];
+    if (!local || !ka || !kb) return a.localeCompare(b);
+    for (let i = 0; i < 32; i++) {
+        const da = local[i] ^ ka[i], db = local[i] ^ kb[i];
+        if (da !== db) return da - db;
+    }
+    return 0;
+}
+
+// kubo reports latency strings like "1.23ms"; missing/odd values sort last.
+function latencyMs(p) {
+    const m = /([\d.]+)\s*(ns|µs|us|ms|s)?/.exec(p.Latency || "");
+    if (!m) return Infinity;
+    const scale = { ns: 1e-6, "µs": 1e-3, us: 1e-3, ms: 1, s: 1000 }[m[2] || "ms"];
+    return parseFloat(m[1]) * scale;
+}
+
 async function refreshPeers() {
     // verbose adds the per-connection stream list (protocols in use).
     const res = await apiJson("/swarm/peers?verbose=true");
@@ -508,6 +591,7 @@ async function refreshPeers() {
         f.when = now;
         state.peerFacts[p.Peer] = f;
     }
+    if (peerSort === "xor") await ensureKadKeys();
     renderPeers();
 }
 
@@ -570,6 +654,22 @@ async function fetchPeerDetail(peer, addr) {
     });
 })();
 
+// Peer sort select: switching to "xor" lazily hashes the kad keys before
+// re-rendering; the mousedown stop keeps the fold gesture from swallowing
+// the click.
+(function () {
+    const sel = el("peer-sort");
+    if (!sel) return;
+    sel.value = peerSort;
+    sel.addEventListener("change", async () => {
+        peerSort = sel.value;
+        try { localStorage.setItem("peerSort", peerSort); } catch { /* ignore */ }
+        if (peerSort === "xor") await ensureKadKeys();
+        renderPeers();
+    });
+    sel.addEventListener("mousedown", (e) => e.stopPropagation());
+})();
+
 function renderPeers() {
     const list = el("peer-list");
     if (!list) return; // only the peers view has the panel; the network view
@@ -590,7 +690,11 @@ function renderPeers() {
         });
     }
     list.innerHTML = "";
-    const peers = [...state.peers].sort((a, b) => a.Peer.localeCompare(b.Peer));
+    let peers = [...state.peers];
+    if (peerSort === "xor") peers.sort((a, b) => xorDistanceCmp(a.Peer, b.Peer));
+    else if (peerSort === "latency") peers.sort((a, b) => latencyMs(a) - latencyMs(b));
+    else if (peerSort === "name") peers.sort((a, b) => (state.names[a.Peer] || "~" + a.Peer).localeCompare(state.names[b.Peer] || "~" + b.Peer));
+    else peers.sort((a, b) => a.Peer.localeCompare(b.Peer));
     if (!peers.length) {
         list.innerHTML = "<div class='empty'>No swarm peers</div>";
         renderStalePeers();
@@ -633,12 +737,14 @@ function renderPeers() {
                 ? humanBytes(d.bw.RateIn || 0) + "/s in · " + humanBytes(d.bw.RateOut || 0) + "/s out" +
                   "  (" + humanBytes(d.bw.TotalIn || 0) + " in · " + humanBytes(d.bw.TotalOut || 0) + " out total)"
                 : !d ? "fetching…" : d.error ? "peer API unreachable" : "—";
+            const kad = kadDistance(p.Peer);
             const body = document.createElement("div");
             body.className = "msgs";
             body.innerHTML = "<dl class='peer-detail'>" +
                 "<dt>Peer ID</dt><dd class='copyable' title='click to copy'>" + p.Peer + "</dd>" +
                 (name ? "<dt>Name</dt><dd>" + roleIcon(p.Peer) + name + "</dd>" : "") +
                 "<dt>Address</dt><dd class='copyable' title='click to copy'>" + (p.Addr || "—") + "</dd>" +
+                (kad ? "<dt>Kad distance</dt><dd>" + kad.hex + "… <span class='gaps'>cpl " + kad.cpl + "</span></dd>" : "") +
                 (d && d.addrs && d.addrs.length
                     ? "<dt>Listen addrs</dt><dd>" + d.addrs.slice(0, 4).map((a) => "<div class='copyable' title='click to copy'>" + a + "</div>").join("") +
                       (d.addrs.length > 4 ? "<div>+" + (d.addrs.length - 4) + " more</div>" : "") + "</dd>" : "") +
@@ -687,6 +793,21 @@ function renderStalePeers() {
     const card = el("stale-card");
     if (card) card.hidden = !stale.length;
     el("stale-count").textContent = stale.length;
+    // Clear button: forget every stale entry (the localStorage snapshot
+    // keeps them across reloads, so an explicit clear is the only way out).
+    const clr = el("stale-clear");
+    if (clr && !clr.dataset.bound) {
+        clr.dataset.bound = "1";
+        clr.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            const now = Date.now();
+            for (const [peer, t] of Object.entries(state.lastSeen)) {
+                if (now - t.getTime() > STALE_MS) delete state.lastSeen[peer];
+            }
+            saveState();
+            renderStalePeers();
+        });
+    }
     // Delegated mousedown toggle (stream re-renders can't swallow a click).
     if (!list.dataset.foldBound) {
         list.dataset.foldBound = "1";
@@ -1256,6 +1377,11 @@ function pushMessage(topic, msg) {
     if (obj && obj.type === "mempool") {
         handleMempool(obj);
     }
+    // Template feed (gnostr-pool/templates/v1): the orchestrator publishes
+    // the current getblocktemplate every 2s — the block miners are mining.
+    if (obj && obj.type === "template") {
+        handleTemplate(obj);
+    }
 
     const from = decodeTopic(msg.from || "?");
     state.messages.unshift({ topic, from, when: new Date(), body: pretty });
@@ -1471,6 +1597,34 @@ const MP_MINED_MS = 1400;    // mined txs flash, then vanish from the block
 function fmtBtc(n) {
     if (n == null || isNaN(n)) return "—";
     return Number(n).toFixed(8).replace(/\.?0+$/, "") + " BTC";
+}
+
+// ---------------------------------------------------------------------------
+// Template feed — local view "Block Template" card: the block the miners are
+// mining right now, from the orchestrator's getblocktemplate poll (every 2s).
+// ---------------------------------------------------------------------------
+
+let tplLastTs = 0;
+
+function handleTemplate(t) {
+    if (VIEW !== "local") return;
+    if (t.ts && t.ts <= tplLastTs) return; // duplicate/stale feed message
+    tplLastTs = t.ts || 0;
+    if (!el("tpl-height")) return;
+    el("tpl-height").textContent = t.height ?? "—";
+    el("tpl-prev").textContent = t.prev_hash || "—";
+    el("tpl-prev").title = t.prev_hash || "";
+    el("tpl-txs").textContent = t.tx_count ?? "—";
+    el("tpl-coinbase").textContent =
+        t.coinbase_value != null ? fmtBtc(t.coinbase_value / 1e8) : "—";
+    el("tpl-bits").textContent = t.bits || "—";
+    el("tpl-target").textContent = t.target || "—";
+    el("tpl-target").title = t.target || "";
+    el("tpl-time").textContent =
+        t.curtime ? new Date(t.curtime * 1000).toLocaleTimeString() : "—";
+    el("tpl-age").textContent = t.ts
+        ? Math.max(0, Math.round(Date.now() / 1000 - t.ts)) + "s ago"
+        : "—";
 }
 
 function handleMempool(m) {
@@ -1754,8 +1908,10 @@ if (VIEW === "local") {
     poll(refreshBandwidth, 2000);
     poll(refreshPins, 5000);
     poll(refreshTopics, 5000);
-    // Heartbeats on the control topic feed the miners panel.
+    // Heartbeats on the control topic feed the miners panel; the templates
+    // topic feeds the Block Template card.
     streamTopic("gnostr-pool/control/v1");
+    streamTopic("gnostr-pool/templates/v1");
 } else if (VIEW === "mempool") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);

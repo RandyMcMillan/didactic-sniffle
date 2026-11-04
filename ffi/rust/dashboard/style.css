@@ -398,6 +398,10 @@ body[data-view="peers"] #stale-list { max-height: 30vh; overflow-y: auto; }
 .sort-toggle::before { content: "\25B2"; }
 .sort-toggle.desc::before { content: "\25BC"; }
 .sort-toggle:hover { color: var(--fg); }
+/* Stale peers card: the clear button sits right-aligned on the h2 line. */
+.stale-head { display: flex; align-items: center; gap: 8px; }
+.clear-btn { margin-left: auto; background: none; border: 1px solid var(--border); border-radius: 6px; color: var(--dim); padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.clear-btn:hover { color: var(--fg); }
 .peer-detail { padding: 10px 12px; }
 /* Role glyphs: droplet = pool (blue), pickaxe = miner (green). */
 .role-icon { display: inline-block; vertical-align: -2px; margin-right: 5px; }
