@@ -500,6 +500,14 @@ try { staleFold = JSON.parse(localStorage.getItem("staleFoldOpen") || "{}"); } c
 let peerSort = "peer";
 try { peerSort = localStorage.getItem("peerSort") || "peer"; } catch { /* private mode */ }
 
+// Peers page scope: by default only pool nodes (peers that heartbeat on the
+// gnostr-pool topics) are listed — in --public mode the raw swarm is mostly
+// DHT/relay noise. The toggle shows the full swarm for debugging. The
+// filter is render-time only: refreshPeers keeps state.peers complete for
+// the network view's topology walk.
+let showAllSwarm = false;
+try { showAllSwarm = localStorage.getItem("showAllSwarm") === "1"; } catch { /* private mode */ }
+
 const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 function b58decode(s) {
     const out = [];
@@ -675,7 +683,6 @@ function renderPeers() {
     if (!list) return; // only the peers view has the panel; the network view
     // still polls refreshPeers because the topology walk starts from
     // state.peers.
-    el("peer-count").textContent = state.peers.length;
     // Delegated mousedown toggle (stream re-renders can't swallow a click).
     if (!list.dataset.foldBound) {
         list.dataset.foldBound = "1";
@@ -691,12 +698,18 @@ function renderPeers() {
     }
     list.innerHTML = "";
     let peers = [...state.peers];
+    if (!showAllSwarm) peers = peers.filter((p) => state.lastSeen[p.Peer]);
+    el("peer-count").textContent = showAllSwarm
+        ? peers.length
+        : peers.length + " / " + state.peers.length;
     if (peerSort === "xor") peers.sort((a, b) => xorDistanceCmp(a.Peer, b.Peer));
     else if (peerSort === "latency") peers.sort((a, b) => latencyMs(a) - latencyMs(b));
     else if (peerSort === "name") peers.sort((a, b) => (state.names[a.Peer] || "~" + a.Peer).localeCompare(state.names[b.Peer] || "~" + b.Peer));
     else peers.sort((a, b) => a.Peer.localeCompare(b.Peer));
     if (!peers.length) {
-        list.innerHTML = "<div class='empty'>No swarm peers</div>";
+        list.innerHTML = "<div class='empty'>" +
+            (showAllSwarm ? "No swarm peers" : "No pool peers yet — waiting for heartbeats") +
+            "</div>";
         renderStalePeers();
         return;
     }
