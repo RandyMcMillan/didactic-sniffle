@@ -19,9 +19,9 @@ jobs:
       - name: Install Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: "go.mod"
+          go-version-file: "ipfs/ffi/go.mod"
           cache: true
-          cache-dependency-path: go.sum
+          cache-dependency-path: ipfs/ffi/go.sum
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -33,17 +33,17 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
-            ffi/rust
-            test/rust-ffi-test
+            .
+            ipfs/test/rust-ffi-test
 
       - name: Build Go FFI
-        run: cd ffi && go build ./...
+        run: cd ipfs/ffi && go build ./...
 
       - name: Go vet
-        run: cd ffi && go vet ./...
+        run: cd ipfs/ffi && go vet ./...
 
       - name: Build Rust binding
-        run: cd ffi/rust && cargo build
+        run: cargo build
 
       - name: Run Rust FFI tests
-        run: cd test/rust-ffi-test && cargo run
+        run: cd ipfs/test/rust-ffi-test && cargo run

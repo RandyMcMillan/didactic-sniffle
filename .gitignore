@@ -1,6 +1,5 @@
-ipfs/*
 *.log
-data/
-data-qt/
-data-wallet/
-bin/
+/data/
+/data-qt/
+/data-wallet/
+/bin/
