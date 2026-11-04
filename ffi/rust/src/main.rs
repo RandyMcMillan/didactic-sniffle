@@ -519,8 +519,17 @@ fn clean_regtest_state() {
         let _ = Command::new("pkill").args(["-f", pat]).status();
     }
     // A stale GUI node holds its datadir lock and blocks the next --gui.
+    // Wait for it to die before its datadir is wiped below.
     let qt_pat = format!("bitcoin-qt.*-datadir={}", qt_datadir());
     let _ = Command::new("pkill").args(["-f", &qt_pat]).status();
+    let qt_gone =
+        || run("pgrep", &["-f", &qt_pat]).is_none_or(|p| p.is_empty());
+    for _ in 0..15 {
+        if qt_gone() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
     // The wallet sidecar (in-tree bitcoind) likewise holds ./data-wallet;
     // its argv carries the canonical datadir path. Wait for it to actually
     // die — a slow exit would still hold the RPC port when the fresh
@@ -616,6 +625,9 @@ fn clean_regtest_state() {
     // regenerated at the next boot.
     let _ = std::fs::remove_dir_all(datadir());
     let _ = std::fs::remove_dir_all(wallet_datadir());
+    // The Qt datadir too: its stale (longer) chain would otherwise reorg
+    // the fresh one the moment Qt peers back in.
+    let _ = std::fs::remove_dir_all(qt_datadir());
     let _ = std::fs::remove_dir_all(ipfs_home());
     // TP side chains live in template-provider/.bitcoin-<port>.
     let tp_dir = root().join("pleblottery/template-provider");
@@ -631,7 +643,10 @@ fn clean_regtest_state() {
     let _ = std::fs::remove_file(root().join("qt-node.log"));
     let _ = std::fs::remove_file(root().join("rbitcoin-node.log"));
     let _ = std::fs::remove_file(root().join("wallet-node.log"));
-    println!("--clean: wiped regtest chain, mesh repos, TP chains and logs.");
+    println!(
+        "--clean: wiped regtest chain, Qt + sidecar wallets, mesh repos, \
+         TP chains and logs."
+    );
 }
 
 struct BtcNode {
