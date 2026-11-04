@@ -1,0 +1,45 @@
+[package]
+name = "rbitcoin-store"
+autotests = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "Relational archive store (Class A/B/C; fd-only bulk IO)"
+
+[lib]
+doctest = false
+test = false
+
+[dependencies]
+rbitcoin-primitives = { workspace = true }
+rbitcoin-log = { workspace = true }
+# rust-bitcoin ecosystem (hashes only — not full bitcoin types in this crate)
+bitcoin_hashes = { workspace = true }
+# fallocate / punch-hole for multi‑GiB grows without zero-fill storms (Linux).
+libc = "0.2"
+# Datadir store.secret CSPRNG.
+getrandom = "0.4"
+
+[features]
+mutants = []
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Bulk pread submission for head-resolve / confirm body load (Linux).
+io-uring = "0.7"
+# Sealed segment fuse8 is in-tree (`binary_fuse8` + `fuse8_filter`); no xorf/bincode.
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"
+
+[[test]]
+name = "model"
+path = "tests/model/main.rs"
+
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[lints]
+workspace = true

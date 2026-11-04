@@ -1,0 +1,62 @@
+# zizmor scans GitHub Actions workflows (and Dependabot config).
+#
+# Replaces CodeQL. Rust supply-chain advisories stay on `cargo deny` in qc.
+# This job stays green when it reports findings. SARIF upload is what the
+# Protected ruleset reads. That ruleset must name the tool `zizmor`
+# (security alerts: high or higher; other alerts: errors). It still names
+# CodeQL until an admin edits it. `v*.*.x` is in the same ruleset, so those
+# branches need this file before the tool name changes.
+#
+# No `branches:` filter on pull_request: stacked PRs target topic bases, and
+# the code-scanning ruleset evaluates every layer against `master`. A missing
+# SARIF on `refs/pull/N/merge` blocks the stack.
+#
+# https://docs.zizmor.sh/integrations/
+
+name: zizmor
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  schedule:
+    # Weekly full scan; same slot the CodeQL cron used.
+    - cron: "23 5 * * 1"
+
+concurrency:
+  # Schedule has its own group. A push on this ref must not cancel the weekly scan.
+  group: zizmor-${{ github.workflow }}-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # zizmor-action v0.7.0 rejects crate versions released after it
+      # ("Unknown version 1.31.1"). Install the crate pin directly.
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Run zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uvx "zizmor@1.31.1" --format=sarif --color=never . > results.sarif
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          sarif_file: results.sarif
+          category: zizmor
