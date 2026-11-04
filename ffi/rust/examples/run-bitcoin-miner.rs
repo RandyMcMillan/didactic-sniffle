@@ -667,22 +667,23 @@ fn start_tx_spam(secs: f64, chain: &str) {
 // ---------------------------------------------------------------------------
 
 /// The --gui Qt node's datadir (its own, so both nodes can be up at once).
+/// Local to the checkout by default, like the main node's ./data.
 fn qt_datadir() -> String {
-    std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| {
-        format!(
-            "{}/Library/Application Support/Bitcoin",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    })
+    std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| "./data-qt".to_string())
 }
 
 fn start_gui() -> Option<String> {
-    let qt_bin = std::env::var("BITCOIN_QT_BIN").unwrap_or_else(|_| {
-        root()
-            .join("../../../bitcoin-gui-qml/build/bin/bitcoin-qt")
-            .to_string_lossy()
-            .to_string()
-    });
+    // BITCOIN_QT_BIN wins; otherwise whatever `which` finds on PATH.
+    let qt_bin = std::env::var("BITCOIN_QT_BIN")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .or_else(|| run("which", &["bitcoin-qt"]))
+        .unwrap_or_default();
+    if qt_bin.is_empty() || !Path::new(&qt_bin).exists() {
+        eprintln!("warning: bitcoin-qt not found on PATH");
+        eprintln!("         set BITCOIN_QT_BIN to your build's bitcoin-qt path.");
+        return None;
+    }
     let qt_datadir = qt_datadir();
     let cfg = node_cfg();
     let qt_user = cfg.rpc_user.clone();
@@ -701,11 +702,6 @@ fn start_gui() -> Option<String> {
         run("bitcoin-cli", &aref)
     };
 
-    if !Path::new(&qt_bin).exists() {
-        eprintln!("warning: bitcoin-qt not found at {qt_bin}");
-        eprintln!("         set BITCOIN_QT_BIN to your build's bitcoin-qt path.");
-        return None;
-    }
     // A Qt on this datadir already holds the lock: attach when its RPC
     // answers; otherwise it is stale (e.g. started without -server=1) — kill
     // it and relaunch below.

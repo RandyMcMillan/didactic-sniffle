@@ -149,9 +149,9 @@ fn hd_desc(cli: &Cli, body: &str) -> Option<String> {
 
 /// Make sure the spend wallet exists, is loaded and funded — after a --clean
 /// wipe the wallet is gone, and a standalone fill_mempool run must not depend
-/// on the orchestrator having run first. On a fresh chain the wallet is
-/// funded by mining the first 101 blocks to it; on an older chain an empty
-/// wallet pulls a stake from the bootstrap 'miner' wallet.
+/// on the orchestrator having run first. Funding, in order: the first 101
+/// blocks on a fresh chain, a stake from the bootstrap 'miner' wallet, or
+/// self-mined blocks when no donor has coins.
 fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
     if cli.balance().is_err()
         && (cli.run(false, &["loadwallet", wallet]).is_err() || cli.balance().is_err())
@@ -204,9 +204,29 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
         println!("bootstrapped regtest chain to height 101 (wallet funded)");
     }
     if cli.balance().map(|b| b < 0.01).unwrap_or(false) {
-        fund_from_donor(cli, wallet)?;
+        match fund_from_donor(cli, wallet) {
+            Ok(()) => {}
+            Err(e) => {
+                // No donor funds — on regtest the filler can fund itself by
+                // mining, as long as the subsidy has not halved away.
+                eprintln!("note: {e}");
+                eprintln!("mining blocks to '{wallet}' instead...");
+                let addr = cli
+                    .run(true, &["getnewaddress", "", "bech32"])
+                    .map_err(|e| format!("getnewaddress: {e}"))?;
+                // 201 blocks: the first 101 coinbases mature immediately.
+                cli.run(false, &["generatetoaddress", "201", &addr])
+                    .map_err(|e| format!("generatetoaddress: {e}"))?;
+            }
+        }
     }
-    cli.balance().map(|_| ())
+    let bal = cli.balance()?;
+    if bal < 0.01 {
+        return Err(format!(
+            "wallet '{wallet}' has only {bal:.8} BTC — this regtest chain is at height {height}, near the height-4950 subsidy cliff; reset with --clean"
+        ));
+    }
+    Ok(())
 }
 
 /// Old chain, empty wallet: pull a stake from the bootstrap 'miner' wallet
