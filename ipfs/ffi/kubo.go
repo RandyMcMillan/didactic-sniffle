@@ -473,6 +473,13 @@ func kubo_node_start_api(handle uint64, multiaddr *C.char) *C.char {
 		opts = append(opts, func(n *core.IpfsNode, _ net.Listener, mux *http.ServeMux) (*http.ServeMux, error) {
 			for prefix, dir := range dirs {
 				fs := http.FileServer(http.Dir(dir))
+				if prefix == "/" {
+					// "/" is already a subtree pattern; appending "/"
+					// would register "//", which makes ServeMux
+					// redirect-loop every request.
+					mux.Handle("/", fs)
+					continue
+				}
 				// Register both the exact prefix and the subtree pattern;
 				// ServeMux only subtree-matches patterns ending in "/".
 				mux.Handle(prefix+"/", http.StripPrefix(prefix, fs))
@@ -666,6 +673,13 @@ func kubo_node_start_gateway(handle uint64, multiaddr *C.char) *C.char {
 					continue
 				}
 				fs := http.FileServer(http.Dir(dir))
+				if prefix == "/" {
+					// "/" is already a subtree pattern; appending "/"
+					// would register "//", which makes ServeMux
+					// redirect-loop every request.
+					mux.Handle("/", fs)
+					continue
+				}
 				// Register both the exact prefix and the subtree pattern;
 				// ServeMux only subtree-matches patterns ending in "/".
 				mux.Handle(prefix+"/", http.StripPrefix(prefix, fs))
