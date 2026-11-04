@@ -37,17 +37,12 @@ const RepoVersion = 18
 
 // GetUserAgentVersion is the libp2p user agent used by go-ipfs.
 func GetUserAgentVersion() string {
-	// For tagged release builds with a clean tree, the commit hash is
-	// redundant since the version number identifies the exact source.
-	commit := CurrentCommit
-	if taggedRelease != "" {
-		commit = ""
-	}
-
-	userAgent := "kubo/" + CurrentVersionNumber
-	if commit != "" {
-		userAgent += "/" + commit
-	}
+	// This fork ships as the gnostr-pool node: the libp2p identify agent and
+	// HTTP user agent read exactly "gnostr-pool/<version>" everywhere. The
+	// commit hash stays available via `ipfs version` (and the /api/v0 RPC
+	// surface stays kubo-compatible); an explicit --agent-version-suffix or
+	// Version.AgentSuffix is still honored for operators that want it.
+	userAgent := "gnostr-pool/" + CurrentVersionNumber
 	if userAgentSuffix != "" {
 		userAgent += "/" + userAgentSuffix
 	}

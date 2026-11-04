@@ -52,9 +52,9 @@ func TestImplicitAgentSuffix_PrefersBuildOrigin(t *testing.T) {
 }
 
 // TestGetUserAgentVersion verifies the user agent string used in libp2p
-// identify and HTTP requests. Tagged release builds (where the commit matches
-// the tag) skip the commit hash from the agent version, since the version
-// number already identifies the exact source.
+// identify and HTTP requests. This fork ships as the gnostr-pool node: the
+// agent is exactly "gnostr-pool/<version>", with the commit hash left to
+// `ipfs version` and only an explicit suffix appended.
 func TestGetUserAgentVersion(t *testing.T) {
 	origCommit := CurrentCommit
 	origTagged := taggedRelease
@@ -75,40 +75,37 @@ func TestGetUserAgentVersion(t *testing.T) {
 		// dev builds without ldflags
 		{
 			name:     "no commit, no suffix",
-			expected: "kubo/" + CurrentVersionNumber,
+			expected: "gnostr-pool/" + CurrentVersionNumber,
 		},
-		// dev builds with commit set via ldflags
+		// the commit is never part of the agent; `ipfs version` reports it
 		{
 			name:     "with commit",
 			commit:   "abc1234",
-			expected: "kubo/" + CurrentVersionNumber + "/abc1234",
+			expected: "gnostr-pool/" + CurrentVersionNumber,
 		},
 		{
 			name:     "with suffix, no commit",
 			suffix:   "test-suffix",
-			expected: "kubo/" + CurrentVersionNumber + "/test-suffix",
+			expected: "gnostr-pool/" + CurrentVersionNumber + "/test-suffix",
 		},
 		{
 			name:     "with commit and suffix",
 			commit:   "abc1234",
 			suffix:   "test-suffix",
-			expected: "kubo/" + CurrentVersionNumber + "/abc1234/test-suffix",
+			expected: "gnostr-pool/" + CurrentVersionNumber + "/test-suffix",
 		},
-		// tagged release builds: commit is redundant because the version
-		// number already maps to an exact git tag, so it is omitted to
-		// save bytes in identify and HTTP user-agent headers.
 		{
-			name:     "tagged release ignores commit",
+			name:     "tagged release",
 			commit:   "abc1234",
 			tagged:   "1",
-			expected: "kubo/" + CurrentVersionNumber,
+			expected: "gnostr-pool/" + CurrentVersionNumber,
 		},
 		{
-			name:     "tagged release with suffix ignores commit",
+			name:     "tagged release with suffix",
 			commit:   "abc1234",
 			tagged:   "1",
 			suffix:   "test-suffix",
-			expected: "kubo/" + CurrentVersionNumber + "/test-suffix",
+			expected: "gnostr-pool/" + CurrentVersionNumber + "/test-suffix",
 		},
 	}
 

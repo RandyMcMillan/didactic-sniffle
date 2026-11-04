@@ -521,12 +521,11 @@ func daemonFunc(req *cmds.Request, re cmds.ResponseEmitter, env cmds.Environment
 	}
 
 	// Resolve agent version suffix:
-	// Version.AgentSuffix > --agent-version-suffix > implicit (build origin).
+	// Version.AgentSuffix > --agent-version-suffix. The fork identifies via
+	// the gnostr-pool/<version> agent prefix, so there is no implicit
+	// build-origin suffix.
 	versionSuffixFromCli, _ := req.Options[agentVersionSuffix].(string)
 	versionSuffix := cfg.Version.AgentSuffix.WithDefault(versionSuffixFromCli)
-	if versionSuffix == "" {
-		versionSuffix = version.ImplicitAgentSuffix()
-	}
 	if versionSuffix != "" {
 		version.SetUserAgentSuffix(versionSuffix)
 	}

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mempool — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=43">
+    <link rel="stylesheet" href="style.css?v=44">
 </head>
 <body data-view="mempool">
     <header>
@@ -71,17 +71,17 @@
             <canvas id="mp-spark" width="1060" height="80"></canvas>
         </div>
 
-        <div class="card wide">
-            <h2>Mempool Transactions <span id="mp-feed-count" class="badge">0</span></h2>
+        <details class="card wide fold">
+            <summary><h2>Mempool Transactions <span id="mp-feed-count" class="badge">0</span></h2></summary>
             <table class="mono">
                 <thead><tr><th>TxID</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
                 <tbody id="mp-tx-table">
                     <tr><td colspan="4" class="empty">Waiting for mempool feed&hellip;</td></tr>
                 </tbody>
             </table>
-        </div>
+        </details>
     </main>
 
-    <script src="app.js?v=54"></script>
+    <script src="app.js?v=56"></script>
 </body>
 </html>
