@@ -105,6 +105,21 @@ live verbose-mempool shape check.
 
 ### Step 1 — Main chain node: rbitcoin-node + Bearer/cookie auth
 
+**DONE (2026-11-04).** `ensure_chain_node()` spawns
+`rbitcoin-node --network regtest --datadir <abs ./data>
+--rpc-listen 127.0.0.1:18443 --rpc-cookie-file <datadir>/rpc.cookie
+--sv2-tp-listen 127.0.0.1:8442 --sv2-tp-authority-sec-file <datadir>/sv2-authority.key`
+when the RPC does not answer; the cookie (`pleb:pleb`, 0600) and the SV2
+authority key (32B hex, 0600) are written into the datadir, never argv.
+`btc()` was rewritten as a direct curl JSON-RPC client (HTTP Basic against
+the cookie, params parsed as JSON bitcoin-cli-style, returns the unwrapped
+`result`); `bitcoind-regtest.sh`, `bitcoin-cli-regtest.sh` and
+`bitcoin.toml` are deleted. Live boot verified: chain reports regtest, no
+`bitcoind`/`bitcoin-cli` processes involved, pool_server's GBT bridge works
+unmodified against the cookie auth. Datadir stayed `./data` (rbitcoin keeps
+regtest state in the datadir root, no `regtest/` split); `--clean` wipes
+the whole datadir and kills the node by canonical-path pgrep.
+
 - **Contract:** `ensure_bitcoind()` becomes `ensure_chain_node()`: if the
   RPC at 127.0.0.1:18443 does not answer, spawn
   `rbitcoin-node --network regtest --datadir ./data-rbitcoin
@@ -120,6 +135,17 @@ live verbose-mempool shape check.
 - **Note:** `QT_RPC_PORT`/`QT_P2P_PORT` consts go with Step 5, not here.
 
 ### Step 2 — Wallet-free bootstrap and payout address
+
+**DONE (2026-11-04).** No wallet RPC is issued anywhere in the orchestrator.
+Bootstrap mines `generatetoaddress (101 - height)` to
+`REGTEST_PAYOUT_ADDR = bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh`
+(P2WPKH of pleblottery's `FIRST_RECEIVE_PUBKEY` 035a6f28…, derived from the
+BIP39 "abandon … art" test vector at m/44'/1'/0'/0/0 — computed via BIP173,
+**not** the committed config.toml address). The pool pays that same address
+unless `--gui` overrides. Live boot verified end-to-end: fresh `--clean`
+boot reached height 101+, pool coinbases flow, CPU miner shares advance the
+chain. `--tx-spam` is gated off with a pointer to Step 4 (signer scope);
+`fill_mempool` still uses wallet RPC and fails until Step 4 lands.
 
 - **Contract:** drop `createwallet`/`loadwallet`/`getnewaddress` from
   `ensure_chain_node`. Maturity bootstrap mines
