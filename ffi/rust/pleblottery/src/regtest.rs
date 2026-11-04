@@ -3,10 +3,10 @@
 //! vectors — the keys are public, so this is for regtest/demo use only and
 //! must never be given real funds.
 //!
-//! `run-bitcoin-miner.sh` creates a `miner-hd` descriptor wallet on the
-//! regtest node from the same root key (pkh + wpkh, receive + change), so
-//! pool payouts to [`default_payout_address`] show up in that wallet and in
-//! the GUI.
+//! The gnostr-pool orchestrator (`ffi/rust/src/main.rs`) creates a `miner-hd`
+//! descriptor wallet on the regtest node from the same root key (pkh + wpkh,
+//! receive + change), so pool payouts to [`default_payout_address`] show up
+//! in that wallet and in the GUI.
 
 use bitcoin::{Address, CompressedPublicKey, Network};
 use bitcoin::address::KnownHrp;

@@ -13,7 +13,7 @@ coordinator.
 - `ffi/rust/` — `kubo-ffi`: safe Rust bindings to Kubo's C FFI; builds `libkubo_ffi.a`.
 - `ffi/rust/sv2-cpu-miner/` — Sv2 CPU miner (Standard + Extended channels, CPU throttle).
 - `ffi/rust/pleblottery/` — Sv2 pool server (template provider, payout logic, web UI).
-- `ffi/rust/run-bitcoin-miner.sh` — regtest orchestration: bitcoind + pool_server + miner.
+- `ffi/rust/src/main.rs` — regtest orchestration: bitcoind + pool_server + miner.
 - kubo itself provides the IPFS node, HTTP RPC, libp2p host, PubSub, Bitswap, DAG store.
 
 ## 3. Architecture (Target)
@@ -93,7 +93,7 @@ All payloads are small; heavy data fetched by CID via Bitswap.
 ## 6. Phased Implementation Plan
 
 ### Phase 0 — Foundations (1-2 weeks)
-- [x] Add IPFS node startup to `run-bitcoin-miner.sh` orchestration (separate IPFS_PATH per node).
+- [x] Add IPFS node startup to the `gnostr-pool` orchestrator binary (`ffi/rust/src/main.rs`) (separate IPFS_PATH per node).
 - [x] Extend `kubo-ffi` with PubSub publish/subscribe + DAG put/get APIs.
 - [x] Rust async bridge: tokio tasks for IPFS operations alongside Sv2 channels (`ffi/rust/gnostr-pool`).
 
@@ -124,7 +124,7 @@ implementation uses the Marzullo selection the surrounding text describes
       over `gnostr-pool/control/v1`, builds `(d, a)` estimates from sample
       staleness, syncs every 5s, writes `<node>.clock` state, gossips
       `clock-alert` on consensus loss.
-- [x] Orchestrators (`run-bitcoin-miner.sh` + `examples/run-bitcoin-miner.rs`)
+- [x] Orchestrators (the `gnostr-pool` binary, `ffi/rust/src/main.rs`)
       launch one sidecar per node; heartbeats embed the clock state.
 - [x] Dashboard: clock badge per miner row, status dot per mesh node.
 - [ ] Use the agreed logical time (not wall-clock `ts`) in share and template
@@ -156,7 +156,7 @@ implementation uses the Marzullo selection the surrounding text describes
 - `ffi/rust/kubo-ffi` (Go + Rust): add IPFS PubSub/DAG APIs.
 - `ffi/rust/sv2-cpu-miner/src/`: share serialization + IPFS publish.
 - `ffi/rust/pleblottery/src/`: template DAG, share DAG, payout logic.
-- `ffi/rust/run-bitcoin-miner.sh`: multi-node IPFS orchestration.
+- `ffi/rust/src/main.rs` (the `gnostr-pool` binary): multi-node IPFS orchestration.
 - `docs/config.md`: document IPFS pool settings (required by repo policy).
 - New tests under `test/cli/` or Rust integration tests in `sv2-cpu-miner/tests/`.
 

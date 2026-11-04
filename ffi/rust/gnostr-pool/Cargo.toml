@@ -7,7 +7,8 @@ license = "MIT OR Apache-2.0"
 
 # Single source of truth for the pool's wire identity: build.rs turns the
 # package name + this protocol version into the agent suffix and topic
-# prefix compiled into the crate (and read by run-bitcoin-miner.sh).
+# prefix compiled into the crate (and read by the gnostr-pool orchestrator
+# binary in the parent crate).
 [package.metadata.pool]
 protocol = "v1"
 

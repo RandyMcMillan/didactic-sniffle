@@ -6,19 +6,23 @@ description = "Safe Rust bindings to the Kubo C FFI layer"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# Core library has no heavy dependencies.
-
-[dev-dependencies]
-ratatui = "0.30"
-crossterm = "0.29"
+# Orchestrator binary (src/main.rs): CLI parsing, JSON for RPC/payloads,
+# signal + process control.
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 ctrlc = "3"
 libc = "0.2"
+
+[dev-dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
 # The pool bridge crate under gnostr-pool/ — imported under a different name
 # because this package itself is also called gnostr-pool. Examples take the
 # pool's wire identity (agent suffix, protocol ID, topics) from its
-# Cargo-metadata-generated consts instead of repeating the literals.
+# Cargo-metadata-generated consts instead of repeating the literals. Must
+# stay a dev-dependency: pool-bridge depends back on this crate's lib
+# (kubo-ffi), so a regular dependency would be a cycle. The binary
+# (src/main.rs) gets the same identity strings from build.rs instead.
 pool-bridge = { path = "gnostr-pool", package = "gnostr-pool" }
 
 [build-dependencies]

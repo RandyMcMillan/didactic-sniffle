@@ -1,5 +1,6 @@
 #!/bin/bash
-# Node settings hardcoded (no conf file) — same values as run-bitcoin-miner.sh.
+# Node settings hardcoded (no conf file) — same values as the gnostr-pool
+# orchestrator (src/main.rs).
 DATADIR="$(pwd)/data"
 CLI=(bitcoin-cli -regtest -datadir="$DATADIR" -rpcuser=pleb -rpcpassword=pleb -rpcport=18443)
 
