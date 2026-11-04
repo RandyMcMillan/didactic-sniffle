@@ -155,6 +155,7 @@ const FALLBACK_FEE: &str = "0.00001";
 /// The --gui Qt node runs on its own datadir/RPC port (the main node keeps
 /// RPC_PORT), so both can be up at once.
 const QT_RPC_PORT: u16 = 18543;
+const QT_P2P_PORT: u16 = 18445;
 
 /// Effective node settings: the const defaults above with any bitcoin.toml
 /// overrides applied. Resolved once.
@@ -475,6 +476,9 @@ fn clean_regtest_state() {
     ] {
         let _ = Command::new("pkill").args(["-f", pat]).status();
     }
+    // A stale GUI node holds its datadir lock and blocks the next --gui.
+    let qt_pat = format!("bitcoin-qt.*-datadir={}", qt_datadir());
+    let _ = Command::new("pkill").args(["-f", &qt_pat]).status();
     // IPFS daemons recorded in pidfiles are ours by definition; --clean
     // kills them regardless of whether their owning run is still alive.
     if let Ok(rd) = std::fs::read_dir(ipfs_home()) {
@@ -662,6 +666,16 @@ fn start_tx_spam(secs: f64, chain: &str) {
 // --gui: Qt node + its own miner wallet as the pool payout target
 // ---------------------------------------------------------------------------
 
+/// The --gui Qt node's datadir (its own, so both nodes can be up at once).
+fn qt_datadir() -> String {
+    std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| {
+        format!(
+            "{}/Library/Application Support/Bitcoin",
+            std::env::var("HOME").unwrap_or_default()
+        )
+    })
+}
+
 fn start_gui() -> Option<String> {
     let qt_bin = std::env::var("BITCOIN_QT_BIN").unwrap_or_else(|_| {
         root()
@@ -669,12 +683,7 @@ fn start_gui() -> Option<String> {
             .to_string_lossy()
             .to_string()
     });
-    let qt_datadir = std::env::var("BITCOIN_QT_DATADIR").unwrap_or_else(|_| {
-        format!(
-            "{}/Library/Application Support/Bitcoin",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    });
+    let qt_datadir = qt_datadir();
     let cfg = node_cfg();
     let qt_user = cfg.rpc_user.clone();
     let qt_pass = cfg.rpc_password.clone();
@@ -697,17 +706,49 @@ fn start_gui() -> Option<String> {
         eprintln!("         set BITCOIN_QT_BIN to your build's bitcoin-qt path.");
         return None;
     }
-    if port_in_use(QT_RPC_PORT) {
+    // A Qt on this datadir already holds the lock: attach when its RPC
+    // answers; otherwise it is stale (e.g. started without -server=1) — kill
+    // it and relaunch below.
+    let qt_pat = format!("bitcoin-qt.*-datadir={qt_datadir}");
+    let qt_alive = || run("pgrep", &["-f", &qt_pat]).is_some_and(|p| !p.is_empty());
+    let mut attached = false;
+    if qt_alive() {
+        for _ in 0..5 {
+            if cli(&["getblockchaininfo"]).is_some() {
+                attached = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        if attached {
+            println!("Qt node already running on {qt_datadir} — attaching.");
+        } else {
+            println!("stale Qt node holds {qt_datadir} (RPC dead) — restarting it.");
+            let _ = Command::new("pkill").args(["-f", &qt_pat]).status();
+            for _ in 0..10 {
+                if !qt_alive() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+    if !attached && port_in_use(QT_RPC_PORT) {
         println!("Qt node RPC port {QT_RPC_PORT} already in use — attaching to the running GUI.");
-    } else {
+        attached = true;
+    }
+    if !attached {
         let logf = std::fs::File::create(root().join("qt-node.log")).ok()?;
         match Command::new(&qt_bin)
             .args([
                 "-regtest",
+                "-server=1",
+                "-listen=1",
                 &format!("-datadir={qt_datadir}"),
                 &format!("-rpcuser={}", cfg.rpc_user),
                 &format!("-rpcpassword={}", cfg.rpc_password),
                 &format!("-fallbackfee={}", cfg.fallback_fee),
+                &format!("-port={QT_P2P_PORT}"),
                 &format!("-rpcport={QT_RPC_PORT}"),
             ])
             .stdout(logf.try_clone().ok()?)
@@ -738,6 +779,9 @@ fn start_gui() -> Option<String> {
         eprintln!("warning: Qt node RPC did not come up; pool pays the main node's wallet.");
         return None;
     }
+    // Peer the GUI node onto the main node's chain so the payout wallet
+    // actually sees the pool's blocks.
+    let _ = cli(&["addnode", &format!("127.0.0.1:{}", cfg.p2p_port), "add"]);
     if cli(&["createwallet", "miner"]).is_none() {
         let _ = cli(&["loadwallet", "miner"]);
     }
