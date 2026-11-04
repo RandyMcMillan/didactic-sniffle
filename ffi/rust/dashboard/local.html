@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Local Miner — gnostr-pool</title>
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
-    <link rel="stylesheet" href="style.css?v=45">
+    <link rel="stylesheet" href="style.css?v=46">
 </head>
 <body data-view="local">
     <header>
@@ -22,13 +22,33 @@
     </header>
 
     <main>
-        <div class="card wide">
-            <h2>Node Identity</h2>
-            <dl>
-                <dt>Peer ID</dt><dd id="local-peer-id" class="mono">&mdash;</dd>
-                <dt>Agent</dt><dd id="local-agent" class="mono">&mdash;</dd>
-                <dt>Public Key</dt><dd id="local-pubkey" class="mono truncate">&mdash;</dd>
-            </dl>
+        <div class="grid cols3" style="margin-bottom: 16px">
+            <div class="card">
+                <h2>Node Identity</h2>
+                <dl>
+                    <dt>Peer ID</dt><dd id="local-peer-id" class="mono">&mdash;</dd>
+                    <dt>Agent</dt><dd id="local-agent" class="mono">&mdash;</dd>
+                    <dt>Public Key</dt><dd id="local-pubkey" class="mono truncate">&mdash;</dd>
+                </dl>
+            </div>
+            <div class="card">
+                <h2>Bandwidth</h2>
+                <dl>
+                    <dt>Rate In</dt><dd id="bw-rate-in" class="mono">&mdash;</dd>
+                    <dt>Rate Out</dt><dd id="bw-rate-out" class="mono">&mdash;</dd>
+                    <dt>Total In</dt><dd id="bw-total-in" class="mono">&mdash;</dd>
+                    <dt>Total Out</dt><dd id="bw-total-out" class="mono">&mdash;</dd>
+                </dl>
+                <canvas id="bw-spark" width="520" height="60"></canvas>
+            </div>
+            <div class="card">
+                <h2>Repo</h2>
+                <dl>
+                    <dt>Objects</dt><dd id="repo-objects" class="mono">&mdash;</dd>
+                    <dt>Size</dt><dd id="repo-size" class="mono">&mdash;</dd>
+                    <dt>Storage Max</dt><dd id="repo-max" class="mono">&mdash;</dd>
+                </dl>
+            </div>
         </div>
         <div class="card wide">
             <h2>Block Template <span id="tpl-age" class="badge">&mdash;</span></h2>
@@ -58,26 +78,6 @@
             <ul id="local-addrs" class="mono list"></ul>
         </div>
         <div class="grid">
-            <div class="card">
-                <h2>Bandwidth</h2>
-                <dl>
-                    <dt>Rate In</dt><dd id="bw-rate-in" class="mono">&mdash;</dd>
-                    <dt>Rate Out</dt><dd id="bw-rate-out" class="mono">&mdash;</dd>
-                    <dt>Total In</dt><dd id="bw-total-in" class="mono">&mdash;</dd>
-                    <dt>Total Out</dt><dd id="bw-total-out" class="mono">&mdash;</dd>
-                </dl>
-                <canvas id="bw-spark" width="520" height="60"></canvas>
-            </div>
-
-            <div class="card">
-                <h2>Repo</h2>
-                <dl>
-                    <dt>Objects</dt><dd id="repo-objects" class="mono">&mdash;</dd>
-                    <dt>Size</dt><dd id="repo-size" class="mono">&mdash;</dd>
-                    <dt>Storage Max</dt><dd id="repo-max" class="mono">&mdash;</dd>
-                </dl>
-            </div>
-
             <div class="card">
                 <h2>Pins <span id="pin-count" class="badge">0</span></h2>
                 <ul id="pin-list" class="mono list scroll"></ul>
