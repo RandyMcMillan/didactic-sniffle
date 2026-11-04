@@ -162,10 +162,16 @@ impl SyncState {
         if n < 2 * self.f + 1 {
             return;
         }
-        let mut lowers: Vec<f64> = estimates.iter().map(|e| e.d - e.a).collect();
-        let mut uppers: Vec<f64> = estimates.iter().map(|e| e.d + e.a).collect();
-        lowers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        uppers.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut lowers: Vec<f64> =
+            estimates.iter().map(|e| e.d - e.a).collect();
+        let mut uppers: Vec<f64> =
+            estimates.iter().map(|e| e.d + e.a).collect();
+        lowers.sort_by(|a, b| {
+            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        uppers.sort_by(|a, b| {
+            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+        });
 
         // Marzullo window: tolerate f liars, so the window must be covered by
         // at least n - f estimate intervals.
@@ -177,7 +183,9 @@ impl SyncState {
             let now = self.logical_unix();
             self.base_unix = now;
             self.base_instant = Instant::now();
-            self.slew_rate = 1.0 + (offset / 30.0).clamp(-MAX_SLEW_DEVIATION, MAX_SLEW_DEVIATION);
+            self.slew_rate = 1.0
+                + (offset / 30.0)
+                    .clamp(-MAX_SLEW_DEVIATION, MAX_SLEW_DEVIATION);
             self.last_sync_success = Instant::now();
             self.status = if offset.abs() < 0.01 {
                 ClockStatus::Synced
@@ -192,7 +200,8 @@ impl SyncState {
     }
 
     fn persist(&self, logical_now: f64) {
-        let adjustment_ns = ((logical_now - system_unix()) * 1e9).round() as i64;
+        let adjustment_ns =
+            ((logical_now - system_unix()) * 1e9).round() as i64;
         let _ = std::fs::write(
             &self.persistence_path,
             format!("{adjustment_ns}\n{}\n", self.slew_rate),
@@ -205,7 +214,11 @@ mod tests {
     use super::*;
 
     fn temp_clock_file(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("bft-time-test-{}-{}.clk", std::process::id(), tag))
+        std::env::temp_dir().join(format!(
+            "bft-time-test-{}-{}.clk",
+            std::process::id(),
+            tag
+        ))
     }
 
     #[test]
@@ -238,7 +251,10 @@ mod tests {
         let mut state = SyncState::new(1, &path);
         let slew_before = state.slew_rate();
         // f = 1 requires >= 3 estimates; give 2.
-        state.apply_bft_sync(&[Estimation { d: 0.5, a: 0.1 }, Estimation { d: 0.5, a: 0.1 }]);
+        state.apply_bft_sync(&[
+            Estimation { d: 0.5, a: 0.1 },
+            Estimation { d: 0.5, a: 0.1 },
+        ]);
         assert_eq!(state.slew_rate(), slew_before);
         assert_eq!(state.status, ClockStatus::Init);
     }

@@ -1,6 +1,7 @@
 use crossterm::event::{self, Event, KeyCode};
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen,
+    LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
 use gnostr_pool::{self, Node};
@@ -24,11 +25,12 @@ fn main() -> std::io::Result<()> {
     let repo = dir.to_string_lossy().to_string();
 
     let mut status = String::from("Initializing repo...");
-	println!("Node status: {}", status);
+    println!("Node status: {}", status);
     let _ = gnostr_pool::init_repo(&repo);
     let node = match Node::start(&repo, true) {
         Ok(n) => {
-            status = format!("Node started: {}", n.peer_id().unwrap_or_default());
+            status =
+                format!("Node started: {}", n.peer_id().unwrap_or_default());
             Some(n)
         }
         Err(e) => {

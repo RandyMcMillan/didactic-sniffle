@@ -20,8 +20,8 @@ use std::time::Duration;
 // metadata (build.rs): bump the crate name or [package.metadata.pool]
 // protocol and every consumer follows.
 use pool_bridge::{
-    AGENT_SUFFIX, PROTO_ID, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL, TOPIC_SHARES,
-    TOPIC_TEMPLATES,
+    AGENT_SUFFIX, PROTO_ID, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL,
+    TOPIC_SHARES, TOPIC_TEMPLATES,
 };
 
 const POOL_TOPICS: [&str; 5] = [
@@ -56,9 +56,10 @@ fn main() {
     });
 
     if !std::path::Path::new(&repo).join("config").exists() {
-        if let Err(e) =
-            gnostr_pool::init_repo_with_config(&repo, &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX))
-        {
+        if let Err(e) = gnostr_pool::init_repo_with_config(
+            &repo,
+            &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX),
+        ) {
             eprintln!("init repo failed: {e}");
             return;
         }
@@ -67,7 +68,10 @@ fn main() {
         println!("reusing repo at {repo}");
         // Existing repos predate the suffix in POOL_CONFIG; apply it now so
         // the agent identity is right regardless of when the repo was made.
-        match gnostr_pool::run_command(&repo, &format!("config Version.AgentSuffix {AGENT_SUFFIX}")) {
+        match gnostr_pool::run_command(
+            &repo,
+            &format!("config Version.AgentSuffix {AGENT_SUFFIX}"),
+        ) {
             Ok(_) => {}
             Err(e) => eprintln!("warning: could not set agent suffix: {e}"),
         }
@@ -134,7 +138,8 @@ fn main() {
         eprintln!("warning: failed to mount dashboard assets");
     }
 
-    let port = std::env::var("POOL_DASHBOARD_PORT").unwrap_or_else(|_| "8199".into());
+    let port =
+        std::env::var("POOL_DASHBOARD_PORT").unwrap_or_else(|_| "8199".into());
     let listen = format!("/ip4/127.0.0.1/tcp/{port}");
     match node.start_api(&listen) {
         Some(_addr) => {

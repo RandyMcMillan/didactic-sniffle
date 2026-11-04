@@ -51,7 +51,10 @@ fn rpc_args() -> Vec<String> {
     let mut pass = RPC_PASSWORD.to_string();
     let mut port = RPC_PORT;
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for path in [std::path::PathBuf::from("./bitcoin.toml"), root.join("bitcoin.toml")] {
+    for path in [
+        std::path::PathBuf::from("./bitcoin.toml"),
+        root.join("bitcoin.toml"),
+    ] {
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -94,13 +97,21 @@ impl Cli {
     }
 
     fn run(&self, wallet: bool, args: &[&str]) -> Result<String, String> {
-        let argv = if wallet { &self.wallet_args } else { &self.base };
+        let argv = if wallet {
+            &self.wallet_args
+        } else {
+            &self.base
+        };
         Self::exec(argv, args)
     }
 
     /// Run against a different wallet than the one this Cli was built for
     /// (e.g. the bootstrap 'miner' wallet acting as a funding donor).
-    fn run_wallet(&self, wallet: &str, args: &[&str]) -> Result<String, String> {
+    fn run_wallet(
+        &self,
+        wallet: &str,
+        args: &[&str],
+    ) -> Result<String, String> {
         let mut argv = self.base.clone();
         argv.push(format!("-rpcwallet={wallet}"));
         Self::exec(&argv, args)
@@ -113,7 +124,9 @@ impl Cli {
             .output()
             .map_err(|e| format!("bitcoin-cli spawn failed: {e}"))?;
         if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+            return Err(String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .to_string());
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
@@ -155,7 +168,8 @@ fn hd_desc(cli: &Cli, body: &str) -> Option<String> {
 /// self-mined blocks when no donor has coins.
 fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
     if cli.balance().is_err()
-        && (cli.run(false, &["loadwallet", wallet]).is_err() || cli.balance().is_err())
+        && (cli.run(false, &["loadwallet", wallet]).is_err()
+            || cli.balance().is_err())
     {
         let info = cli.run(false, &["getblockchaininfo"])?;
         let chain = serde_json::from_str::<serde_json::Value>(&info)
@@ -169,8 +183,20 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
         }
         // Fresh regtest wallet: create with descriptors, import the BIP44
         // receive/change chains (legacy pkh + bech32 wpkh), rescanning from 0.
-        cli.run(false, &["createwallet", wallet, "false", "false", "", "false", "true", "true"])
-            .map_err(|e| format!("createwallet: {e}"))?;
+        cli.run(
+            false,
+            &[
+                "createwallet",
+                wallet,
+                "false",
+                "false",
+                "",
+                "false",
+                "true",
+                "true",
+            ],
+        )
+        .map_err(|e| format!("createwallet: {e}"))?;
         let bodies = [
             format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/0/*)"),
             format!("pkh({HD_ROOT_XPRV}/44h/1h/0h/1/*)"),
@@ -185,7 +211,8 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
                 "internal": i % 2 == 1, "range": [0, 999],
             }));
         }
-        let payload = serde_json::to_string(&descs).map_err(|e| e.to_string())?;
+        let payload =
+            serde_json::to_string(&descs).map_err(|e| e.to_string())?;
         cli.run(true, &["importdescriptors", &payload])
             .map_err(|e| format!("importdescriptors: {e}"))?;
     }
@@ -200,8 +227,11 @@ fn ensure_wallet(cli: &Cli, wallet: &str) -> Result<(), String> {
         let addr = cli
             .run(true, &["getnewaddress", "", "bech32"])
             .map_err(|e| format!("getnewaddress: {e}"))?;
-        cli.run(false, &["generatetoaddress", &(101 - height).to_string(), &addr])
-            .map_err(|e| format!("generatetoaddress: {e}"))?;
+        cli.run(
+            false,
+            &["generatetoaddress", &(101 - height).to_string(), &addr],
+        )
+        .map_err(|e| format!("generatetoaddress: {e}"))?;
         println!("bootstrapped regtest chain to height 101 (wallet funded)");
     }
     if cli.balance().map(|b| b < 0.01).unwrap_or(false) {
@@ -334,7 +364,8 @@ fn main() {
             }
         };
         // Uniform random amount in [min, max], capped at half the balance.
-        let amt = (args.min + rng.next_f64() * (args.max - args.min)).min(bal / 2.0);
+        let amt =
+            (args.min + rng.next_f64() * (args.max - args.min)).min(bal / 2.0);
         let amt_str = fmt_btc(amt);
         let txid = cli.run(
             true,
@@ -347,9 +378,15 @@ fn main() {
             ],
         );
         match txid {
-            Ok(t) if t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()) => {
+            Ok(t)
+                if t.len() == 64
+                    && t.chars().all(|c| c.is_ascii_hexdigit()) =>
+            {
                 n += 1;
-                let mp = cli.mempool_size().map(|s| s.to_string()).unwrap_or("?".into());
+                let mp = cli
+                    .mempool_size()
+                    .map(|s| s.to_string())
+                    .unwrap_or("?".into());
                 println!(
                     "#{n:<5} {amt_str} BTC -> {addr}  txid {}…  mempool {mp}",
                     &t[..12]
@@ -360,7 +397,9 @@ fn main() {
                 // -6 "chain of transactions" is the 25-unconfirmed-descendant
                 // limit, not a real failure — the pool mines several blocks a
                 // second, so wait for a confirmation and keep going.
-                if msg.contains("code: -6") || msg.contains("chain of transactions") {
+                if msg.contains("code: -6")
+                    || msg.contains("chain of transactions")
+                {
                     std::thread::sleep(Duration::from_secs(2));
                     continue;
                 }

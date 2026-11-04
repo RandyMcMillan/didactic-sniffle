@@ -5,7 +5,7 @@ use std::time::Duration;
 
 fn main() {
     println!("Kubo version: {}", gnostr_pool::version());
-    
+
     // 1. Set up temp repository path
     let dir = std::env::temp_dir().join("kubo-rust-web");
     let _ = fs::remove_dir_all(&dir);
@@ -19,7 +19,7 @@ fn main() {
     // 2. Create a custom static assets directory for our mining pool dashboard
     let static_dir = std::env::temp_dir().join("mining-pool-dashboard");
     let _ = fs::create_dir_all(&static_dir);
-    
+
     // Write a custom index.html for your pool dashboard
     let html_content = r#"<!DOCTYPE html>
 <html lang="en">
@@ -41,8 +41,9 @@ fn main() {
     </div>
 </body>
 </html>"#;
-    
-    fs::write(static_dir.join("index.html"), html_content).expect("failed to write custom index.html");
+
+    fs::write(static_dir.join("index.html"), html_content)
+        .expect("failed to write custom index.html");
 
     // 3. Start the node
     match Node::start(&repo, true) {
@@ -74,14 +75,20 @@ fn main() {
                         i += 1;
                     }
                     println!("Default WebUI: http://{}:{}/webui", host, port);
-                    println!("Custom Pool Dashboard: http://{}:{}/pool/", host, port);
+                    println!(
+                        "Custom Pool Dashboard: http://{}:{}/pool/",
+                        host, port
+                    );
                     println!("Press Ctrl-C to stop.");
-                    
+
                     loop {
                         thread::sleep(Duration::from_secs(1));
                     }
                 }
-                None => eprintln!("start_api failed: {:?}", gnostr_pool::last_error()),
+                None => eprintln!(
+                    "start_api failed: {:?}",
+                    gnostr_pool::last_error()
+                ),
             }
         }
         Err(e) => eprintln!("node start failed: {}", e),
