@@ -1,4 +1,3 @@
-use binary_codec_sv2::{Decodable, Encodable};
 use integration_tests_sv2::{interceptor, start_sniffer, start_template_provider};
 use pleblottery::web::server::start_web_server;
 use pleblottery::{service::PlebLotteryService, state::SharedStateHandle};
@@ -6,7 +5,7 @@ use reqwest12::Client;
 use sv2_services::roles_logic_sv2::template_distribution_sv2::MESSAGE_TYPE_NEW_TEMPLATE;
 mod common;
 use common::load_config;
-use sv2_services::roles_logic_sv2::parsers::IsSv2Message;
+use sv2_services::roles_logic_sv2::codec_sv2::binary_sv2::Decodable;
 use sv2_services::roles_logic_sv2::template_distribution_sv2::SetNewPrevHash;
 
 /// Integration test to verify that the shared state between the PlebLotteryService
@@ -69,8 +68,8 @@ async fn test_shared_state_between_service_and_web() {
 
     // Extract the upstream message and parse it as SetNewPrevHash
     let message = tp_sniffer.next_message_from_upstream().unwrap().1;
-    let mut dst = vec![0; message.message_type() as usize];
-    let _ = message.clone().to_bytes(&mut dst);
+    let mut dst = binary_codec_sv2::to_bytes(message)
+        .expect("Failed to encode intercepted message");
     let set_new_prev_hash = SetNewPrevHash::from_bytes(&mut dst).unwrap();
 
     // Query the web server for the latest prev_hash via the API
