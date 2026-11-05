@@ -26,6 +26,10 @@ base64 = "0.23"
 integration_tests_sv2 = { git = "https://github.com/stratum-mining/sv2-apps", rev = "2792cf3d0aa1a109125d5230bec962a3ad41becc" }
 toml = "0.8"
 
+# Preserve stratum-apps' Swagger UI 9 API while using the patched ZIP reader.
+[patch.crates-io]
+utoipa-swagger-ui = { path = "vendor/utoipa-swagger-ui" }
+
 # cpu_miner_sv2 needs SupportedChannelTypes::StandardAndExtended, which is not yet on
 # stratum main; see https://github.com/stratum-mining/stratum/issues/2393. Point at the
 # feature branch on the plebhash fork; drop this section and re-pin via Cargo.lock once the
