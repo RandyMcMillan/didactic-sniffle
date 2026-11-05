@@ -2016,8 +2016,45 @@ fn start_cpu_miner(
         gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
     );
 
-    let mut cmd = Command::new("cargo");
-    cmd.args(["run", "--", "-c"])
+
+
+// 1. Build the binary from the root manifest directory so artifacts land in the expected target folder
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
+        .unwrap_or_else(|_| std::env::current_dir().unwrap().to_string_lossy().into_owned());
+
+let miner_cargo_path = format!("{}/miner/Cargo.toml", manifest_dir);
+
+
+let mut build_cmd = Command::new("cargo");
+    let build_status = build_cmd
+        .args(["build", "-q", "--manifest-path", &miner_cargo_path, "--bin", "cpu_miner_sv2"])
+        .status();
+
+    if let Ok(status) = build_status {
+        if !status.success() {
+            eprintln!("Warning: initial cargo build returned non-zero status");
+        }
+    }
+
+
+// Resolve the binary path directly from the cargo cache target directory
+    let binary_path = std::env::var("CARGO_BIN_PATH").unwrap_or_else(|_| {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_else(|_| ".".to_string());
+        
+        #[cfg(target_os = "windows")]
+        {
+            format!(r"{}\.cache\cargo\debug\cpu_miner_sv2.exe", home)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            format!("{}/.cache/cargo/debug/cpu_miner_sv2", home)
+        }
+    });
+
+    let mut cmd = Command::new(&binary_path);
+    cmd.arg("-c")
         .arg(&conf_path)
         .current_dir(&miner_dir)
         .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
@@ -2028,10 +2065,12 @@ fn start_cpu_miner(
         .env("CPU_MINER__MINER_ID", miner_name)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
     if let Some(d) = delay_ms {
         cmd.env("CPU_MINER__HASH_DELAY_MS", d);
     }
-    let mut child = cmd.spawn().expect("failed to start cpu miner (cargo run)");
+
+    let mut child = cmd.spawn().expect("failed to start cpu miner binary directly");
     track(&child);
 
     // Forward both streams; count submitted shares into the sidecar file.
