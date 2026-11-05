@@ -38,8 +38,8 @@
 //! Run: cargo run --example sample-hash-rate -- --window-secs 60
 
 use clap::Parser;
+use gnostr_pool::{pool_repo_config_json, TOPIC_CONTROL, TOPIC_SHARES};
 use gnostr_pool_ffi::bft_time::{Estimation, SyncState};
-use pool_bridge::{pool_repo_config_json, TOPIC_CONTROL, TOPIC_SHARES};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

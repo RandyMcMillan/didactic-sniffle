@@ -59,7 +59,7 @@ struct Args {
 
 // Heartbeat topic, generated from the pool-bridge crate's Cargo metadata
 // (build.rs) so it can never drift from the compiled pool identity.
-use pool_bridge::TOPIC_CONTROL as CONTROL_TOPIC;
+const CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 /// Base accuracy bound (seconds) for a fresh sample; grows with staleness.
 const BASE_ACCURACY: f64 = 0.5;
 

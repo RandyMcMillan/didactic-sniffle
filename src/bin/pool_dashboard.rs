@@ -16,13 +16,16 @@ use gnostr_pool_ffi::{self, Node};
 use std::thread;
 use std::time::Duration;
 
-// The pool's wire identity is generated from the pool-bridge crate's Cargo
+// The pool's wire identity is generated from the gnostr_pool crate's Cargo
 // metadata (build.rs): bump the crate name or [package.metadata.pool]
 // protocol and every consumer follows.
-use pool_bridge::{
-    AGENT_SUFFIX, PROTO_ID, TOPIC_BLOCKS, TOPIC_CONTROL, TOPIC_MEMPOOL,
-    TOPIC_SHARES, TOPIC_TEMPLATES,
-};
+const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
+const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
+const TOPIC_BLOCKS: &str = env!("GNOSTR_POOL_TOPIC_BLOCKS");
+const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
+const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
+const TOPIC_SHARES: &str = env!("GNOSTR_POOL_TOPIC_SHARES");
+const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
 
 const POOL_TOPICS: [&str; 5] = [
     TOPIC_SHARES,
