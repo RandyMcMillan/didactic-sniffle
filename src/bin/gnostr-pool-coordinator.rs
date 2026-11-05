@@ -515,7 +515,7 @@ fn clean_regtest_state() {
     }
     // Leftover pool processes from previous runs.
     for pat in [
-        "src/bin/pool_server",
+        "src/bin/gnostr-pool-server",
         "miner",
         "template-provider/.bitcoin-",
     ] {
@@ -1841,17 +1841,17 @@ fn start_pool_server(
     // Build first, then exec the binary directly: with `cargo run` the
     // tracked process is cargo, and killing it orphans the actual server.
     let build = Command::new("cargo")
-        .args(["build", "--bin", "pool_server"])
+        .args(["build", "--bin", "gnostr-pool-server"])
         .current_dir(root().join("pleblottery"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
     if !matches!(build, Ok(s) if s.success()) {
-        eprintln!("error: could not build pool_server example");
+        eprintln!("error: could not build gnostr-pool-server example");
         return None;
     }
     let bin = target_dir(&root().join("pleblottery"))
-        .join("debug/pool_server");
+        .join("debug/gnostr-pool-server");
     let logf = std::fs::File::create(log_path()).ok()?;
     let mut cmd = Command::new(bin);
     cmd.current_dir(root().join("pleblottery"))
@@ -1871,7 +1871,7 @@ fn start_pool_server(
         }
         if !pid_alive(child.id()) {
             eprintln!(
-                "pool_server exited unexpectedly; see {}",
+                "gnostr-pool-server exited unexpectedly; see {}",
                 log_path().display()
             );
             return None;
@@ -1879,7 +1879,7 @@ fn start_pool_server(
         std::thread::sleep(Duration::from_secs(1));
     }
     eprintln!(
-        "timed out waiting for pool_server; see {}",
+        "timed out waiting for gnostr-pool-server; see {}",
         log_path().display()
     );
     None
@@ -2469,7 +2469,7 @@ fn main() {
     }
     let first_pool_api = nodes.first().map(|n| n.api);
     let _pool = start_pool_server(payout.as_deref(), first_pool_api)
-        .expect("pool_server failed to start");
+        .expect("gnostr-pool-server failed to start");
     peer_tp_bitcoind(btc_node.p2p_port);
 
     if miner_nodes.is_empty() {
