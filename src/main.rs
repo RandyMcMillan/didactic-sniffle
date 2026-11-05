@@ -515,8 +515,8 @@ fn clean_regtest_state() {
     }
     // Leftover pool processes from previous runs.
     for pat in [
-        "examples/pool_server",
-        "cpu_miner_sv2",
+        "src/bin/pool_server",
+        "miner",
         "template-provider/.bitcoin-",
     ] {
         let _ = Command::new("pkill").args(["-f", pat]).status();
@@ -1841,7 +1841,7 @@ fn start_pool_server(
     // Build first, then exec the binary directly: with `cargo run` the
     // tracked process is cargo, and killing it orphans the actual server.
     let build = Command::new("cargo")
-        .args(["build", "--example", "pool_server"])
+        .args(["build", "--bin", "pool_server"])
         .current_dir(root().join("pleblottery"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1851,7 +1851,7 @@ fn start_pool_server(
         return None;
     }
     let bin = target_dir(&root().join("pleblottery"))
-        .join("debug/examples/pool_server");
+        .join("debug/pool_server");
     let logf = std::fs::File::create(log_path()).ok()?;
     let mut cmd = Command::new(bin);
     cmd.current_dir(root().join("pleblottery"))
