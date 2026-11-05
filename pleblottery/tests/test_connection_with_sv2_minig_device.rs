@@ -200,8 +200,14 @@ async fn test_connection_with_sv2_minig_device_with_extended_channel() {
 }
 
 #[tokio::test]
-async fn test_connection_with_sv2_minig_device_when_tp_not_send_new_template() {
+async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_template() {
     start_tracing();
+    eprintln!(
+        "\n============================================================\n\
+         NEGATIVE TEST: Template Provider withholds NewTemplate\n\
+         EXPECTED: missing-template errors and OpenMiningChannelError\n\
+         ============================================================"
+    );
     let (_tp, tp_address) = start_template_provider(None);
 
     let ignore_new_template = interceptor::IgnoreMessage::new(
@@ -285,13 +291,25 @@ async fn test_connection_with_sv2_minig_device_when_tp_not_send_new_template() {
         .await;
 
     pleblottery_service.shutdown().await.unwrap();
+    eprintln!(
+        "\n============================================================\n\
+         EXPECTED REJECTION VERIFIED: no NewTemplate\n\
+         Received OpenMiningChannelError; negative test passed\n\
+         ============================================================"
+    );
 }
 
 // In this case here, the template provider will send the NewTemplate message, but never activate it
 // because we are making the sniffer ignore the NewPrevHash message.
 #[tokio::test]
-async fn test_connection_with_sv2_minig_device_when_tp_not_send_new_prev_hash() {
+async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_prev_hash() {
     start_tracing();
+    eprintln!(
+        "\n============================================================\n\
+         NEGATIVE TEST: Template Provider withholds SetNewPrevHash\n\
+         EXPECTED: no activated template and OpenMiningChannelError\n\
+         ============================================================"
+    );
     let (_tp, tp_address) = start_template_provider(None);
 
     let ignore_new_prev_hash = interceptor::IgnoreMessage::new(
@@ -375,4 +393,10 @@ async fn test_connection_with_sv2_minig_device_when_tp_not_send_new_prev_hash() 
         .await;
 
     pleblottery_service.shutdown().await.unwrap();
+    eprintln!(
+        "\n============================================================\n\
+         EXPECTED REJECTION VERIFIED: no SetNewPrevHash\n\
+         Received OpenMiningChannelError; negative test passed\n\
+         ============================================================"
+    );
 }
