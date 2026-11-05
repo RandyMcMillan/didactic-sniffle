@@ -25,6 +25,8 @@ crossterm = "0.29"
 # (kubo-ffi), so a regular dependency would be a cycle. The binary
 # (src/main.rs) gets the same identity strings from build.rs instead.
 pool-bridge = { path = "gnostr-pool", package = "gnostr-pool" }
+# sample-hash-rate.rs: share PoW is double-SHA256.
+sha2 = "0.10"
 
 [build-dependencies]
 # build.rs invokes `go build` to produce libkubo_ffi.a
