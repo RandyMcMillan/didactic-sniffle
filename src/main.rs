@@ -1983,7 +1983,7 @@ fn start_cpu_miner(
     cpu_percent: u64,
     delay_ms: Option<&str>,
 ) {
-    let miner_dir = root().join("sv2-cpu-miner");
+    let miner_dir = root().join("miner");
     let mut conf_path = miner_dir.join("config.toml");
     let mut generated = None;
     if let Some(gaps) = gaps_toml {
