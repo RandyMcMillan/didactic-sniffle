@@ -1,0 +1,98 @@
+# gnostr-pool Decentralized Mining Strategy
+
+## The one rule
+
+**A miner's hash rate is never taken from the miner.** No log-line parsing,
+no self-reported "nominal hashrate", no `share_difficulty` field in a gossiped
+announcement. Any number a miner emits about its own work is advisory at best
+and is never used for reward accounting. (Parsing miner stdout for a
+"reported H/s" dashboard metric has been tried and rejected for exactly this
+reason — do not reintroduce it.)
+
+## Why the score exists
+
+The protocol demonstrated in `examples/sample-hash-rate.rs` exists for one
+purpose: **to determine each miner's share of the block reward.** It is not a
+monitoring metric and not a dashboard number. It is the accounting basis for
+splitting the coinbase, and it must be unfakeable because money follows it.
+
+## How a miner is measured
+
+Every miner MUST negotiate with the pools exactly as `sample-hash-rate.rs`
+does:
+
+1. **BFT time first.** Pools heartbeat their logical clocks on the control
+   topic and each runs the Marzullo consensus from `gnostr_pool_ffi::bft_time`.
+   The miner syncs its own logical clock to the pools' heartbeats. Nobody
+   trusts anyone's system clock.
+2. **Window announcement.** The miner announces a measurement window
+   `{"type":"hashrate-window","start":…,"end":…}` in *consensus* time on the
+   control topic. Each pool validates it against its own consensus clock —
+   not in the past, not too far ahead, sane duration — and rejects clock
+   games.
+3. **Mining inside the window.** The miner mines double-SHA256 shares whose
+   hashes show at least the target leading-zero bits, publishing each as
+   found, but only while its consensus clock is inside the window.
+4. **Independent verification.** Every pool verifies every share itself:
+   recompute the PoW, check the window bounds, dedupe. No pool trusts another
+   pool's verdict and no pool trusts the miner's claim.
+5. **Score.** The headline score is *sum of work per consensus second*:
+
+   `score = accepted_shares × 2^target_bits / window_secs`
+
+   Not a bare average of achieved difficulties. A bare average can be inflated
+   by withholding low-difficulty shares — and crediting achieved bits
+   (`2^lz`) is luck-dominated, since `E[2^lz]` diverges conditioned on meeting
+   the target. Total expected work per consensus second cannot be inflated.
+6. **Attestation.** After a short propagation grace, each pool publishes
+   `{"type":"hashrate-score",…}` on the control topic. Honest pools compute
+   identical scores from the same feed; a divergent pool stands out
+   immediately.
+
+## Why the score cannot be faked
+
+- **No work, no share.** Verification is a hash recomputation; a share cannot
+  be claimed without having done the work.
+- **No stretched window.** Window bounds live in BFT consensus time, so a
+  miner with a skewed or lying system clock gains nothing — shares outside the
+  window are rejected by honest pools.
+- **No selective reporting.** Scoring counts accepted shares at target
+  difficulty over the consensus window, so withholding shares only lowers the
+  miner's own score.
+
+## Paying out: the split is in the block itself
+
+This is the point of the whole design, and the part that must never be lost:
+
+**The block reward is split in the coinbase of the block the mesh mines.**
+The pools reach consensus on the verified `hashrate-score`s, and the coinbase
+transaction pays each miner's address its proportional share of the reward
+*in the block itself*.
+
+Consequences:
+
+- There is **no centralized pool operator**. No operator wallet that collects
+  the coinbase and redistributes it later, no payout run, no accounting
+  backend, no trusted intermediary who could withhold, delay, or miscount.
+- The reward split is as durable and as verifiable as the block: any full
+  node can recompute each miner's share from the coinbase outputs and the
+  consensus attestations behind them.
+- Pool software serves templates and verifies shares — it never custody
+  funds.
+
+## Topology and fault budget
+
+Spin-up mirrors the example: `--pools 3 --miners 5`, etc. Every miner runs the
+negotiation above against the pool set. With 3 pools, `f = 1`: one Byzantine
+pool is tolerated, and the 2f+1 quorum holds because every pool sees every
+other pool's heartbeats and attestations. Scaling miners does not change the
+fault model; adding pools raises `f` as `(pools − 1) / 2`.
+
+## Current state
+
+- `examples/sample-hash-rate.rs` — reference implementation of the
+  negotiation, verification, and scoring protocol end to end.
+- `docs/BFT_TIME.md` — the BFT clock consensus the windows are anchored to.
+- Live coordinator integration (window negotiation against the running mesh,
+  consensus on `hashrate-score`s, consensus-driven coinbase outputs) is the
+  implementation path this strategy defines.
