@@ -361,6 +361,12 @@ fn wbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
     rpc(WALLET_RPC_PORT, wallet, args)
 }
 
+/// JSON-RPC against the --gui Qt node (only up with --gui, on its own
+/// datadir/ports). Wallet calls with Some(name) map to /wallet/<name>.
+fn qbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
+    rpc(QT_RPC_PORT, wallet, args)
+}
+
 /// JSON-RPC against a Core-shaped node on `port`. Speaks Core's HTTP Basic
 /// shape, which rbitcoin accepts via --rpc-cookie-file. Args follow
 /// bitcoin-cli conventions: each param is parsed as JSON when possible
@@ -1192,6 +1198,59 @@ fn start_gui() -> Option<String> {
     addr
 }
 
+/// One reward-account wallet per miner, for the consensus-driven coinbase
+/// split (docs/DECENTRALIZED_MINING_STRATEGY.md): wallet `miner-N` on the
+/// accounting node collects miner-N's share of the block reward, so the
+/// split is auditable per miner instead of landing in one pooled wallet.
+/// The wallets live on the --gui Qt node when it is up (a wallet dir can be
+/// loaded by only one node, and the GUI must list them) and otherwise on
+/// the wallet sidecar. The miner -> address map is (re)written to
+/// `ipfs_home()/reward-accounts.json` for the payout path to consume.
+fn ensure_reward_accounts(miner_names: &[String], on_qt: bool) {
+    if miner_names.is_empty() {
+        return;
+    }
+    let node = if on_qt { "Qt GUI node" } else { "wallet sidecar" };
+    let call = |wallet: Option<&str>, args: &[&str]| -> Option<String> {
+        if on_qt {
+            qbtc(wallet, args)
+        } else {
+            wbtc(wallet, args)
+        }
+    };
+    if call(None, &["getblockchaininfo"]).is_none() {
+        eprintln!("note: reward accounts skipped — {node} RPC not answering");
+        return;
+    }
+    let mut accounts = serde_json::Map::new();
+    for name in miner_names {
+        // createwallet errors when the wallet already exists (a previous
+        // run persisted it in the datadir) — load it instead.
+        if call(None, &["createwallet", name]).is_none() {
+            let _ = call(None, &["loadwallet", name]);
+        }
+        match call(Some(name), &["getnewaddress"]) {
+            Some(addr) => {
+                println!("reward account {name}: {addr} ({node})");
+                accounts.insert(name.clone(), addr.into());
+            }
+            None => eprintln!(
+                "warning: could not open miner wallet '{name}' on the {node}"
+            ),
+        }
+    }
+    if !accounts.is_empty() {
+        let path = ipfs_home().join("reward-accounts.json");
+        if let Err(e) = std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&serde_json::Value::Object(accounts))
+                .unwrap_or_default(),
+        ) {
+            eprintln!("warning: could not write {}: {e}", path.display());
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // IPFS node lifecycle (claim, init, start, reap)
 // ---------------------------------------------------------------------------
@@ -1754,6 +1813,63 @@ fn start_time_sync(node: &MeshNode) {
     }
 }
 
+/// Launch the pool-verified hash-rate sidecar (docs/
+/// DECENTRALIZED_MINING_STRATEGY.md) for a node: miners run the prover role
+/// (BFT-timed windows + share grinding, published for verification) and
+/// pools run the verifier role, attesting `hashrate-score`s on the control
+/// topic that the dashboard renders as pool-verified H/s. Consensus time
+/// comes from the time-sync sidecar's clock file, so start_hashrate must be
+/// called after start_time_sync.
+fn start_hashrate(node: &MeshNode, prover: bool) {
+    let _ = Command::new("cargo")
+        .args(["build", "--bin", "gnostr-hashrate"])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let bin = target_dir(root()).join("debug/gnostr-hashrate");
+    if !bin.exists() {
+        eprintln!(
+            "warning: gnostr-hashrate not built; node has no verified H/s"
+        );
+        return;
+    }
+    let logf = match std::fs::File::create(
+        ipfs_home().join(format!("{}.hashrate.log", node.name)),
+    ) {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    let role = if prover { "prover" } else { "verifier" };
+    match Command::new(bin)
+        .args([
+            "--role",
+            role,
+            "--api",
+            &node.api.to_string(),
+            "--name",
+            &node.name,
+            "--peer",
+            &node.peer,
+            "--clock-file",
+            &ipfs_home()
+                .join(format!("{}.clock", node.name))
+                .to_string_lossy(),
+        ])
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            track(&child);
+        }
+        Err(e) => eprintln!(
+            "warning: could not start hash-rate sidecar for {}: {e}",
+            node.name
+        ),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Swarm connect / peer resolution
 // ---------------------------------------------------------------------------
@@ -2305,6 +2421,8 @@ fn main() {
         let _ = std::fs::remove_file(
             ipfs_home().join(format!("{}.shares", node.name)),
         );
+        // This node's reward-account wallet for the coinbase split.
+        ensure_reward_accounts(&[node.name.clone()], qt_payout.is_some());
 
         let target =
             match resolve_target(node.api, args.connect.as_deref().unwrap()) {
@@ -2322,6 +2440,8 @@ fn main() {
         }
         subscribe_pool_topics(&node.handle, &mut subs);
         start_time_sync(&node);
+        // Prove this miner's hash rate to the mesh's pools.
+        start_hashrate(&node, !args.no_mine);
         heartbeat(
             node.name.clone(),
             node.handle.clone(),
@@ -2404,6 +2524,11 @@ fn main() {
             );
             miner_nodes.push(node);
         }
+        // One reward-account wallet per miner for the coinbase split.
+        ensure_reward_accounts(
+            &miner_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
+            qt_payout.is_some(),
+        );
 
         // Full-mesh connect within the new cluster.
         let all: Vec<&MeshNode> =
@@ -2446,6 +2571,10 @@ fn main() {
         }
         for n in &all {
             start_time_sync(n);
+            // Pool-verified hash rate: miners prove work in BFT-timed
+            // windows; pools verify and attest (docs/
+            // DECENTRALIZED_MINING_STRATEGY.md).
+            start_hashrate(n, n.name.starts_with("miner-"));
             heartbeat(
                 n.name.clone(),
                 n.handle.clone(),

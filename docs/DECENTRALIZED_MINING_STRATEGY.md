@@ -90,9 +90,17 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
 
 ## Current state
 
-- `examples/sample-hash-rate.rs` — reference implementation of the
-  negotiation, verification, and scoring protocol end to end.
+- `examples/sample-hash-rate.rs` — standalone proof of concept of the
+  negotiation, verification, and scoring protocol.
 - `docs/BFT_TIME.md` — the BFT clock consensus the windows are anchored to.
-- Live coordinator integration (window negotiation against the running mesh,
-  consensus on `hashrate-score`s, consensus-driven coinbase outputs) is the
-  implementation path this strategy defines.
+- **Live**: `gnostr-hashrate` (`--role prover|verifier`) runs the protocol
+  against the real mesh. The coordinator starts a prover on every miner node
+  and a verifier on every pool node; measurement shares travel on
+  `gnostr-pool/hashrate/v1`, and pools gossip `hashrate-score` attestations
+  on the control topic, which the dashboard renders as pool-verified H/s.
+  The live verifier is stricter than the PoC: shares must meet the protocol
+  target bits (not the claimed bits) and must arrive within the window plus
+  grace on the verifier's own consensus clock (no backdated timestamps).
+- **Pending**: consensus on the attestations drives the coinbase outputs —
+  the reward split in the block itself (per-miner destination wallets are
+  already created as `reward-accounts.json`).
