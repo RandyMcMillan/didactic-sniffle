@@ -96,6 +96,7 @@ const state = {
     peerFacts: {},       // peerId -> {latency, agent, addr, when} last known
     peerTopics: {},      // peerId -> [topics] last known memberships
     miners: {},          // peerId -> {name, shares, nonce, ts, lastSeen} from heartbeats
+    scores: {},          // miner peerId -> {window, pools: {pool -> attestation}, when}
     clocks: {},          // peerId -> {offset_ms, slew_rate, status, samples} from heartbeats
     protocols: {},       // pool protocol namespace -> heartbeat count
     chains: {},          // bitcoin network (from heartbeats) -> heartbeat count
@@ -282,6 +283,35 @@ function fmtNonce(n) {
     return String(n);
 }
 
+// Hash rates need finer steps than nonce counts: 1.44M, not 1M.
+function fmtHashrate(h) {
+    if (h >= 1e9) return (h / 1e9).toFixed(2) + "G";
+    if (h >= 1e6) return (h / 1e6).toFixed(2) + "M";
+    if (h >= 1e3) return (h / 1e3).toFixed(1) + "k";
+    return String(Math.round(h));
+}
+
+// Pool-verified hash rate (sample-hash-rate protocol): the pools attest a
+// miner's score after verifying every share's PoW over a BFT-timed window.
+// Take the median attestation for the latest window; the spread shows how
+// closely the pools agree. Null when no pool has attested this miner.
+function verifiedScore(peer) {
+    const s = state.scores[peer];
+    if (!s) return null;
+    const vals = Object.values(s.pools)
+        .map((p) => p.hashrate)
+        .filter((v) => v > 0)
+        .sort((a, b) => a - b);
+    if (!vals.length) return null;
+    const median = vals.length % 2
+        ? vals[(vals.length - 1) / 2]
+        : (vals[vals.length / 2 - 1] + vals[vals.length / 2]) / 2;
+    const detail = Object.entries(s.pools)
+        .map(([pool, a]) => pool + ": " + fmtHashrate(a.hashrate) + " H/s (" + a.shares + " shares, avg " + a.avgBits.toFixed(1) + " bits)")
+        .join("\n");
+    return { median, count: vals.length, detail };
+}
+
 // Role glyphs: droplet = pool node, pickaxe = miner node. Classification
 // comes from heartbeat-learned names (pool-N / miner-N).
 const ICON_POOL = "<span class='role-icon pool' title='pool node'><svg viewBox='0 0 16 16' width='13' height='13' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linejoin='round'><path d='M8 2 C8 2 3.5 7 3.5 10 a4.5 4.5 0 0 0 9 0 C12.5 7 8 2 8 2 Z'/></svg></span>";
@@ -316,7 +346,7 @@ function renderMiners() {
     el("miner-count").textContent = rows.length;
     tb.innerHTML = "";
     if (!rows.length) {
-        tb.innerHTML = "<tr><td colspan='6' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
+        tb.innerHTML = "<tr><td colspan='7' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
         return;
     }
     for (const m of rows) {
@@ -331,12 +361,17 @@ function renderMiners() {
             window_ = parts.join(" · ");
         }
         const ago = Math.max(0, Math.round((Date.now() - m.lastSeen.getTime()) / 1000));
+        const vs = verifiedScore(m.peer);
         const tr = document.createElement("tr");
         tr.innerHTML =
             "<td>" + roleIcon(m.peer) + m.name + "</td>" +
             "<td class='mono copyable' title='click to copy'>" + m.peer + "</td>" +
             "<td class='mono'>" + window_ + "</td>" +
             "<td class='mono'>" + m.shares + "</td>" +
+            (vs
+                ? "<td class='mono' title='" + vs.detail + "'>" + fmtHashrate(vs.median) + " H/s " +
+                  "<span class='gaps'>" + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></td>"
+                : "<td class='mono'>—</td>") +
             "<td class='mono'>" + clockBadge(m.peer) + "</td>" +
             "<td>" + ago + "s ago</td>";
         tb.appendChild(tr);
@@ -797,12 +832,19 @@ function renderPeers() {
                         "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
                 (m
                     ? "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
-                      (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s</dd>" : "") +
+                      (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s <span class='gaps'>self-reported</span></dd>" : "") +
                       (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
                           (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length
                               ? " · gaps " + m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ")
                               : "") + "</dd>" : "") +
                       "<dt>Heartbeat</dt><dd>" + Math.max(0, Math.round((Date.now() - m.lastSeen.getTime()) / 1000)) + "s ago</dd>" : "") +
+                (() => {
+                    const vs = verifiedScore(p.Peer);
+                    return vs
+                        ? "<dt>Verified H/s</dt><dd title='" + vs.detail + "'>" + fmtHashrate(vs.median) +
+                          " H/s <span class='gaps'>pool-verified · " + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></dd>"
+                        : "";
+                })() +
                 "<dt>Clock</dt><dd>" + clockBadge(p.Peer) + "</dd>" +
                 "</dl>";
             group.appendChild(body);
@@ -1295,17 +1337,24 @@ function openMeshDetail(id) {
         "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" +
         shortTopic(t) + "</span>").join(" ") || "—";
     const m = state.miners[id];
+    const vs = verifiedScore(id);
     el("md-miner").innerHTML = m
         ? "<dl class='peer-detail'>" +
           "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
-          (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s</dd>" : "") +
+          (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s <span class='gaps'>self-reported</span></dd>" : "") +
+          (vs ? "<dt>Verified H/s</dt><dd title='" + vs.detail + "'>" + fmtHashrate(vs.median) +
+              " H/s <span class='gaps'>pool-verified · " + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></dd>" : "") +
           (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
               (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length
                   ? " · gaps " + m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ")
                   : "") + "</dd>" : "") +
           "<dt>Clock</dt><dd>" + clockBadge(id) + "</dd>" +
           "</dl>"
-        : "";
+        : (vs
+            ? "<dl class='peer-detail'><dt>Verified H/s</dt><dd title='" + vs.detail + "'>" +
+              fmtHashrate(vs.median) + " H/s <span class='gaps'>pool-verified · " + vs.count +
+              " pool" + (vs.count > 1 ? "s" : "") + "</span></dd></dl>"
+            : "");
     el("md-peers-link").href = "peers.html?peer=" + encodeURIComponent(id);
     refreshMeshDetail();
     if (state.meshDetailTimer) clearInterval(state.meshDetailTimer);
@@ -1409,6 +1458,26 @@ function pushMessage(topic, msg) {
                 lastSeen: new Date(),
             };
             renderMiners();
+        }
+    }
+    // Pool hashrate attestations (sample-hash-rate protocol): each pool
+    // verifies share PoW over the BFT-timed window and gossips the score it
+    // computed. Only the latest window per miner is kept; a new window
+    // replaces the previous pool set.
+    if (obj && obj.type === "hashrate-score" && obj.miner && obj.pool) {
+        const entry = state.scores[obj.miner] ||
+            (state.scores[obj.miner] = { window: 0, pools: {}, when: null });
+        if (obj.window >= entry.window) {
+            if (obj.window > entry.window) entry.pools = {};
+            entry.window = obj.window;
+            entry.pools[obj.pool] = {
+                shares: obj.shares || 0,
+                avgBits: obj.avg_bits || 0,
+                hashrate: obj.hashrate || 0,
+            };
+            entry.when = new Date();
+            renderMiners();
+            renderPeers();
         }
     }
     // Mempool feed (gnostr-pool/mempool/v1): the run script's sidecar
