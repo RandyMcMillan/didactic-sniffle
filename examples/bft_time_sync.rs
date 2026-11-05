@@ -5,7 +5,7 @@
 //! CLI buffers stdout when piped and cannot be used here), turns each peer
 //! heartbeat's `ts` into a clock estimate (difference + accuracy bound from
 //! sample staleness), and runs the BFT consensus from
-//! `gnostr_pool::bft_time` (see docs/BFT_TIME.md).
+//! `gnostr_pool_ffi::bft_time` (see docs/BFT_TIME.md).
 //!
 //! Every sync round writes a JSON clock state to `--clock-file`
 //! (`{"offset_ms", "slew_rate", "status", "logical_ts", "samples"}`), which
@@ -14,7 +14,7 @@
 //! gossiped back to the control topic as `{"type":"clock-alert", ...}`.
 
 use clap::Parser;
-use gnostr_pool::bft_time::{ClockStatus, Estimation, SyncState};
+use gnostr_pool_ffi::bft_time::{ClockStatus, Estimation, SyncState};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;

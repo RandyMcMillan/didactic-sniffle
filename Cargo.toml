@@ -1,5 +1,5 @@
 [package]
-name = "gnostr-pool"
+name = "gnostr-pool-ffi"
 version = "0.5.4"
 edition = "2021"
 description = "Safe Rust bindings to the Kubo C FFI layer"

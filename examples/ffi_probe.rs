@@ -1,7 +1,7 @@
 fn main() {
     let p = std::env::args().nth(1).unwrap();
     eprintln!("starting node on {p}");
-    match gnostr_pool::Node::start(&p, true) {
+    match gnostr_pool_ffi::Node::start(&p, true) {
         Ok(n) => {
             println!("node up, peer {:?}", n.peer_id());
             println!("api: {:?}", n.start_api("/ip4/127.0.0.1/tcp/5198"));

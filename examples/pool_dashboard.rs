@@ -12,7 +12,7 @@
 //!   POOL_DASHBOARD_PORT  API/dashboard port (default: 8199, non-default per
 //!                        repo policy)
 
-use gnostr_pool::{self, Node};
+use gnostr_pool_ffi::{self, Node};
 use std::thread;
 use std::time::Duration;
 
@@ -46,7 +46,7 @@ const POOL_CONFIG: &str = r#"{
 }"#;
 
 fn main() {
-    println!("kubo version: {}", gnostr_pool::version());
+    println!("kubo version: {}", gnostr_pool_ffi::version());
 
     let repo = std::env::var("POOL_DASHBOARD_REPO").unwrap_or_else(|_| {
         std::env::temp_dir()
@@ -56,7 +56,7 @@ fn main() {
     });
 
     if !std::path::Path::new(&repo).join("config").exists() {
-        if let Err(e) = gnostr_pool::init_repo_with_config(
+        if let Err(e) = gnostr_pool_ffi::init_repo_with_config(
             &repo,
             &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX),
         ) {
@@ -68,7 +68,7 @@ fn main() {
         println!("reusing repo at {repo}");
         // Existing repos predate the suffix in POOL_CONFIG; apply it now so
         // the agent identity is right regardless of when the repo was made.
-        match gnostr_pool::run_command(
+        match gnostr_pool_ffi::run_command(
             &repo,
             &format!("config Version.AgentSuffix {AGENT_SUFFIX}"),
         ) {
@@ -95,7 +95,7 @@ fn main() {
         } else {
             eprintln!(
                 "warning: connect to {coord} failed: {:?}",
-                gnostr_pool::last_error()
+                gnostr_pool_ffi::last_error()
             );
         }
     }
@@ -152,6 +152,6 @@ fn main() {
                 thread::sleep(Duration::from_secs(1));
             }
         }
-        None => eprintln!("start_api failed: {:?}", gnostr_pool::last_error()),
+        None => eprintln!("start_api failed: {:?}", gnostr_pool_ffi::last_error()),
     }
 }

@@ -22,7 +22,7 @@
 //! Build: cargo build   (binary: gnostr-pool)
 
 use clap::Parser;
-use gnostr_pool as ipfs;
+use gnostr_pool_ffi as ipfs;
 use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};

@@ -270,7 +270,7 @@ pub fn pool_repo_config_json() -> serde_json::Value {
 /// suitable for use inside tokio tasks.
 #[derive(Clone)]
 pub struct PoolNode {
-    node: Arc<kubo_ffi::Node>,
+    node: Arc<gnostr_pool_ffi::Node>,
 }
 
 impl PoolNode {
@@ -280,12 +280,12 @@ impl PoolNode {
         let repo_path = repo_path.to_string();
         tokio::task::spawn_blocking(move || {
             if !std::path::Path::new(&repo_path).join("config").exists() {
-                kubo_ffi::init_repo_with_config(
+                gnostr_pool_ffi::init_repo_with_config(
                     &repo_path,
                     &pool_repo_config_json().to_string(),
                 )?;
             }
-            let node = kubo_ffi::Node::start(&repo_path, true)?;
+            let node = gnostr_pool_ffi::Node::start(&repo_path, true)?;
             Ok::<_, Error>(PoolNode {
                 node: Arc::new(node),
             })
@@ -295,7 +295,7 @@ impl PoolNode {
     }
 
     /// Wraps an existing node handle.
-    pub fn from_node(node: kubo_ffi::Node) -> Self {
+    pub fn from_node(node: gnostr_pool_ffi::Node) -> Self {
         PoolNode {
             node: Arc::new(node),
         }
@@ -328,7 +328,7 @@ impl PoolNode {
                 Ok(())
             } else {
                 Err(Error::Ffi(
-                    kubo_ffi::last_error().unwrap_or_else(|| format!("connect to {addr} failed")),
+                    gnostr_pool_ffi::last_error().unwrap_or_else(|| format!("connect to {addr} failed")),
                 ))
             }
         })

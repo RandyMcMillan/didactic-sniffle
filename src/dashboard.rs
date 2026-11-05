@@ -1,0 +1,188 @@
+//! Pool dashboard module — an in-process kubo node that serves the pool
+//! dashboard (static assets + the loopback CoreAPI the browser UI talks to)
+//! and participates in the pool mesh like every other node: it subscribes to
+//! all pool topics and publishes a health heartbeat, so the dashboard is a
+//! named, stale-detectable citizen of the mesh graph.
+//!
+//! Spun up by the orchestrator binary (src/main.rs) when `--dashboard` is
+//! passed. In-process by design: no child process, no pidfile — the node
+//! stops when the orchestrator exits. Keep the returned [`Dashboard`] alive
+//! for the rest of the run; dropping it stops the heartbeat and the node.
+//!
+//! NOTE: `start_api` exposes the writable CoreAPI; the listener is loopback
+//! only, on the non-default port the caller passes (8199 in the demo).
+
+use crate::{Node, PubSubSubscription};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+// The pool's wire identity, emitted by this crate's build.rs from the
+// pool-bridge crate's Cargo metadata (see build.rs::emit_pool_identity).
+const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
+const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
+const TOPIC_SHARES: &str = env!("GNOSTR_POOL_TOPIC_SHARES");
+const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
+const TOPIC_BLOCKS: &str = env!("GNOSTR_POOL_TOPIC_BLOCKS");
+const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
+const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
+
+const POOL_TOPICS: [&str; 5] = [
+    TOPIC_SHARES,
+    TOPIC_TEMPLATES,
+    TOPIC_BLOCKS,
+    TOPIC_CONTROL,
+    TOPIC_MEMPOOL,
+];
+
+// Dashboard node config: GossipSub on, no public bootstrap, loopback swarm on
+// an ephemeral port, no DHT (peers are connected explicitly), mDNS on for
+// LAN. Relay/hole-punching keys are pinned OFF: enabling the relay stack
+// makes core.NewNode kill the process outright (silent exit 1) when
+// constructed through the FFI. __AGENT_SUFFIX__ is substituted at startup.
+const POOL_CONFIG: &str = r#"{
+    "Pubsub": { "Enabled": true, "Router": "gossipsub" },
+    "Bootstrap": [],
+    "Addresses": { "Swarm": ["/ip4/127.0.0.1/tcp/0"] },
+    "Routing": { "Type": "none" },
+    "Discovery": { "MDNS": { "Enabled": true } },
+    "Swarm": {
+        "EnableHolePunching": false,
+        "RelayClient": { "Enabled": false },
+        "RelayService": { "Enabled": false }
+    },
+    "API": { "HTTPHeaders": { "Access-Control-Allow-Origin": ["*"] } },
+    "Version": { "AgentSuffix": "__AGENT_SUFFIX__" }
+}"#;
+
+/// A running in-process dashboard node.
+pub struct Dashboard {
+    node: Arc<Node>,
+    /// Subscription handles — dropping one unsubscribes, so they live here.
+    _subs: Vec<PubSubSubscription>,
+    stop: Arc<AtomicBool>,
+    heartbeat: Option<JoinHandle<()>>,
+    repo: PathBuf,
+    port: u16,
+}
+
+impl Dashboard {
+    /// Start the dashboard node: init (or heal) the repo, join every pool
+    /// topic mesh, start the heartbeat, mount `assets` at /dashboard, and
+    /// bind the API + dashboard on loopback `port`.
+    pub fn start(repo: &Path, assets: &Path, port: u16) -> Result<Self, String> {
+        let repo_str = repo.to_string_lossy().to_string();
+        if !repo.join("config").exists() {
+            crate::init_repo_with_config(
+                &repo_str,
+                &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX),
+            )?;
+        } else {
+            // Existing repos may predate the suffix baked into POOL_CONFIG;
+            // heal it so the agent identity is right regardless of when the
+            // repo was made.
+            heal_agent_suffix(repo);
+        }
+
+        let node = Arc::new(Node::start(&repo_str, true)?);
+
+        // Join all pool topics so this node is part of each mesh even before
+        // the UI is opened (the UI additionally streams via
+        // /api/v0/pubsub/sub).
+        let mut subs = Vec::new();
+        for topic in POOL_TOPICS {
+            match node.pubsub_subscribe(topic) {
+                Ok(sub) => subs.push(sub),
+                Err(e) => eprintln!("warning: dashboard subscribe {topic}: {e}"),
+            }
+        }
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let heartbeat = {
+            let node = Arc::clone(&node);
+            let stop = Arc::clone(&stop);
+            let peer = node.peer_id().unwrap_or_default();
+            thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let payload = format!(
+                        "{{\"type\":\"health\",\"pool\":\"dashboard\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"ts\":{ts}}}"
+                    );
+                    let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
+                    thread::sleep(Duration::from_secs(5));
+                }
+            })
+        };
+
+        if !node.add_static("/dashboard", &assets.to_string_lossy()) {
+            eprintln!(
+                "warning: dashboard: failed to mount {}",
+                assets.display()
+            );
+        }
+        node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))
+            .ok_or_else(|| {
+                crate::last_error()
+                    .unwrap_or_else(|| "dashboard start_api failed".into())
+            })?;
+
+        Ok(Dashboard {
+            node,
+            _subs: subs,
+            stop,
+            heartbeat: Some(heartbeat),
+            repo: repo.to_path_buf(),
+            port,
+        })
+    }
+
+    /// Dial a peer multiaddr from the dashboard node (mesh joins).
+    pub fn connect(&self, addr: &str) -> bool {
+        self.node.connect(addr)
+    }
+
+    pub fn peer_id(&self) -> Option<String> {
+        self.node.peer_id()
+    }
+
+    pub fn repo(&self) -> &Path {
+        &self.repo
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for Dashboard {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.heartbeat.take() {
+            let _ = h.join();
+        }
+        // _subs drop here (unsubscribe), then the node Arc; the node stops
+        // when the heartbeat thread's clone is the last one released.
+    }
+}
+
+/// Set Version.AgentSuffix on an existing repo's config (plain JSON patch —
+/// the node reads the file at start, so no CLI round-trip is needed).
+fn heal_agent_suffix(repo: &Path) {
+    let cfg_path = repo.join("config");
+    let Ok(text) = std::fs::read_to_string(&cfg_path) else {
+        return;
+    };
+    let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    // IndexMut vivifies missing keys as Null, then as objects on descent.
+    cfg["Version"]["AgentSuffix"] = AGENT_SUFFIX.into();
+    if let Ok(out) = serde_json::to_string_pretty(&cfg) {
+        let _ = std::fs::write(cfg_path, out);
+    }
+}

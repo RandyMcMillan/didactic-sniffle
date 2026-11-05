@@ -5,7 +5,7 @@
 //!   1. Spin up `--pools` embedded kubo nodes (the pools) plus one miner
 //!      node, fully meshed on loopback (ephemeral ports, no bootstrap).
 //!   2. The pools heartbeat their logical clocks on the control topic and
-//!      each runs the BFT/Marzullo consensus from `gnostr_pool::bft_time`
+//!      each runs the BFT/Marzullo consensus from `gnostr_pool_ffi::bft_time`
 //!      (with 3 pools, f=1: one Byzantine pool is tolerated). The miner
 //!      syncs its own logical clock to the pools' heartbeats — nobody
 //!      trusts anyone's system clock.
@@ -38,7 +38,7 @@
 //! Run: cargo run --example sample-hash-rate -- --window-secs 60
 
 use clap::Parser;
-use gnostr_pool::bft_time::{Estimation, SyncState};
+use gnostr_pool_ffi::bft_time::{Estimation, SyncState};
 use pool_bridge::{pool_repo_config_json, TOPIC_CONTROL, TOPIC_SHARES};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -149,15 +149,15 @@ struct PoolState {
 /// A running node: handle, peer id, display name.
 struct Actor {
     name: String,
-    node: Arc<gnostr_pool::Node>,
+    node: Arc<gnostr_pool_ffi::Node>,
     peer: String,
 }
 
 fn start_node(dir: &Path, name: &str) -> Result<Actor, String> {
     let p = dir.join(name);
     let ps = p.to_string_lossy().to_string();
-    gnostr_pool::init_repo_with_config(&ps, &pool_repo_config_json().to_string())?;
-    let node = gnostr_pool::Node::start(&ps, true)?;
+    gnostr_pool_ffi::init_repo_with_config(&ps, &pool_repo_config_json().to_string())?;
+    let node = gnostr_pool_ffi::Node::start(&ps, true)?;
     let peer = node.peer_id().ok_or("no peer id")?;
     Ok(Actor {
         name: name.to_string(),
@@ -519,7 +519,7 @@ fn main() -> Result<(), String> {
 /// against this node's own consensus clock before being honored.
 fn run_control_collector(
     clock: Arc<Mutex<SyncState>>,
-    sub: gnostr_pool::PubSubSubscription,
+    sub: gnostr_pool_ffi::PubSubSubscription,
     stop: Arc<AtomicBool>,
     max_run: Duration,
     pool_state: Option<Arc<Mutex<PoolState>>>,
@@ -603,7 +603,7 @@ fn run_control_collector(
 /// share; record accepted and rejected alike for the final score line.
 fn run_share_collector(
     state: Arc<Mutex<PoolState>>,
-    sub: gnostr_pool::PubSubSubscription,
+    sub: gnostr_pool_ffi::PubSubSubscription,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::Relaxed) {

@@ -4,7 +4,7 @@ use crossterm::terminal::{
     LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
-use gnostr_pool::{self, Node};
+use gnostr_pool_ffi::{self, Node};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
@@ -26,7 +26,7 @@ fn main() -> std::io::Result<()> {
 
     let mut status = String::from("Initializing repo...");
     println!("Node status: {}", status);
-    let _ = gnostr_pool::init_repo(&repo);
+    let _ = gnostr_pool_ffi::init_repo(&repo);
     let node = match Node::start(&repo, true) {
         Ok(n) => {
             status =
@@ -89,7 +89,7 @@ fn main() -> std::io::Result<()> {
 
         // poll logs
         if last_log_poll.elapsed() >= Duration::from_millis(500) {
-            let chunk = gnostr_pool::get_logs();
+            let chunk = gnostr_pool_ffi::get_logs();
             if !chunk.is_empty() {
                 logs = format!("{}{}", chunk, logs);
                 // keep last 2000 chars

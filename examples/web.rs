@@ -1,13 +1,13 @@
-use gnostr_pool::{self, Node};
+use gnostr_pool_ffi::{self, Node};
 use std::thread;
 use std::time::Duration;
 
 fn main() {
-    println!("Kubo version: {}", gnostr_pool::version());
+    println!("Kubo version: {}", gnostr_pool_ffi::version());
     let dir = std::env::temp_dir().join("kubo-rust-web");
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.to_string_lossy().to_string();
-    if let Err(e) = gnostr_pool::init_repo(&repo) {
+    if let Err(e) = gnostr_pool_ffi::init_repo(&repo) {
         eprintln!("init failed: {}", e);
         return;
     }
@@ -37,7 +37,7 @@ fn main() {
                 }
                 None => eprintln!(
                     "start_api failed: {:?}",
-                    gnostr_pool::last_error()
+                    gnostr_pool_ffi::last_error()
                 ),
             }
         }
