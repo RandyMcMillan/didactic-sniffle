@@ -123,7 +123,7 @@ struct Args {
 
     /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
     ///
-    /// Runs are headless, terminal logging only. POOL_DASHBOARD=0 forces
+    /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
     /// it off even with the flag.
     #[arg(long, help_heading = "Cluster")]
     dashboard: bool,
@@ -1709,15 +1709,15 @@ fn start_template_feed(node: Arc<ipfs::Node>) {
 fn start_time_sync(node: &MeshNode) {
     // Build once (no-op after the first call), then exec the binary directly.
     let _ = Command::new("cargo")
-        .args(["build", "--bin", "bft_time_sync"])
+        .args(["build", "--bin", "gnostr-time-sync"])
         .current_dir(root())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let bin = target_dir(root()).join("debug/examples/bft_time_sync");
+    let bin = target_dir(root()).join("debug/gnostr-time-sync");
     if !bin.exists() {
         eprintln!(
-            "warning: bft_time_sync not built; node runs on system time."
+            "warning: gnostr-time-sync not built; node runs on system time."
         );
         return;
     }
@@ -2098,7 +2098,7 @@ let mut build_cmd = Command::new("cargo");
 }
 
 // ---------------------------------------------------------------------------
-// Dashboard (pool_dashboard example binary)
+// Dashboard (gnostr-pool-dashboard example binary)
 // ---------------------------------------------------------------------------
 
 fn start_dashboard(
@@ -2106,7 +2106,7 @@ fn start_dashboard(
     branch_target: Option<&str>,
     enabled: bool,
 ) {
-    if !enabled || std::env::var("POOL_DASHBOARD").as_deref() == Ok("0") {
+    if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0") {
         return;
     }
     if kubo_api(DASHBOARD_PORT, "/id").is_some() {
@@ -2122,12 +2122,12 @@ fn start_dashboard(
         return;
     }
     let _ = Command::new("cargo")
-        .args(["build", "--bin", "pool_dashboard"])
+        .args(["build", "--bin", "gnostr-pool-dashboard"])
         .current_dir(root())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let bin = target_dir(root()).join("debug/examples/pool_dashboard");
+    let bin = target_dir(root()).join("debug/gnostr-pool-dashboard");
     if !bin.exists() {
         eprintln!("warning: dashboard binary not built; skipping dashboard.");
         return;
@@ -2144,8 +2144,8 @@ fn start_dashboard(
     let logf =
         std::fs::File::create(ipfs_home().join("dashboard.log")).unwrap();
     match Command::new(bin)
-        .env("POOL_DASHBOARD_REPO", &repo)
-        .env("POOL_DASHBOARD_PORT", DASHBOARD_PORT.to_string())
+        .env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
+        .env("GNOSTR_POOL_DASHBOARD_PORT", DASHBOARD_PORT.to_string())
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
         .spawn()

@@ -3,7 +3,7 @@
 //! Port of the BFT clock from gnostr-p2p (`src/time.rs`, algorithm described
 //! in `docs/BFT_TIME.md`), reduced to `std` so the core crate stays
 //! dependency-free. Transport is not part of this module: peers exchange
-//! samples over the kubo pubsub control topic (see `examples/bft_time_sync.rs`).
+//! samples over the kubo pubsub control topic (see `src/bin/gnostr-time-sync.rs`).
 //!
 //! Model: each peer estimate `e_i = (d_i, a_i)` is a clock-difference guess
 //! with an accuracy bound. Tolerating `f` Byzantine peers requires at least
