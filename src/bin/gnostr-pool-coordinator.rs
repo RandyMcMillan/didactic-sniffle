@@ -1804,7 +1804,7 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
 fn start_pool_server(
     payout_addr: Option<&str>,
     first_pool_api: Option<u16>,
-) -> Option<Child> {
+) -> Result<Child, String> {
     let pool_conf = root().join("pleblottery/config.toml");
     let mut envs: Vec<(String, String)> = Vec::new();
     if let Some(api) = first_pool_api {
@@ -1840,49 +1840,74 @@ fn start_pool_server(
 
     // Build first, then exec the binary directly: with `cargo run` the
     // tracked process is cargo, and killing it orphans the actual server.
+    // Capture the build output so a failed build says why, not just that.
     let build = Command::new("cargo")
         .args(["build", "--bin", "gnostr-pool-server"])
         .current_dir(root().join("pleblottery"))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !matches!(build, Ok(s) if s.success()) {
-        eprintln!("error: could not build gnostr-pool-server example");
-        return None;
+        .output()
+        .map_err(|e| format!("could not run cargo build: {e}"))?;
+    if !build.status.success() {
+        return Err(format!(
+            "could not build gnostr-pool-server ({})\n{}",
+            build.status,
+            String::from_utf8_lossy(&build.stderr).trim()
+        ));
     }
     let bin = target_dir(&root().join("pleblottery"))
         .join("debug/gnostr-pool-server");
-    let logf = std::fs::File::create(log_path()).ok()?;
-    let mut cmd = Command::new(bin);
+    let logf = std::fs::File::create(log_path()).map_err(|e| {
+        format!("could not create {}: {e}", log_path().display())
+    })?;
+    let mut cmd = Command::new(&bin);
     cmd.current_dir(root().join("pleblottery"))
-        .stdout(logf.try_clone().ok()?)
+        .stdout(
+            logf.try_clone()
+                .map_err(|e| format!("could not duplicate log file handle: {e}"))?,
+        )
         .stderr(logf);
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    let child = cmd.spawn().ok()?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("could not spawn {}: {e}", bin.display()))?;
     track(&child);
 
     for _ in 0..300 {
         if let Ok(log) = std::fs::read_to_string(log_path()) {
             if log.contains("Downstream miners can connect") {
-                return Some(child);
+                return Ok(child);
             }
         }
         if !pid_alive(child.id()) {
-            eprintln!(
-                "gnostr-pool-server exited unexpectedly; see {}",
-                log_path().display()
-            );
-            return None;
+            return Err(format!(
+                "gnostr-pool-server exited before becoming ready; last log lines:\n{}",
+                pool_log_tail()
+            ));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    eprintln!(
-        "timed out waiting for gnostr-pool-server; see {}",
-        log_path().display()
-    );
-    None
+    Err(format!(
+        "timed out waiting for gnostr-pool-server; last log lines:\n{}",
+        pool_log_tail()
+    ))
+}
+
+/// Last non-empty lines of the pool server's log, for error messages.
+fn pool_log_tail() -> String {
+    std::fs::read_to_string(log_path())
+        .map(|log| {
+            log.lines()
+                .filter(|l| !l.trim().is_empty())
+                .rev()
+                .take(15)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_else(|e| format!("({}: {e})", log_path().display()))
 }
 
 /// Peer the Template Provider's bitcoind with the main node so blocks the
