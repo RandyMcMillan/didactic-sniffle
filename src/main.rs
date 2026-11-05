@@ -1709,7 +1709,7 @@ fn start_template_feed(node: Arc<ipfs::Node>) {
 fn start_time_sync(node: &MeshNode) {
     // Build once (no-op after the first call), then exec the binary directly.
     let _ = Command::new("cargo")
-        .args(["build", "--example", "bft_time_sync"])
+        .args(["build", "--bin", "bft_time_sync"])
         .current_dir(root())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2083,7 +2083,7 @@ fn start_dashboard(
         return;
     }
     let _ = Command::new("cargo")
-        .args(["build", "--example", "pool_dashboard"])
+        .args(["build", "--bin", "pool_dashboard"])
         .current_dir(root())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
