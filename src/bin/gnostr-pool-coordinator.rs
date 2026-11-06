@@ -1054,7 +1054,7 @@ fn start_tx_spam(secs: f64, chain: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// --gui: Qt node + its own miner wallet as the pool payout target
+// --gui: Qt node for watching the miner-N reward wallets
 // ---------------------------------------------------------------------------
 
 /// The --gui Qt node's datadir (its own, so both nodes can be up at once).
@@ -1169,9 +1169,9 @@ fn start_gui() -> Option<String> {
             }
         }
     }
-    // Wait for the GUI's RPC, then create/load its own "miner" wallet and
-    // hand the pool a fresh payout address from it (a wallet dir can only be
-    // loaded by one node, so the GUI cannot share the main node's wallet).
+    // Wait for the GUI's RPC (the coordinator creates the miner-N reward
+    // wallets on it via ensure_reward_accounts), and peer it onto the main
+    // node's chain so it sees the pool's blocks.
     for _ in 0..90 {
         if cli(&["getblockchaininfo"]).is_some() {
             break;
@@ -1179,23 +1179,11 @@ fn start_gui() -> Option<String> {
         std::thread::sleep(Duration::from_secs(1));
     }
     if cli(&["getblockchaininfo"]).is_none() {
-        eprintln!("warning: Qt node RPC did not come up; pool pays the test-vector address.");
-        return None;
+        eprintln!("warning: Qt node RPC did not come up; reward wallets unavailable in the GUI.");
     }
-    // Peer the GUI node onto the main node's chain so the payout wallet
-    // actually sees the pool's blocks.
+    // Peer the GUI node onto the main node's chain.
     let _ = cli(&["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
-    if cli(&["createwallet", "miner"]).is_none() {
-        let _ = cli(&["loadwallet", "miner"]);
-    }
-    let addr = cli(&["-rpcwallet=miner", "getnewaddress"]);
-    match &addr {
-        Some(a) => println!("Qt miner wallet loaded; pool payout address: {a}"),
-        None => eprintln!(
-            "warning: could not get a Qt wallet address; pool pays the test-vector address."
-        ),
-    }
-    addr
+    None
 }
 
 /// One reward-account wallet per miner, for the consensus-driven coinbase
@@ -2030,10 +2018,11 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
 /// pool accepts sv2 connections.
 /// The consensus-split coinbase outputs the pool server reads (env
 /// `PLEBLOTTERY_COINBASE_OUTPUTS`): rewritten from the pools' verified
-/// hashrate-scores by `start_reward_split`. Lives under pleblottery/ next
-/// to the generated config copies; runtime-only.
+/// hashrate-scores by `start_reward_split`. Runtime state, so it lives in
+/// ipfs_home() next to the scores files it aggregates — never in the
+/// pleblottery source tree.
 fn coinbase_outputs_path() -> PathBuf {
-    root().join("pleblottery/.coinbase-outputs.json")
+    ipfs_home().join("coinbase-outputs.json")
 }
 
 fn start_pool_server(
@@ -2515,7 +2504,9 @@ fn main() {
     let btc_node = ensure_chain_node();
     let _wallet_ok = start_wallet_sidecar(&btc_node.chain);
     start_tx_spam(args.tx_spam, &btc_node.chain);
-    let qt_payout = if args.gui { start_gui() } else { None };
+    if args.gui {
+        start_gui();
+    }
 
     let ipfs_pool = std::env::var("IPFS_POOL").as_deref() != Ok("0");
     let _ = std::fs::create_dir_all(ipfs_home());
@@ -2549,7 +2540,7 @@ fn main() {
             ipfs_home().join(format!("{}.shares", node.name)),
         );
         // This node's reward-account wallet for the coinbase split.
-        ensure_reward_accounts(&[node.name.clone()], qt_payout.is_some());
+        ensure_reward_accounts(&[node.name.clone()], args.gui);
 
         let target =
             match resolve_target(node.api, args.connect.as_deref().unwrap()) {
@@ -2654,7 +2645,7 @@ fn main() {
         // One reward-account wallet per miner for the coinbase split.
         ensure_reward_accounts(
             &miner_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
-            qt_payout.is_some(),
+            args.gui,
         );
 
         // Full-mesh connect within the new cluster.
@@ -2741,19 +2732,15 @@ fn main() {
         }
     }
 
-    // Pool server: pay the Qt wallet when --gui gave us an address, else the
-    // main node's regtest wallet, else config.toml as-is.
-    let from_qt = qt_payout.is_some();
-    let payout = qt_payout.or(btc_node.regtest_addr.clone());
-    match &payout {
-        Some(a) if from_qt => {
-            println!("Pool pays the Qt node's miner wallet: {a}")
-        }
-        Some(a) => println!("Pool pays the test-vector address: {a}"),
-        None => {}
-    }
+    // The coinbase is the pool-verified split, and the pool holds back all
+    // work until the mining quorum is verified (docs/
+    // DECENTRALIZED_MINING_STRATEGY.md) — there is no fallback payout
+    // wallet and no unverified mining.
+    println!(
+        "coinbase: pool-verified split; mining holds until the quorum is verified"
+    );
     let first_pool_api = nodes.first().map(|n| n.api);
-    let _pool = start_pool_server(payout.as_deref(), first_pool_api)
+    let _pool = start_pool_server(None, first_pool_api)
         .expect("gnostr-pool-server failed to start");
     peer_tp_bitcoind(btc_node.p2p_port);
 
