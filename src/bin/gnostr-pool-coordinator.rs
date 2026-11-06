@@ -2347,13 +2347,14 @@ fn peer_tp_bitcoind(p2p_port: u16) {
 // ---------------------------------------------------------------------------
 
 /// Forward one miner output line; count "Submitting share" into the
-/// heartbeat sidecar file. Routine share accounting is per-second noise
-/// across five miners — surface block finds and anything unusual, count
-/// the rest silently.
+/// heartbeat sidecar file. Routine share accounting and block finds are
+/// per-second noise across five miners — the 10s heartbeat already shows
+/// the height climbing — so surface only errors and the unusual.
 fn count_line(line: &str, share_file: &Path, count: &mut u64) {
     let routine = line.contains("Submitting share")
         || line.contains("SubmitShares.Success")
-        || line.contains("share accounting updated");
+        || line.contains("share accounting updated")
+        || line.contains("Block found");
     if !routine {
         println!("{line}");
     }
