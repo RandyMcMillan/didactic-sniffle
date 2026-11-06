@@ -253,6 +253,13 @@ fn hex(b: &[u8; 32]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+fn system_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
 /// The time-sync sidecar's BFT clock, extrapolated between file reads with
 /// the monotonic wall clock so grinding loops see a smooth consensus time
 /// (the file itself refreshes once per sync round).
@@ -459,6 +466,7 @@ fn run_prover(args: &Args) {
 struct WindowState {
     start: f64,
     end: f64,
+    miner_name: String,
     seen: HashSet<u64>,
     accepted: u64,
     rejected: u64,
@@ -487,6 +495,13 @@ fn run_verifier(args: &Args) {
     let (mut ctl_sub, mut ctl_rx) = spawn_subscription(args.api, CONTROL_TOPIC);
     let (mut hr_sub, mut hr_rx) = spawn_subscription(args.api, HASHRATE_TOPIC);
     let mut windows: HashMap<(String, u64), WindowState> = HashMap::new();
+    // Latest attested score per miner name; rewritten to the `<name>.scores`
+    // sidecar file so the coordinator can aggregate the pools' verified
+    // rates into the reward split.
+    let mut latest: HashMap<String, serde_json::Value> = HashMap::new();
+    let scores_path = args
+        .clock_file
+        .with_file_name(format!("{}.scores", args.name));
 
     loop {
         // Drain control: window announcements (heartbeats are skipped).
@@ -514,11 +529,14 @@ fn run_verifier(args: &Args) {
                         && end > start
                         && end - start <= args.max_window_len;
                     if sane {
+                        let miner_name =
+                            v["miner_name"].as_str().unwrap_or(miner).to_string();
                         windows.insert(
                             (miner.to_string(), win_key(start)),
                             WindowState {
                                 start,
                                 end,
+                                miner_name,
                                 seen: HashSet::new(),
                                 accepted: 0,
                                 rejected: 0,
@@ -643,9 +661,10 @@ fn run_verifier(args: &Args) {
             };
             let attestation = format!(
                 "{{\"type\":\"hashrate-score\",\"pool\":\"{}\",\
-                 \"miner\":\"{miner}\",\"window\":{:.6},\"shares\":{},\
+                 \"miner\":\"{miner}\",\"miner_name\":\"{}\",\
+                 \"window\":{:.6},\"shares\":{},\
                  \"avg_bits\":{avg:.2},\"hashrate\":{score:.1}}}",
-                args.name, ws.start, ws.accepted
+                args.name, ws.miner_name, ws.start, ws.accepted
             );
             publish(args.api, CONTROL_TOPIC, &attestation);
             println!(
@@ -653,6 +672,22 @@ fn run_verifier(args: &Args) {
                  {avg:.1} bits, {score:.0} H/s",
                 args.name, ws.accepted, ws.rejected, avg = avg, score = score
             );
+            latest.insert(
+                ws.miner_name.clone(),
+                serde_json::json!({
+                    "hashrate": score,
+                    "window": ws.start,
+                    "shares": ws.accepted,
+                    "ts": system_unix(),
+                }),
+            );
+        }
+        // Publish the latest scores for the coordinator's reward split.
+        if !latest.is_empty() {
+            latest.retain(|_, e| system_unix() - e["ts"].as_f64().unwrap_or(0.0) < 600.0);
+            if let Ok(text) = serde_json::to_string(&latest) {
+                let _ = std::fs::write(&scores_path, text);
+            }
         }
         // Prune attested windows long past.
         windows.retain(|_, ws| !(ws.attested && now > ws.end + 600.0));

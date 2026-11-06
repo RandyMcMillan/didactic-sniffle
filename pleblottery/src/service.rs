@@ -39,6 +39,7 @@ impl PlebLotteryService {
             mining_server_config.coinbase_tag,
             mining_server_config.share_batch_size,
             mining_server_config.expected_shares_per_minute,
+            mining_server_config.bitcoin_network,
         )
         .await;
         let template_distribution_client_handler =

@@ -101,6 +101,12 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
   The live verifier is stricter than the PoC: shares must meet the protocol
   target bits (not the claimed bits) and must arrive within the window plus
   grace on the verifier's own consensus clock (no backdated timestamps).
-- **Pending**: consensus on the attestations drives the coinbase outputs —
-  the reward split in the block itself (per-miner destination wallets are
-  already created as `reward-accounts.json`).
+- **Live payout**: the coordinator aggregates the pools' attested scores
+  (median per miner across pools) into `weight = score / Σ scores` and
+  writes `pleblottery/.coinbase-outputs.json`; the pool server re-reads that
+  file on every template and pays each miner's `reward-accounts.json`
+  address its exact ratio of `coinbase_tx_value_remaining` (rounding
+  remainder to the largest weight). No attestations: the file is removed
+  and the pool falls back to the single configured address. Verified
+  end to end on regtest: mined blocks pay miner-1 and miner-2 their
+  attested ratios, and each miner's wallet sees its coinbase.

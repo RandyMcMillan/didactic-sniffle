@@ -34,11 +34,13 @@ use tokio::sync::RwLock;
 
 use crate::state::SharedStateHandle;
 
-use bitcoin::{transaction::TxOut, Amount};
+use bitcoin::transaction::TxOut;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use tracing::{error, info};
+
+use crate::coinbase;
 
 #[derive(Debug)]
 pub struct PleblotteryMiningClient {
@@ -62,6 +64,10 @@ pub struct PlebLotteryMiningServerHandler {
     pub extranonce_prefix_factory_extended: Arc<RwLock<ExtendedExtranonce>>,
     pub share_batch_size: usize,
     pub expected_shares_per_minute: f32,
+    /// Bitcoin network the pool mines on, when declared in the config.
+    /// Used to validate consensus-split coinbase addresses against the
+    /// chain (see `coinbase::split_outputs`).
+    pub bitcoin_network: Option<bitcoin::Network>,
 }
 
 impl PlebLotteryMiningServerHandler {
@@ -71,6 +77,7 @@ impl PlebLotteryMiningServerHandler {
         coinbase_tag: String,
         share_batch_size: usize,
         expected_shares_per_minute: f32,
+        bitcoin_network: Option<bitcoin::Network>,
     ) -> Self {
         let range_0 = std::ops::Range { start: 0, end: 0 };
 
@@ -114,6 +121,7 @@ impl PlebLotteryMiningServerHandler {
             )),
             share_batch_size,
             expected_shares_per_minute,
+            bitcoin_network,
         }
     }
 
@@ -150,11 +158,11 @@ impl PlebLotteryMiningServerHandler {
         let future_template = self.get_last_activated_template().await.ok_or(
             Sv2ServerEventError::MiningHandlerError(format!("No last activated template found")),
         )?;
-        let coinbase_txout = TxOut {
-            value: Amount::from_sat(future_template.coinbase_tx_value_remaining),
-            script_pubkey: self.coinbase_output_script.clone(),
-        };
-        Ok(vec![coinbase_txout])
+        Ok(coinbase::split_outputs(
+            future_template.coinbase_tx_value_remaining,
+            &self.coinbase_output_script,
+            self.bitcoin_network,
+        ))
     }
 
     async fn get_future_job_message_extended(
@@ -1484,10 +1492,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         let coinbase_output_script = self.coinbase_output_script.clone();
         let coinbase_output_value = template.coinbase_tx_value_remaining;
-        let coinbase_tx_output = TxOut {
-            value: Amount::from_sat(coinbase_output_value),
-            script_pubkey: coinbase_output_script,
-        };
+        // Consensus split: one output per miner, proportional to the pools'
+        // verified hash-rate attestations, when the coordinator's split file
+        // is configured; otherwise the single configured output.
+        let coinbase_tx_outputs = coinbase::split_outputs(
+            coinbase_output_value,
+            &coinbase_output_script,
+            self.bitcoin_network,
+        );
 
         if template.future_template {
             self.future_templates
@@ -1505,7 +1517,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     if let Some(group_channel_guard) = &client.group_channel {
                         let mut group_channel = group_channel_guard.write().await;
                         group_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!("Error sending new template to group channel: {:?}", e);
                                 Sv2ServerEventError::MiningHandlerError(format!(
@@ -1537,7 +1549,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     for (_, standard_channel_guard) in standard_channels_arc.read().await.iter() {
                         let mut standard_channel = standard_channel_guard.write().await;
                         standard_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!(
                                     "Error sending new future template to standard channel: {:?}",
@@ -1586,7 +1598,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     for (_, extended_channel_guard) in extended_channels_arc.read().await.iter() {
                         let mut extended_channel = extended_channel_guard.write().await;
                         extended_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!(
                                     "Error sending new future template to extended  channel: {:?}",
@@ -1638,7 +1650,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     if let Some(group_channel_guard) = &client.group_channel {
                         let mut group_channel = group_channel_guard.write().await;
                         group_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!("Error sending new template to group channel: {:?}", e);
                                 Sv2ServerEventError::MiningHandlerError(format!(
@@ -1668,7 +1680,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     for (_, standard_channel_guard) in std_channels_arc.read().await.iter() {
                         let mut standard_channel = standard_channel_guard.write().await;
                         standard_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!("Error sending new template to standard channel: {:?}", e);
                                 Sv2ServerEventError::MiningHandlerError(format!(
@@ -1694,7 +1706,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     for (_, extended_channel_guard) in extended_channels_arc.read().await.iter() {
                         let mut extended_channel = extended_channel_guard.write().await;
                         extended_channel
-                            .on_new_template(template.clone(), vec![coinbase_tx_output.clone()])
+                            .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
                                 error!("Error sending new template to extended channel: {:?}", e);
                                 Sv2ServerEventError::MiningHandlerError(format!(

@@ -1,4 +1,5 @@
 pub mod cli;
+pub mod coinbase;
 pub mod config;
 pub mod regtest;
 pub mod service;

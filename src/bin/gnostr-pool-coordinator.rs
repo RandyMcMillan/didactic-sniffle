@@ -1870,6 +1870,120 @@ fn start_hashrate(node: &MeshNode, prover: bool) {
     }
 }
 
+/// Aggregate the pools' verified hashrate-scores (their `<pool>.scores`
+/// sidecar files) into the coinbase split the pool server reads (docs/
+/// DECENTRALIZED_MINING_STRATEGY.md): each miner's weight is its median
+/// verified H/s across pools over the total. Miners without a fresh score
+/// (nothing verified in the last 3 minutes) or without a reward-account
+/// address are not paid; when nobody is eligible the split file is removed
+/// and the pool pays the single configured address again.
+fn start_reward_split(pool_names: Vec<String>) {
+    if pool_names.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut last_summary = String::new();
+        loop {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs_f64();
+
+            // Verified rates per miner, one entry per pool's attestation.
+            let mut by_miner: std::collections::HashMap<String, Vec<f64>> =
+                std::collections::HashMap::new();
+            for p in &pool_names {
+                let Ok(text) =
+                    std::fs::read_to_string(ipfs_home().join(format!("{p}.scores")))
+                else {
+                    continue;
+                };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+                else {
+                    continue;
+                };
+                let Some(entries) = v.as_object() else {
+                    continue;
+                };
+                for (miner, e) in entries {
+                    let (Some(hr), Some(ts)) =
+                        (e["hashrate"].as_f64(), e["ts"].as_f64())
+                    else {
+                        continue;
+                    };
+                    if now - ts > 180.0 {
+                        continue;
+                    }
+                    by_miner.entry(miner.clone()).or_default().push(hr);
+                }
+            }
+
+            // Miner name -> reward-account address (created at spin-up).
+            let accounts: std::collections::HashMap<String, String> =
+                std::fs::read_to_string(
+                    ipfs_home().join("reward-accounts.json"),
+                )
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+
+            let mut rates: Vec<(String, String, f64)> = Vec::new();
+            let mut total = 0.0f64;
+            for (miner, mut hrs) in by_miner {
+                hrs.sort_by(f64::total_cmp);
+                let mid = hrs.len() / 2;
+                let median = if hrs.len() % 2 == 1 {
+                    hrs[mid]
+                } else {
+                    (hrs[mid - 1] + hrs[mid]) / 2.0
+                };
+                if median <= 0.0 {
+                    continue;
+                }
+                let Some(addr) = accounts.get(&miner) else {
+                    continue;
+                };
+                total += median;
+                rates.push((miner, addr.clone(), median));
+            }
+
+            let path = coinbase_outputs_path();
+            if total <= 0.0 || rates.is_empty() {
+                let _ = std::fs::remove_file(&path);
+            } else {
+                // Sort by miner name so the printed summary is stable across
+                // rounds (HashMap iteration order would flip it constantly).
+                rates.sort_by(|a, b| a.0.cmp(&b.0));
+                let outputs: Vec<_> = rates
+                    .iter()
+                    .map(|(m, a, r)| {
+                        serde_json::json!({
+                            "miner": m,
+                            "address": a,
+                            "weight": r / total,
+                        })
+                    })
+                    .collect();
+                let body =
+                    serde_json::json!({ "updated": now, "outputs": outputs });
+                if let Ok(text) = serde_json::to_string_pretty(&body) {
+                    let _ = std::fs::write(&path, text);
+                }
+                let summary = rates
+                    .iter()
+                    .map(|(m, _, r)| format!("{m}={:.1}%", 100.0 * r / total))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if summary != last_summary {
+                    println!("reward split: {summary}");
+                    last_summary = summary;
+                }
+            }
+            std::thread::sleep(Duration::from_secs(10));
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Swarm connect / peer resolution
 // ---------------------------------------------------------------------------
@@ -1917,6 +2031,14 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
 /// Launch pool_server (built first, then exec'ed directly so we track the
 /// real process), paying rewards to payout_addr when given. Blocks until the
 /// pool accepts sv2 connections.
+/// The consensus-split coinbase outputs the pool server reads (env
+/// `PLEBLOTTERY_COINBASE_OUTPUTS`): rewritten from the pools' verified
+/// hashrate-scores by `start_reward_split`. Lives under pleblottery/ next
+/// to the generated config copies; runtime-only.
+fn coinbase_outputs_path() -> PathBuf {
+    root().join("pleblottery/.coinbase-outputs.json")
+}
+
 fn start_pool_server(
     payout_addr: Option<&str>,
     first_pool_api: Option<u16>,
@@ -1926,6 +2048,14 @@ fn start_pool_server(
     if let Some(api) = first_pool_api {
         envs.push(("PLEBLOTTERY_IPFS_API".into(), format!("127.0.0.1:{api}")));
     }
+    // Consensus-split coinbase: start_reward_split rewrites this file from
+    // the pools' verified hashrate-scores; the pool server re-reads it on
+    // every template, so the split follows new attestations without a
+    // restart. A missing file means the single configured payout address.
+    envs.push((
+        "PLEBLOTTERY_COINBASE_OUTPUTS".into(),
+        coinbase_outputs_path().to_string_lossy().into_owned(),
+    ));
     // Inject the payout address via a generated config copy so the committed
     // config.toml stays untouched.
     if let Some(addr) = payout_addr {
@@ -2585,6 +2715,11 @@ fn main() {
                 start_discovery_sidecar(n.api, n.handle.clone());
             }
         }
+        // Consensus-driven coinbase split: every pool's verified scores
+        // become the miner weights in the pool server's coinbase.
+        start_reward_split(
+            nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
+        );
         start_mempool_feed(nodes[0].handle.clone());
         start_template_feed(nodes[0].handle.clone());
 

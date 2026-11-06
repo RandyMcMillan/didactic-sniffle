@@ -93,6 +93,22 @@ impl PlebLotteryMiningServerConfig {
             dummy_transaction.total_sigop_cost(|_| None) as u16,
         )
     }
+
+    // Constraints the pool declares to the Template Provider: room for its
+    // coinbase outputs in every template. When a consensus-split outputs
+    // file is configured, reserve room for the worst case (one legacy P2PKH
+    // output per slot) so the split never overflows the template.
+    pub fn split_aware_constraints(&self) -> (u32, u16) {
+        let (size, sigops) = self.calculate_coinbase_output_constraints();
+        if std::env::var("PLEBLOTTERY_COINBASE_OUTPUTS").is_ok() {
+            (
+                size.max(crate::coinbase::MAX_SPLIT_OUTPUTS as u32 * 34),
+                sigops.max(crate::coinbase::MAX_SPLIT_OUTPUTS as u16 * 4),
+            )
+        } else {
+            (size, sigops)
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
@@ -260,7 +276,7 @@ impl From<PlebLotteryTemplateDistributionClientConfig> for Sv2ClientServiceConfi
                 coinbase_output_constraints: config
                     .mining_server_config
                     .unwrap()
-                    .calculate_coinbase_output_constraints(),
+                    .split_aware_constraints(),
                 setup_connection_flags: 0b0101,
             }),
         }
