@@ -1961,11 +1961,13 @@ fn start_reward_split(pool_names: Vec<String>) {
                 .unwrap_or_default();
 
             // Debug quorum: hold the first split until EVERY miner with a
-            // reward account has a fresh verified score (up to 30s), so the
+            // reward account has a fresh verified score (up to 60s), so the
             // one announced split is complete rather than a partial quorum.
+            // First windows land ~30-40s after mesh boot; past the cap, go
+            // with whoever verified.
             if debug
                 && last_summary.is_empty()
-                && started.elapsed().as_secs_f64() < 30.0
+                && started.elapsed().as_secs_f64() < 60.0
                 && !accounts.is_empty()
                 && !accounts.keys().all(|m| by_miner.contains_key(m))
             {
