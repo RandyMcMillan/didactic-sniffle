@@ -1913,9 +1913,9 @@ fn start_reward_split(pool_names: Vec<String>) {
     let debug = DEBUG_QUORUM.load(Ordering::Relaxed);
     let stale_after = if debug { 60.0 } else { 180.0 };
     let interval = if debug { 2 } else { 10 };
-    let started = std::time::Instant::now();
     std::thread::spawn(move || {
         let mut last_summary = String::new();
+        let mut first_score_at: Option<f64> = None;
         loop {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1960,19 +1960,24 @@ fn start_reward_split(pool_names: Vec<String>) {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
 
-            // Debug quorum: hold the first split until EVERY miner with a
-            // reward account has a fresh verified score (up to 60s), so the
-            // one announced split is complete rather than a partial quorum.
-            // First windows land ~30-40s after mesh boot; past the cap, go
-            // with whoever verified.
-            if debug
-                && last_summary.is_empty()
-                && started.elapsed().as_secs_f64() < 60.0
-                && !accounts.is_empty()
-                && !accounts.keys().all(|m| by_miner.contains_key(m))
-            {
-                std::thread::sleep(Duration::from_secs(interval));
-                continue;
+            // Debug quorum: once the first miner is verified, hold the
+            // announcement until EVERY miner with a reward account has a
+            // fresh score — up to 45s more (a few measurement rounds) —
+            // so the single announced split is the full quorum, not
+            // whoever happened to attest first. Anchored to the first
+            // score, not to aggregator start (mesh boot takes most of
+            // the lead time).
+            let complete = accounts.is_empty()
+                || accounts.keys().all(|m| by_miner.contains_key(m));
+            if !complete && last_summary.is_empty() {
+                let first = *first_score_at.get_or_insert(now);
+                if !debug || now - first < 45.0 {
+                    std::thread::sleep(Duration::from_secs(interval));
+                    continue;
+                }
+            }
+            if complete {
+                first_score_at = None;
             }
 
             let mut rates: Vec<(String, String, f64)> = Vec::new();
@@ -2286,18 +2291,27 @@ fn peer_tp_bitcoind(p2p_port: u16) {
         eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
         return;
     }
-    let ok = run(
-        "bitcoin-cli",
-        &[
-            &format!("-datadir={}", tp_dir.display()),
-            "-regtest",
-            &format!("-rpcport={tp_rpc}"),
-            "addnode",
-            &format!("127.0.0.1:{p2p_port}"),
-            "add",
-        ],
-    )
-    .is_some();
+    // The cookie file appears slightly before the RPC accepts calls; retry
+    // the peering instead of giving up on the first transient refusal.
+    let mut ok = false;
+    for _ in 0..30 {
+        ok = run(
+            "bitcoin-cli",
+            &[
+                &format!("-datadir={}", tp_dir.display()),
+                "-regtest",
+                &format!("-rpcport={tp_rpc}"),
+                "addnode",
+                &format!("127.0.0.1:{p2p_port}"),
+                "add",
+            ],
+        )
+        .is_some();
+        if ok {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
     if !ok {
         eprintln!("warning: could not peer TP bitcoind with the main node;");
         eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
