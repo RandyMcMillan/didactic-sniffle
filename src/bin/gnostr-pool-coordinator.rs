@@ -1814,13 +1814,13 @@ fn start_time_sync(node: &MeshNode) {
 }
 
 /// Launch the pool-verified hash-rate sidecar (docs/
-/// DECENTRALIZED_MINING_STRATEGY.md) for a node: miners run the miner role
-/// (BFT-timed windows + share grinding, published for verification) and
-/// pools run the verifier role, attesting `hashrate-score`s on the control
-/// topic that the dashboard renders as pool-verified H/s. Consensus time
-/// comes from the time-sync sidecar's clock file, so start_hashrate must be
-/// called after start_time_sync.
-fn start_hashrate(node: &MeshNode, miner: bool) {
+/// DECENTRALIZED_MINING_STRATEGY.md) for a node. The node name is the role:
+/// `miner-N` measures its hash rate (BFT-timed windows + share grinding),
+/// `pool-N` verifies every miner's shares and attests `hashrate-score`s on
+/// the control topic that the dashboard renders as pool-verified H/s.
+/// Consensus time comes from the time-sync sidecar's clock file, so
+/// start_hashrate must be called after start_time_sync.
+fn start_hashrate(node: &MeshNode) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
         .current_dir(root())
@@ -1840,11 +1840,8 @@ fn start_hashrate(node: &MeshNode, miner: bool) {
         Ok(f) => f,
         Err(_) => return,
     };
-    let role = if miner { "miner" } else { "verifier" };
     match Command::new(bin)
         .args([
-            "--role",
-            role,
             "--api",
             &node.api.to_string(),
             "--name",
@@ -2570,8 +2567,8 @@ fn main() {
         }
         subscribe_pool_topics(&node.handle, &mut subs);
         start_time_sync(&node);
-        // Prove this miner's hash rate to the mesh's pools.
-        start_hashrate(&node, !args.no_mine);
+        // This miner measures its hash rate for the mesh's pools.
+        start_hashrate(&node);
         heartbeat(
             node.name.clone(),
             node.handle.clone(),
@@ -2701,10 +2698,9 @@ fn main() {
         }
         for n in &all {
             start_time_sync(n);
-            // Pool-verified hash rate: miners prove work in BFT-timed
-            // windows; pools verify and attest (docs/
-            // DECENTRALIZED_MINING_STRATEGY.md).
-            start_hashrate(n, n.name.starts_with("miner-"));
+            // Pool-verified hash rate: miners measure in BFT-timed windows;
+            // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
+            start_hashrate(n);
             heartbeat(
                 n.name.clone(),
                 n.handle.clone(),

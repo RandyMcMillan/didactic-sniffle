@@ -2,14 +2,14 @@
 //! gnostr-pool mesh node.
 //!
 //! Implements the protocol proven in examples/sample-hash-rate.rs (see
-//! docs/DECENTRALIZED_MINING_STRATEGY.md) against the live mesh. Miner nodes
-//! run [`role miner`]: they announce a measurement window in BFT consensus
-//! time (read from the time-sync sidecar's clock file), grind double-SHA256
-//! shares for exactly that window, and publish each share as found. Pool
-//! nodes run `--role verifier`: they validate each window against their own
-//! consensus clock, recompute every share's PoW independently, and gossip a
-//! `hashrate-score` attestation on the control topic — the dashboard already
-//! renders those as pool-verified H/s.
+//! docs/DECENTRALIZED_MINING_STRATEGY.md) against the live mesh. The node
+//! name is the role: `miner-N` announces a measurement window in BFT
+//! consensus time (read from the time-sync sidecar's clock file), grinds
+//! double-SHA256 shares for exactly that window, and publishes each share
+//! as found for the pools to verify. `pool-N` validates each window against
+//! its own consensus clock, recomputes every share's PoW independently, and
+//! gossips a `hashrate-score` attestation on the control topic — the
+//! dashboard already renders those as pool-verified H/s.
 //!
 //! Trust model: no miner-reported number is ever used. A share counts only
 //! if (a) its hash recomputes to the claim, (b) it meets the protocol target
@@ -18,7 +18,7 @@
 //! the window plus grace on the verifier's own consensus clock (the PoC
 //! trusted the miner's embedded timestamp, which a miner could backdate).
 
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -42,16 +42,13 @@ const HASHRATE_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_HASHRATE");
     about = "Pool-verified hash-rate measurement over the gnostr-pool mesh"
 )]
 struct Args {
-    /// miner: announce windows and grind shares; verifier (pool): verify
-    /// shares and attest scores.
-    #[arg(long, value_enum)]
-    role: Role,
-
     /// kubo API port of the node to publish/subscribe through.
     #[arg(long)]
     api: u16,
 
-    /// Node name (attestations and log lines).
+    /// Node name: `miner-N` runs the miner protocol (windows + share
+    /// grinding); `pool-N` runs the pool protocol (verification +
+    /// attestation). The name IS the role.
     #[arg(long)]
     name: String,
 
@@ -93,12 +90,6 @@ struct Args {
     /// Reject windows longer than this.
     #[arg(long, default_value_t = 600.0)]
     max_window_len: f64,
-}
-
-#[derive(Clone, Copy, PartialEq, ValueEnum, Debug)]
-enum Role {
-    Miner,
-    Verifier,
 }
 
 /// base64url-encode without padding + multibase "u" prefix (kubo pubsub
@@ -311,9 +302,10 @@ fn resubscribe(
 
 fn main() {
     let args = Args::parse();
-    match args.role {
-        Role::Miner => run_miner(&args),
-        Role::Verifier => run_verifier(&args),
+    if args.name.starts_with("miner-") {
+        run_miner(&args);
+    } else {
+        run_verifier(&args);
     }
 }
 
