@@ -2045,6 +2045,26 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
 /// Launch pool_server (built first, then exec'ed directly so we track the
 /// real process), paying rewards to payout_addr when given. Blocks until the
 /// pool accepts sv2 connections.
+/// User-facing heartbeat: the run goes quiet after the boot logs while the
+/// pool holds for the quorum and then mines. Print one line every 10s so
+/// the terminal shows what is happening: awaiting verification, or mining
+/// at some height with the verified split live.
+fn start_mining_status() {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(10));
+        let height = btc(&["getblockcount"]).unwrap_or_default();
+        if std::fs::metadata(coinbase_outputs_path()).is_ok() {
+            println!(
+                "mining: height {height} — verified split live, coinbase pays miner-1..miner-N"
+            );
+        } else {
+            println!(
+                "awaiting quorum: height {height} — pool holds, no mining until verified"
+            );
+        }
+    });
+}
+
 /// The consensus-split coinbase outputs the pool server reads (env
 /// `PLEBLOTTERY_COINBASE_OUTPUTS`): rewritten from the pools' verified
 /// hashrate-scores by `start_reward_split`. Runtime state, so it lives in
@@ -2781,6 +2801,7 @@ fn main() {
     let first_pool_api = nodes.first().map(|n| n.api);
     let _pool = start_pool_server(None, first_pool_api)
         .expect("gnostr-pool-server failed to start");
+    start_mining_status();
     peer_tp_bitcoind(btc_node.p2p_port);
 
     if miner_nodes.is_empty() {
