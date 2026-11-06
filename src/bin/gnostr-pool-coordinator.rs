@@ -27,6 +27,7 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -131,6 +132,12 @@ struct Args {
     /// Mesh node only, do not mine.
     #[arg(long, help_heading = "Lifecycle")]
     no_mine: bool,
+
+    /// Debug: assemble the verified mining quorum as fast as possible —
+    /// tiny measurement windows (4s), low share target, 2s aggregator.
+    /// Measurements are coarser and noisier; for development only.
+    #[arg(long, help_heading = "Lifecycle")]
+    debug_quorum: bool,
 
     /// Bitcoin node datadir (created if missing).
     #[arg(long, help_heading = "Chain", default_value = "./data")]
@@ -271,6 +278,11 @@ fn root() -> &'static Path {
 }
 /// Bitcoin node datadir, set once from --datadir in main (default ./data).
 static DATADIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Debug knob (see --debug-quorum): tiny measurement windows and a fast
+/// aggregator so the verified quorum assembles in seconds. Read by
+/// start_hashrate and start_reward_split.
+static DEBUG_QUORUM: AtomicBool = AtomicBool::new(false);
 
 fn datadir() -> PathBuf {
     DATADIR
@@ -1835,6 +1847,21 @@ fn start_hashrate(node: &MeshNode) {
                 .join(format!("{}.clock", node.name))
                 .to_string_lossy(),
         ])
+        .args(if DEBUG_QUORUM.load(Ordering::Relaxed) {
+            [
+                "--share-bits",
+                "16",
+                "--window-secs",
+                "4",
+                "--lead-secs",
+                "1",
+                "--grace-secs",
+                "1",
+            ]
+            .as_slice()
+        } else {
+            [""; 0].as_slice()
+        })
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
         .spawn()
@@ -1860,6 +1887,9 @@ fn start_reward_split(pool_names: Vec<String>) {
     if pool_names.is_empty() {
         return;
     }
+    let debug = DEBUG_QUORUM.load(Ordering::Relaxed);
+    let stale_after = if debug { 60.0 } else { 180.0 };
+    let interval = if debug { 2 } else { 10 };
     std::thread::spawn(move || {
         let mut last_summary = String::new();
         loop {
@@ -1890,7 +1920,7 @@ fn start_reward_split(pool_names: Vec<String>) {
                     else {
                         continue;
                     };
-                    if now - ts > 180.0 {
+                    if now - ts > stale_after {
                         continue;
                     }
                     by_miner.entry(miner.clone()).or_default().push(hr);
@@ -1953,12 +1983,17 @@ fn start_reward_split(pool_names: Vec<String>) {
                     .map(|(m, _, r)| format!("{m}={:.1}%", 100.0 * r / total))
                     .collect::<Vec<_>>()
                     .join(" ");
-                if summary != last_summary {
+                let changed = summary != last_summary;
+                // Debug quorum: fluctuating 4s-window scores would spam a
+                // new line every aggregation — announce the split once.
+                if changed && (!debug || last_summary.is_empty()) {
                     println!("reward split: {summary}");
+                }
+                if changed {
                     last_summary = summary;
                 }
             }
-            std::thread::sleep(Duration::from_secs(10));
+            std::thread::sleep(Duration::from_secs(interval));
         }
     });
 }
@@ -2435,6 +2470,10 @@ fn start_dashboard(
 
 fn main() {
     let args = Args::parse();
+    DEBUG_QUORUM.store(args.debug_quorum, Ordering::Relaxed);
+    if args.debug_quorum {
+        println!("debug-quorum: tiny windows (4s), share target 16 bits, 2s aggregator");
+    }
     init_logging(args.logging);
     let _ = DATADIR.set(args.datadir.clone());
     if let Err(e) = std::fs::create_dir_all(&args.datadir) {
