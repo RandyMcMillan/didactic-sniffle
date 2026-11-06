@@ -134,8 +134,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("🚀 Starting Stratum V2 Template Provider server...");
 
-    // 1. Start the upstream SV2 Template Provider server dynamically (None = auto-assign port)
-    let (_tp, tp_address) = start_template_provider(None);
+    // 1. Start the upstream SV2 Template Provider server dynamically. The
+    // template interval defaults to 20s; PLEBLOTTERY_SV2_INTERVAL overrides
+    // it (the coordinator sets 2s with --debug-quorum so the pool picks up
+    // the first verified split immediately).
+    let sv2_interval = std::env::var("PLEBLOTTERY_SV2_INTERVAL")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok());
+    let (_tp, tp_address) = start_template_provider(sv2_interval);
     println!("📦 Upstream SV2 Template Provider running at {}", tp_address);
     // Hand the TP address to the launcher script through a file: grepping it
     // out of the log races with log truncation when runs overlap.

@@ -2071,6 +2071,12 @@ fn start_pool_server(
         "PLEBLOTTERY_COINBASE_OUTPUTS".into(),
         coinbase_outputs_path().to_string_lossy().into_owned(),
     ));
+    if DEBUG_QUORUM.load(Ordering::Relaxed) {
+        // Debug quorum: the pool picks the split up on the next template
+        // from the Template Provider; a 2s TP template interval makes
+        // mining start the moment the first split is written.
+        envs.push(("PLEBLOTTERY_SV2_INTERVAL".into(), "2".into()));
+    }
     // Inject the payout address via a generated config copy so the committed
     // config.toml stays untouched.
     if let Some(addr) = payout_addr {
