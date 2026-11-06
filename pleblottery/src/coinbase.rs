@@ -4,10 +4,16 @@
 //! miner addresses — `{"outputs": [{"miner", "address", "weight"}, ...]}`,
 //! which the gnostr-pool coordinator writes from the pools' verified
 //! `hashrate-score` attestations — every coinbase pays each miner its ratio
-//! of `coinbase_tx_value_remaining` instead of one pooled address. The file
-//! is re-read on EVERY call, so a running pool follows new attestations
-//! without a restart. A missing, invalid, or empty file falls back to the
-//! configured single output.
+//! of `coinbase_tx_value_remaining`. The file is re-read on EVERY call, so
+//! a running pool follows new attestations without a restart.
+//!
+//! Quorum rule: while split mode is configured but no verified weights
+//! exist yet (no file, bad file, nobody attested), the pool must NOT mine:
+//! `quorum_unverified` is the gate the mining-server handler uses to hold
+//! back all jobs, and `split_outputs` returns no outputs in that state as
+//! defense in depth — nobody is paid from an unverified quorum. Only when
+//! the env var is unset does the pool pay its single configured output
+//! address.
 
 use bitcoin::{Address, Amount, Network, ScriptBuf, TxOut};
 use std::str::FromStr;
@@ -30,16 +36,35 @@ struct SplitFile {
     outputs: Vec<WeightedOutput>,
 }
 
-/// Build the pool's coinbase outputs for a template's
+/// True when split mode is configured but no verified weights exist: the
+/// mining quorum is unverified, and the pool must not hand out work or pay
+/// anyone until pool-attested hash rates exist.
+pub fn quorum_unverified(network: Option<Network>) -> bool {
+    if std::env::var("PLEBLOTTERY_COINBASE_OUTPUTS").is_err() {
+        return false;
+    }
+    match load_split(network) {
+        Some(outputs) => outputs.is_empty(),
+        None => true,
+    }
+}
+
+/// Build the coinbase outputs for a template's
 /// `coinbase_tx_value_remaining`: the consensus split when the split file
 /// is configured and valid, else one output paying the fallback script the
 /// full value. Weights are normalized; the rounding remainder goes to the
 /// largest-weight output so the total always equals `value_sats` exactly.
+/// While the quorum is unverified this returns NO outputs — the job gates
+/// in the mining-server handler make that state unreachable, and no
+/// payable coinbase is ever built for an unverified quorum.
 pub fn split_outputs(
     value_sats: u64,
     fallback_script: &ScriptBuf,
     network: Option<Network>,
 ) -> Vec<TxOut> {
+    if quorum_unverified(network) {
+        return Vec::new();
+    }
     let split = load_split(network);
     match split {
         Some(outputs) if !outputs.is_empty() => {

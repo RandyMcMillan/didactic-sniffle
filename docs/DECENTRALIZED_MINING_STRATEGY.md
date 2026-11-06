@@ -103,10 +103,13 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
   grace on the verifier's own consensus clock (no backdated timestamps).
 - **Live payout**: the coordinator aggregates the pools' attested scores
   (median per miner across pools) into `weight = score / Σ scores` and
-  writes `pleblottery/.coinbase-outputs.json`; the pool server re-reads that
-  file on every template and pays each miner's `reward-accounts.json`
+  writes `.gnostr/pool/.ipfs/coinbase-outputs.json`; the pool server re-reads
+  that file on every template and pays each miner's `reward-accounts.json`
   address its exact ratio of `coinbase_tx_value_remaining` (rounding
-  remainder to the largest weight). No attestations: the file is removed
-  and the pool falls back to the single configured address. Verified
-  end to end on regtest: mined blocks pay miner-1 and miner-2 their
-  attested ratios, and each miner's wallet sees its coinbase.
+  remainder to the largest weight). Quorum rule: while split mode is
+  configured but no verified weights exist yet, the pool hands out no work
+  at all — channels open, no jobs are distributed, no blocks are produced,
+  and no coinbase pays anyone until the mining quorum is verified. Only a
+  pool started without the split env var pays its single configured
+  address. Verified end to end on regtest: mined blocks pay miner-1 and
+  miner-2 their attested ratios, and each miner's wallet sees its coinbase.

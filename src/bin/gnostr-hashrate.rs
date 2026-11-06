@@ -67,16 +67,16 @@ struct Args {
     share_bits: u32,
 
     /// Measurement window length in consensus seconds.
-    #[arg(long, default_value_t = 30.0)]
+    #[arg(long, default_value_t = 15.0)]
     window_secs: f64,
 
     /// How far ahead of "now" a window opens when announced.
-    #[arg(long, default_value_t = 5.0)]
+    #[arg(long, default_value_t = 3.0)]
     lead_secs: f64,
 
     /// After a window closes, wait this long for in-flight shares before
     /// scoring it.
-    #[arg(long, default_value_t = 3.0)]
+    #[arg(long, default_value_t = 2.0)]
     grace_secs: f64,
 
     /// Miner grinding workers (0 = one per CPU core).

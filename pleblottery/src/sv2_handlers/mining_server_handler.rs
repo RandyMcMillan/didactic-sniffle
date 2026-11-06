@@ -35,10 +35,10 @@ use tokio::sync::RwLock;
 use crate::state::SharedStateHandle;
 
 use bitcoin::transaction::TxOut;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::coinbase;
 
@@ -64,6 +64,11 @@ pub struct PlebLotteryMiningServerHandler {
     pub extranonce_prefix_factory_extended: Arc<RwLock<ExtendedExtranonce>>,
     pub share_batch_size: usize,
     pub expected_shares_per_minute: f32,
+    /// (client_id, channel_id) channels that were opened while the mining
+    /// quorum was unverified: registered without a chain tip. The first
+    /// template after verification tips them all (see on_new_template) —
+    /// otherwise their first template fails with ChainTipNotSet.
+    pub pending_tip: Arc<RwLock<HashSet<(u32, u32)>>>,
     /// Bitcoin network the pool mines on, when declared in the config.
     /// Used to validate consensus-split coinbase addresses against the
     /// chain (see `coinbase::split_outputs`).
@@ -121,6 +126,7 @@ impl PlebLotteryMiningServerHandler {
             )),
             share_batch_size,
             expected_shares_per_minute,
+            pending_tip: Arc::new(RwLock::new(HashSet::new())),
             bitcoin_network,
         }
     }
@@ -477,6 +483,44 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 ))
             })?;
 
+        // Quorum gate: unverified -> keep the channel open but hand out no
+        // work. The next template after verification reaches every open
+        // channel via the per-client loop in on_new_template.
+        if coinbase::quorum_unverified(self.bitcoin_network) {
+            warn!(
+                "quorum unverified: opening standard channel {} with no work (client {})",
+                channel_id, client_id
+            );
+            let nominal_hashrate = standard_channel.get_nominal_hashrate();
+            let group_channel_id = self
+                .register_standard_channel(client_id, channel_id, standard_channel)
+                .await?;
+            {
+                let mut pending = self.pending_tip.write().await;
+                pending.insert((client_id, channel_id));
+                pending.insert((client_id, group_channel_id));
+            }
+            {
+                let mut state = self.shared_state.write().await;
+                state.total_hashrate += nominal_hashrate;
+            }
+            messages.push(AnyMessage::Mining(
+                Mining::OpenStandardMiningChannelSuccess(OpenStandardMiningChannelSuccess {
+                    request_id: m.request_id,
+                    channel_id,
+                    target,
+                    extranonce_prefix,
+                    group_channel_id,
+                }),
+            ));
+            return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
+                Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
+                    client_id,
+                    messages,
+                })),
+            )));
+        }
+
         // Get last activated future template
         let last_activated_future_template = match self.get_last_activated_template().await {
             Some(template) => template,
@@ -706,6 +750,43 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 }
             },
         };
+
+        // Quorum gate: unverified -> open the channel with no work; the
+        // next template after verification delivers its first job.
+        if coinbase::quorum_unverified(self.bitcoin_network) {
+            warn!(
+                "quorum unverified: opening extended channel {} with no work (client {})",
+                channel_id, client_id
+            );
+            let oxmcs = OpenExtendedMiningChannelSuccess {
+                request_id: m.request_id.clone(),
+                channel_id,
+                target: extended_channel.get_target().clone().into(),
+                extranonce_size: extended_channel.get_rollable_extranonce_size(),
+                extranonce_prefix: extended_channel
+                    .get_extranonce_prefix()
+                    .clone()
+                    .try_into()
+                    .expect("could not parse extranonce prefix"),
+            };
+            let nominal_hashrate = extended_channel.get_nominal_hashrate();
+            self.register_extended_channel(client_id, channel_id, extended_channel)
+                .await?;
+            self.pending_tip.write().await.insert((client_id, channel_id));
+            {
+                let mut state = self.shared_state.write().await;
+                state.total_hashrate += nominal_hashrate;
+            }
+            messages.push(AnyMessage::Mining(
+                Mining::OpenExtendedMiningChannelSuccess(oxmcs),
+            ));
+            return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
+                Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
+                    client_id,
+                    messages,
+                })),
+            )));
+        }
 
         let last_activated_future_template = match self.get_last_activated_template().await {
             Some(template) => template,
@@ -1490,6 +1571,53 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         let mut messages_to_clients: Vec<Sv2MessagesToClient> = Vec::new();
 
+        // Quorum gate: no pool-attested hash rates yet -> no work leaves
+        // the pool, and the template is not stored either, so later
+        // activations have no jobs to reference. Open channels receive
+        // their first job with the first template after verification.
+        if coinbase::quorum_unverified(self.bitcoin_network) {
+            warn!("quorum unverified: holding back mining jobs");
+            return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
+                Sv2ServerEvent::SendMessagesToClients(Box::new(messages_to_clients)),
+            )));
+        }
+
+        // Channels opened while the quorum was unverified were registered
+        // without a chain tip (the deferred-open path skips it). Give every
+        // pending channel its first tip now — otherwise its first template
+        // fails with ChainTipNotSet and mining never starts.
+        let current_prev_hash = self.get_last_prev_hash().await;
+        if let Some(prev_hash) = &current_prev_hash {
+            let mut pending = self.pending_tip.write().await;
+            if !pending.is_empty() {
+                for (client_id, client_guard) in self.clients.read().await.iter() {
+                    let client = client_guard.write().await;
+                    if let Some(group_guard) = &client.group_channel {
+                        let mut group = group_guard.write().await;
+                        if pending.remove(&(*client_id, group.get_group_channel_id())) {
+                            let _ = group.on_set_new_prev_hash(prev_hash.clone());
+                        }
+                    }
+                    for (channel_id, channel_guard) in
+                        client.standard_channels.read().await.iter()
+                    {
+                        let mut channel = channel_guard.write().await;
+                        if pending.remove(&(*client_id, *channel_id)) {
+                            let _ = channel.on_set_new_prev_hash(prev_hash.clone());
+                        }
+                    }
+                    for (channel_id, channel_guard) in
+                        client.extended_channels.read().await.iter()
+                    {
+                        let mut channel = channel_guard.write().await;
+                        if pending.remove(&(*client_id, *channel_id)) {
+                            let _ = channel.on_set_new_prev_hash(prev_hash.clone());
+                        }
+                    }
+                }
+            }
+        }
+
         let coinbase_output_script = self.coinbase_output_script.clone();
         let coinbase_output_value = template.coinbase_tx_value_remaining;
         // Consensus split: one output per miner, proportional to the pools'
@@ -1753,6 +1881,15 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         let mut last_prev_hash_guard = self.last_prev_hash.write().await;
         *last_prev_hash_guard = Some(prev_hash.clone());
+
+        // Quorum gate: activations are bookkeeping-only while unverified;
+        // no templates were stored during the halt, so there are no jobs
+        // to activate and nothing to send.
+        if coinbase::quorum_unverified(self.bitcoin_network) {
+            return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
+                Sv2ServerEvent::SendMessagesToClients(Box::new(Vec::new())),
+            )));
+        }
 
         let mut future_templates_guard = self.future_templates.write().await;
         let activated_future_template = future_templates_guard

@@ -661,9 +661,6 @@ fn clean_regtest_state() {
 struct BtcNode {
     chain: String,
     p2p_port: u16,
-    /// Pool payout address on regtest: the deterministic test-vector
-    /// wallet's address (REGTEST_PAYOUT_ADDR).
-    regtest_addr: Option<String>,
 }
 
 /// The rbitcoin-node binary, building it from the in-tree workspace first
@@ -791,7 +788,6 @@ fn ensure_chain_node() -> BtcNode {
     let chain = info["chain"].as_str().unwrap_or("unknown").to_string();
     println!("Bitcoin node chain: {chain}");
 
-    let mut regtest_addr = None;
     if chain == "regtest" {
         // No wallet RPC (rbitcoin has none by design): maturity bootstrap
         // mines to the deterministic test-vector address, whose key the
@@ -806,7 +802,6 @@ fn ensure_chain_node() -> BtcNode {
                 REGTEST_PAYOUT_ADDR,
             ]);
         }
-        regtest_addr = Some(REGTEST_PAYOUT_ADDR.to_string());
         if height > LAST_SUBSIDY_HEIGHT {
             eprintln!(
                 "warning: regtest chain is at height {height} — the block \
@@ -819,7 +814,6 @@ fn ensure_chain_node() -> BtcNode {
     BtcNode {
         chain,
         p2p_port: P2P_PORT,
-        regtest_addr,
     }
 }
 
