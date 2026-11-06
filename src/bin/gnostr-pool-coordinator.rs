@@ -2333,9 +2333,16 @@ fn peer_tp_bitcoind(p2p_port: u16) {
 // ---------------------------------------------------------------------------
 
 /// Forward one miner output line; count "Submitting share" into the
-/// heartbeat sidecar file.
+/// heartbeat sidecar file. Routine share accounting is per-second noise
+/// across five miners — surface block finds and anything unusual, count
+/// the rest silently.
 fn count_line(line: &str, share_file: &Path, count: &mut u64) {
-    println!("{line}");
+    let routine = line.contains("Submitting share")
+        || line.contains("SubmitShares.Success")
+        || line.contains("share accounting updated");
+    if !routine {
+        println!("{line}");
+    }
     if line.contains("Submitting share") {
         *count += 1;
         let _ = std::fs::write(share_file, count.to_string());
