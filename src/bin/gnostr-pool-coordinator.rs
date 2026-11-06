@@ -1913,6 +1913,7 @@ fn start_reward_split(pool_names: Vec<String>) {
     let debug = DEBUG_QUORUM.load(Ordering::Relaxed);
     let stale_after = if debug { 60.0 } else { 180.0 };
     let interval = if debug { 2 } else { 10 };
+    let started = std::time::Instant::now();
     std::thread::spawn(move || {
         let mut last_summary = String::new();
         loop {
@@ -1959,6 +1960,19 @@ fn start_reward_split(pool_names: Vec<String>) {
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
 
+            // Debug quorum: hold the first split until EVERY miner with a
+            // reward account has a fresh verified score (up to 30s), so the
+            // one announced split is complete rather than a partial quorum.
+            if debug
+                && last_summary.is_empty()
+                && started.elapsed().as_secs_f64() < 30.0
+                && !accounts.is_empty()
+                && !accounts.keys().all(|m| by_miner.contains_key(m))
+            {
+                std::thread::sleep(Duration::from_secs(interval));
+                continue;
+            }
+
             let mut rates: Vec<(String, String, f64)> = Vec::new();
             let mut total = 0.0f64;
             for (miner, mut hrs) in by_miner {
@@ -1999,7 +2013,20 @@ fn start_reward_split(pool_names: Vec<String>) {
                 let body =
                     serde_json::json!({ "updated": now, "outputs": outputs });
                 if let Ok(text) = serde_json::to_string_pretty(&body) {
-                    let _ = std::fs::write(&path, text);
+                    // The Template Provider only emits SetNewPrevHash on tip
+                    // changes; during the hold nobody mined, so the tip is
+                    // frozen and the pool's channels would sit in
+                    // ChainTipNotSet forever. Mine ONE kick block so the TP
+                    // emits a fresh activation and mining can start.
+                    let first_split = std::fs::metadata(&path).is_err();
+                    if std::fs::write(&path, text).is_ok() && first_split {
+                        let _ = btc(&[
+                            "generatetoaddress",
+                            "1",
+                            REGTEST_PAYOUT_ADDR,
+                        ]);
+                        println!("quorum verified: kick block mined, templates resume");
+                    }
                 }
                 let summary = rates
                     .iter()
