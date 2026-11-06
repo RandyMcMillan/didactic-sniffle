@@ -3,7 +3,7 @@
 //!
 //! Implements the protocol proven in examples/sample-hash-rate.rs (see
 //! docs/DECENTRALIZED_MINING_STRATEGY.md) against the live mesh. Miner nodes
-//! run `--role prover`: they announce a measurement window in BFT consensus
+//! run [`role miner`]: they announce a measurement window in BFT consensus
 //! time (read from the time-sync sidecar's clock file), grind double-SHA256
 //! shares for exactly that window, and publish each share as found. Pool
 //! nodes run `--role verifier`: they validate each window against their own
@@ -42,8 +42,8 @@ const HASHRATE_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_HASHRATE");
     about = "Pool-verified hash-rate measurement over the gnostr-pool mesh"
 )]
 struct Args {
-    /// prover (miner): announce windows and grind shares; verifier (pool):
-    /// verify shares and attest scores.
+    /// miner: announce windows and grind shares; verifier (pool): verify
+    /// shares and attest scores.
     #[arg(long, value_enum)]
     role: Role,
 
@@ -55,7 +55,7 @@ struct Args {
     #[arg(long)]
     name: String,
 
-    /// Peer ID of this node (the prover's identity in shares/windows).
+    /// Peer ID of this node (the miner's identity in shares/windows).
     #[arg(long, default_value = "")]
     peer: String,
 
@@ -65,7 +65,7 @@ struct Args {
     clock_file: PathBuf,
 
     /// Protocol share target: a share must show at least this many leading
-    /// zero bits (double-SHA256) to count. Must match on prover and pools.
+    /// zero bits (double-SHA256) to count. Must match on miners and pools.
     #[arg(long, default_value_t = 18)]
     share_bits: u32,
 
@@ -82,7 +82,7 @@ struct Args {
     #[arg(long, default_value_t = 3.0)]
     grace_secs: f64,
 
-    /// Prover grinding workers (0 = one per CPU core).
+    /// Miner grinding workers (0 = one per CPU core).
     #[arg(long, default_value_t = 0)]
     workers: usize,
 
@@ -97,7 +97,7 @@ struct Args {
 
 #[derive(Clone, Copy, PartialEq, ValueEnum, Debug)]
 enum Role {
-    Prover,
+    Miner,
     Verifier,
 }
 
@@ -312,7 +312,7 @@ fn resubscribe(
 fn main() {
     let args = Args::parse();
     match args.role {
-        Role::Prover => run_prover(&args),
+        Role::Miner => run_miner(&args),
         Role::Verifier => run_verifier(&args),
     }
 }
@@ -320,9 +320,9 @@ fn main() {
 /// Miner role: announce BFT-timed windows on the control topic, grind
 /// double-SHA256 shares inside each window, publish them for the pools to
 /// verify. Rounds repeat for the life of the node.
-fn run_prover(args: &Args) {
+fn run_miner(args: &Args) {
     println!(
-        "{}: hash-rate prover on {CONTROL_TOPIC}/{HASHRATE_TOPIC} \
+        "{}: hash-rate miner on {CONTROL_TOPIC}/{HASHRATE_TOPIC} \
          (target {} bits, {:.0}s windows)",
         args.name, args.share_bits, args.window_secs
     );

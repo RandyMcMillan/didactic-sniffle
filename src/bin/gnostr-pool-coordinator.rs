@@ -1814,13 +1814,13 @@ fn start_time_sync(node: &MeshNode) {
 }
 
 /// Launch the pool-verified hash-rate sidecar (docs/
-/// DECENTRALIZED_MINING_STRATEGY.md) for a node: miners run the prover role
+/// DECENTRALIZED_MINING_STRATEGY.md) for a node: miners run the miner role
 /// (BFT-timed windows + share grinding, published for verification) and
 /// pools run the verifier role, attesting `hashrate-score`s on the control
 /// topic that the dashboard renders as pool-verified H/s. Consensus time
 /// comes from the time-sync sidecar's clock file, so start_hashrate must be
 /// called after start_time_sync.
-fn start_hashrate(node: &MeshNode, prover: bool) {
+fn start_hashrate(node: &MeshNode, miner: bool) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
         .current_dir(root())
@@ -1840,7 +1840,7 @@ fn start_hashrate(node: &MeshNode, prover: bool) {
         Ok(f) => f,
         Err(_) => return,
     };
-    let role = if prover { "prover" } else { "verifier" };
+    let role = if miner { "miner" } else { "verifier" };
     match Command::new(bin)
         .args([
             "--role",

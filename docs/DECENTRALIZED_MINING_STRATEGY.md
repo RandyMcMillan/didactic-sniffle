@@ -93,8 +93,8 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
 - `examples/sample-hash-rate.rs` — standalone proof of concept of the
   negotiation, verification, and scoring protocol.
 - `docs/BFT_TIME.md` — the BFT clock consensus the windows are anchored to.
-- **Live**: `gnostr-hashrate` (`--role prover|verifier`) runs the protocol
-  against the real mesh. The coordinator starts a prover on every miner node
+- **Live**: `gnostr-hashrate` (`--role miner|verifier`) runs the protocol
+  against the real mesh. The coordinator starts the miner role on every miner node
   and a verifier on every pool node; measurement shares travel on
   `gnostr-pool/hashrate/v1`, and pools gossip `hashrate-score` attestations
   on the control topic, which the dashboard renders as pool-verified H/s.
