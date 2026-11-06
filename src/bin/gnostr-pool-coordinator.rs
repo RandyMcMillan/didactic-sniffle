@@ -944,16 +944,21 @@ fn start_wallet_sidecar(chain: &str) -> bool {
     ensure_hd_wallet()
 }
 
-/// Create/load `miner-hd` on the sidecar and make sure it owns the demo
-/// payout key: import the test-vector BIP44 receive/change chains (legacy
-/// pkh + bech32 wpkh) when it does not. Fresh imports rescan from 0, so the
+/// Create/load `miner-hd` and make sure it owns the demo payout key:
+/// import the test-vector BIP44 receive/change chains (legacy pkh +
+/// bech32 wpkh) when it does not. Fresh imports rescan from 0, so the
 /// wallet picks up every bootstrap and pool coinbase paying
-/// REGTEST_PAYOUT_ADDR.
-fn ensure_hd_wallet() -> bool {
+/// REGTEST_PAYOUT_ADDR. `call` is the node's RPC (sidecar or Qt) and
+/// `node` names it in messages — both nodes keep their own wallet copy
+/// (a wallet dir loads into only one node), tracking the same keys.
+fn ensure_hd_wallet_on(
+    call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
+    node: &str,
+) -> bool {
     const WALLET: &str = "miner-hd";
-    let loaded = wbtc(Some(WALLET), &["getwalletinfo"]).is_some()
-        || wbtc(None, &["loadwallet", WALLET]).is_some()
-        || wbtc(
+    let loaded = call(Some(WALLET), &["getwalletinfo"]).is_some()
+        || call(None, &["loadwallet", WALLET]).is_some()
+        || call(
             None,
             // blank=true: no random seed descriptors, only what we import.
             &[
@@ -969,10 +974,10 @@ fn ensure_hd_wallet() -> bool {
         )
         .is_some();
     if !loaded {
-        eprintln!("warning: could not create/load sidecar wallet '{WALLET}'");
+        eprintln!("warning: could not create/load {node} wallet '{WALLET}'");
         return false;
     }
-    if owns_payout_addr(WALLET) {
+    if owns_payout_addr_on(call, WALLET) {
         return true;
     }
     let bodies = [
@@ -983,7 +988,7 @@ fn ensure_hd_wallet() -> bool {
     ];
     let mut descs = Vec::new();
     for (i, body) in bodies.iter().enumerate() {
-        let desc = wbtc(None, &["getdescriptorinfo", body]).and_then(|out| {
+        let desc = call(None, &["getdescriptorinfo", body]).and_then(|out| {
             let v = serde_json::from_str::<serde_json::Value>(&out).ok()?;
             // Core v32 getdescriptorinfo strips private keys from its
             // `descriptor` field; keep our tprv body and take only the
@@ -992,7 +997,7 @@ fn ensure_hd_wallet() -> bool {
             Some(format!("{body}#{c}"))
         });
         let Some(d) = desc else {
-            eprintln!("warning: getdescriptorinfo failed on the sidecar");
+            eprintln!("warning: getdescriptorinfo failed on the {node}");
             return false;
         };
         descs.push(serde_json::json!({
@@ -1001,30 +1006,45 @@ fn ensure_hd_wallet() -> bool {
         }));
     }
     let payload = serde_json::Value::Array(descs).to_string();
-    if wbtc(Some(WALLET), &["importdescriptors", &payload]).is_none() {
-        eprintln!("warning: importdescriptors failed on the sidecar");
+    if call(Some(WALLET), &["importdescriptors", &payload]).is_none() {
+        eprintln!("warning: importdescriptors failed on the {node}");
         return false;
     }
     // importdescriptors reports per-item failures inside a successful call;
     // the real contract is that the wallet ends up owning the payout key.
-    if !owns_payout_addr(WALLET) {
-        eprintln!("warning: descriptor import did not take on the sidecar");
+    if !owns_payout_addr_on(call, WALLET) {
+        eprintln!("warning: descriptor import did not take on the {node}");
         return false;
     }
     println!(
-        "sidecar wallet '{WALLET}': test-vector HD descriptors imported \
+        "{node} wallet '{WALLET}': test-vector HD descriptors imported \
          (rescanning from 0)"
     );
     true
 }
 
-/// Does the sidecar wallet own REGTEST_PAYOUT_ADDR (i.e. the test-vector
+fn ensure_hd_wallet() -> bool {
+    ensure_hd_wallet_on(&|wallet, args| wbtc(wallet, args), "sidecar")
+}
+
+/// Does the node's wallet own REGTEST_PAYOUT_ADDR (i.e. the test-vector
 /// descriptors are imported)?
-fn owns_payout_addr(wallet: &str) -> bool {
-    wbtc(Some(wallet), &["getaddressinfo", REGTEST_PAYOUT_ADDR])
+fn owns_payout_addr_on(
+    call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
+    wallet: &str,
+) -> bool {
+    call(Some(wallet), &["getaddressinfo", REGTEST_PAYOUT_ADDR])
         .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
         .and_then(|v| v["ismine"].as_bool())
         .unwrap_or(false)
+}
+
+/// Load miner-hd into the GUI as well: the Qt node keeps its own copy of
+/// the test-vector HD wallet (same descriptors, same keys — a wallet dir
+/// loads into only one node), so the bootstrap coins and test spends show
+/// up next to the miner-N reward wallets.
+fn ensure_qt_hd_wallet() {
+    ensure_hd_wallet_on(&|wallet, args| qbtc(wallet, args), "Qt GUI node");
 }
 
 // ---------------------------------------------------------------------------
@@ -1189,6 +1209,9 @@ fn start_gui() -> Option<String> {
     }
     // Peer the GUI node onto the main node's chain.
     let _ = cli(&["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
+    // The GUI also gets the test-vector HD wallet: the bootstrap coins
+    // show next to the miner-N reward wallets.
+    ensure_qt_hd_wallet();
     None
 }
 
@@ -2048,18 +2071,22 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
 /// User-facing heartbeat: the run goes quiet after the boot logs while the
 /// pool holds for the quorum and then mines. Print one line every 10s so
 /// the terminal shows what is happening: awaiting verification, or mining
-/// at some height with the verified split live.
+/// at some height with the verified split live. The tip hash is included
+/// so the height is provably live (a new block changes both).
 fn start_mining_status() {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(10));
         let height = btc(&["getblockcount"]).unwrap_or_default();
+        let tip = btc(&["getbestblockhash"])
+            .map(|h| h.chars().take(8).collect::<String>())
+            .unwrap_or_default();
         if std::fs::metadata(coinbase_outputs_path()).is_ok() {
             println!(
-                "mining: height {height} — verified split live, coinbase pays miner-1..miner-N"
+                "mining: height {height} (tip {tip}…), verified split live — coinbase pays miner-1..miner-N"
             );
         } else {
             println!(
-                "awaiting quorum: height {height} — pool holds, no mining until verified"
+                "awaiting quorum: height {height} (tip {tip}…) — pool holds, no mining until verified"
             );
         }
     });
