@@ -125,7 +125,18 @@ pub fn start_cpu_miner(
         "CPU miner nonce partition: start {nonce_start} stride {miners_total}{}",
         gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
     );
-    let mut cmd = Command::new(&binary_path);
+    // Nice the miner BELOW normal priority: 5 miners at --cpu-percent 33
+    // otherwise oversubscribe every core (duty-cycled spinning), starving
+    // the quorum pipeline — hashrate grinding collapses to ~25 H/s, no
+    // shares verify, and the pool holds at "awaiting quorum" forever.
+    // Mining is background work; verification is foreground.
+    let mut cmd = if cfg!(unix) {
+        let mut c = Command::new("nice");
+        c.arg("-n").arg("10").arg(&binary_path);
+        c
+    } else {
+        Command::new(&binary_path)
+    };
     cmd.arg("-c")
         .arg(&conf_path)
         .current_dir(&miner_dir)
