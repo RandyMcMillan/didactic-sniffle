@@ -281,6 +281,7 @@ fn emit_pool_identity(manifest_dir: &std::path::Path) {
 /// binary can stamp -V/--version with the commit it was built from. Honors
 /// BUILD_GIT_COMMIT_ID for `git archive` tarballs. Never fails the build.
 fn emit_build_stamp() {
+    rerun_if_git_moves();
     let hash = build_git_hash();
     println!("cargo:rerun-if-env-changed=BUILD_GIT_COMMIT_ID");
     println!("cargo:rustc-env=BUILD_GIT_HASH={hash}");
@@ -310,4 +311,28 @@ fn build_git_hash() -> String {
         .next()
         .map(str::to_string)
         .unwrap_or_else(|| "unknown".into())
+}
+
+/// Ask cargo to re-run this script when the checkout advances to a new commit
+/// (HEAD move or branch update), so BUILD_GIT_HASH tracks the current commit.
+/// No-op outside a git checkout (e.g. `git archive` tarballs).
+fn rerun_if_git_moves() {
+    let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let mut dir = std::path::PathBuf::from(manifest);
+    loop {
+        let git = dir.join(".git");
+        if git.is_dir() {
+            println!("cargo:rerun-if-changed={}", git.join("HEAD").display());
+            println!(
+                "cargo:rerun-if-changed={}",
+                git.join("refs/heads").display()
+            );
+            return;
+        }
+        if !dir.pop() {
+            return;
+        }
+    }
 }

@@ -188,7 +188,15 @@ impl log::Log for StderrLogger {
         true
     }
     fn log(&self, rec: &log::Record) {
-        eprintln!("{:5} {}: {}", rec.level(), rec.target(), rec.args());
+        // Stamp every line with the short build hash so a debug capture is
+        // self-describing: any log line identifies the commit that built it.
+        eprintln!(
+            "{:5} {} {}: {}",
+            rec.level(),
+            env!("BUILD_GIT_HASH"),
+            rec.target(),
+            rec.args()
+        );
     }
     fn flush(&self) {}
 }
@@ -203,6 +211,18 @@ fn init_logging(level: log::LevelFilter) {
 // ---------------------------------------------------------------------------
 // Constants (single source of truth for the demo's ports and identity)
 // ---------------------------------------------------------------------------
+
+/// Build identity, stamped by build.rs: `name version (short-hash)`. The hash
+/// is "unknown" outside a git checkout. Reported in debug logging so test and
+/// debug captures are attributable to the exact commit that produced them.
+const BUILD_ID: &str = concat!(
+    env!("CARGO_PKG_NAME"),
+    " ",
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("BUILD_GIT_HASH"),
+    ")"
+);
 
 const POOL_SWARM_BASE: u16 = 4100;
 const POOL_API_BASE: u16 = 5100;
@@ -2609,6 +2629,7 @@ fn main() {
         println!("debug-quorum: tiny windows (4s), share target 16 bits, 2s aggregator");
     }
     init_logging(args.logging);
+    log::debug!("build: {BUILD_ID}");
     let _ = DATADIR.set(args.datadir.clone());
     if let Err(e) = std::fs::create_dir_all(&args.datadir) {
         eprintln!(
