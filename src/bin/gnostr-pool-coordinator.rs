@@ -24,12 +24,10 @@
 use clap::Parser;
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, pid_alive, track, tracked};
-use gnostr_pool_ffi::ipfs_node::{
-    self, MeshNode, NodeKind, MINER_MAX_INDEX, MINER_SWARM_BASE,
-    POOL_MAX_INDEX, POOL_SWARM_BASE,
-};
+use gnostr_pool_ffi::ipfs_node::{self, MeshNode, NodeKind};
 use gnostr_pool_ffi::chain::{self, btc};
 use gnostr_pool_ffi::sidecars;
+use gnostr_pool_ffi::swarm;
 use gnostr_pool_ffi::{kubo_api, util};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -264,46 +262,6 @@ fn ipfs_home() -> PathBuf {
     // Kept out of ./ipfs, which is the vendored kubo source tree — --clean
     // may wipe everything under ipfs_home() but must never touch source.
     root().join(".gnostr/pool/.ipfs")
-}
-
-// ---------------------------------------------------------------------------
-// Swarm connect / peer resolution
-// ---------------------------------------------------------------------------
-
-fn connect_node(api: u16, addr: &str) -> bool {
-    for _ in 0..3 {
-        if kubo_api::post(api, &format!("/swarm/connect?arg={addr}")).is_some() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    }
-    false
-}
-
-/// Echo a dialable multiaddr for the peer. Accepts a full multiaddr, one
-/// without the leading slash, or a bare peer ID (probes loopback pool/miner
-/// swarm ports, which also connects the probing node).
-fn resolve_target(api: u16, target: &str) -> Option<String> {
-    if target.starts_with('/') {
-        return Some(target.to_string());
-    }
-    if target.contains("/p2p/") {
-        return Some(format!("/{target}"));
-    }
-    eprintln!("resolving peer ID {target} on loopback ports...");
-    for p in (POOL_SWARM_BASE + 1)..=(POOL_SWARM_BASE + POOL_MAX_INDEX) {
-        let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
-        if kubo_api::post(api, &format!("/swarm/connect?arg={cand}")).is_some() {
-            return Some(cand);
-        }
-    }
-    for p in (MINER_SWARM_BASE + 1)..=(MINER_SWARM_BASE + MINER_MAX_INDEX) {
-        let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
-        if kubo_api::post(api, &format!("/swarm/connect?arg={cand}")).is_some() {
-            return Some(cand);
-        }
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -717,7 +675,7 @@ fn start_dashboard(
         // Still join this cluster to the dashboard node, or the new nodes
         // never show up on the mesh graph.
         for n in cluster {
-            connect_node(
+            swarm::connect_node(
                 DASHBOARD_PORT,
                 &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
             );
@@ -761,7 +719,7 @@ fn start_dashboard(
             );
             if ipfs_node::ipfs_node_wait(DASHBOARD_PORT) {
                 for n in cluster {
-                    connect_node(
+                    swarm::connect_node(
                         DASHBOARD_PORT,
                         &format!(
                             "/ip4/127.0.0.1/tcp/{}/p2p/{}",
@@ -770,7 +728,7 @@ fn start_dashboard(
                     );
                 }
                 if let Some(t) = branch_target {
-                    connect_node(DASHBOARD_PORT, t);
+                    swarm::connect_node(DASHBOARD_PORT, t);
                 }
             }
             println!(
@@ -895,7 +853,7 @@ fn main() {
         chain::ensure_reward_accounts(&[node.name.clone()], args.gui, &ipfs_home());
 
         let target =
-            match resolve_target(node.api, args.connect.as_deref().unwrap()) {
+            match swarm::resolve_target(node.api, args.connect.as_deref().unwrap()) {
                 Some(t) => t,
                 None => {
                     eprintln!(
@@ -905,7 +863,7 @@ fn main() {
                     std::process::exit(1);
                 }
             };
-        if connect_node(node.api, &target) {
+        if swarm::connect_node(node.api, &target) {
             println!("connected via {target}");
         }
         sidecars::subscribe_pool_topics(&node.handle, &mut subs);
@@ -1010,7 +968,7 @@ fn main() {
         for a in &all {
             for b in &all {
                 if a.name != b.name {
-                    connect_node(
+                    swarm::connect_node(
                         a.api,
                         &format!(
                             "/ip4/127.0.0.1/tcp/{}/p2p/{}",
@@ -1024,10 +982,10 @@ fn main() {
         // Branch onto a running mesh through the given peer.
         let mut branch_target = None;
         if let Some(connect) = args.connect.as_deref() {
-            match resolve_target(nodes[0].api, connect) {
+            match swarm::resolve_target(nodes[0].api, connect) {
                 Some(t) => {
                     for n in &all {
-                        connect_node(n.api, &t);
+                        swarm::connect_node(n.api, &t);
                     }
                     println!("branched onto mesh via {t}");
                     branch_target = Some(t);

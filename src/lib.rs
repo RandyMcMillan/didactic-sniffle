@@ -7,6 +7,7 @@ pub mod ipfs_node;
 pub mod kubo_api;
 pub mod pubsub;
 pub mod sidecars;
+pub mod swarm;
 pub mod time_sync;
 pub mod topics;
 pub mod util;
