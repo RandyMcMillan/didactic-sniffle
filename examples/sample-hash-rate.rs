@@ -64,7 +64,7 @@ const MAX_WINDOW_LEN_SECS: f64 = 600.0;
 #[command(
     name = "sample-hash-rate",
     about = "Prove this machine's hash rate to a BFT time-consensus pool mesh",
-    version
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")")
 )]
 struct Args {
     /// Number of pool nodes to spin up (3 pools => f=1 Byzantine tolerance).

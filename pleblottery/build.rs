@@ -16,6 +16,7 @@ use std::fs;
 use std::path::Path;
 
 fn main() {
+    emit_build_stamp();
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let toml_path = Path::new(&manifest).join("../gnostr-pool/Cargo.toml");
     println!("cargo:rerun-if-changed={}", toml_path.display());
@@ -46,4 +47,40 @@ fn main() {
     }
 
     println!("cargo:rustc-env=GNOSTR_POOL_TOPIC_SHARES={name}/shares/{protocol}");
+}
+
+/// Build provenance: emit BUILD_GIT_HASH (short HEAD hash, `unknown` outside
+/// a git checkout) and BUILD_NAME (`{name}@{version} ({hash})`) so every
+/// binary can stamp -V/--version with the commit it was built from. Honors
+/// BUILD_GIT_COMMIT_ID for `git archive` tarballs. Never fails the build.
+fn emit_build_stamp() {
+    let hash = build_git_hash();
+    println!("cargo:rerun-if-env-changed=BUILD_GIT_COMMIT_ID");
+    println!("cargo:rustc-env=BUILD_GIT_HASH={hash}");
+    println!(
+        "cargo:rustc-env=BUILD_NAME={}@{} ({hash})",
+        env!("CARGO_PKG_NAME"),
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+/// Short HEAD hash; `unknown` when git is unavailable.
+fn build_git_hash() -> String {
+    if let Ok(commit) = std::env::var("BUILD_GIT_COMMIT_ID") {
+        return commit.chars().take(7).collect();
+    }
+    let Ok(out) = std::process::Command::new("git")
+        .args(["rev-parse", "--short=7", "--verify", "HEAD"])
+        .output()
+    else {
+        return "unknown".into();
+    };
+    if !out.status.success() {
+        return "unknown".into();
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(str::to_string)
+        .unwrap_or_else(|| "unknown".into())
 }

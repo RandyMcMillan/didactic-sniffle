@@ -39,7 +39,7 @@ use std::time::Duration;
 #[command(
     name = "gnostr-pool",
     about = "gnostr-pool demo orchestrator",
-    version,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"),
     disable_help_flag = true
 )]
 struct Args {

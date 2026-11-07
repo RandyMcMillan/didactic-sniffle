@@ -40,7 +40,7 @@ const HASHRATE_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_HASHRATE");
 #[command(
     name = "gnostr_hashrate",
     about = "Pool-verified hash-rate measurement over the gnostr-pool mesh",
-    version
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")")
 )]
 struct Args {
     /// kubo API port of the node to publish/subscribe through.

@@ -26,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[command(
     name = "bft_time_sync",
     about = "BFT mesh time sync over the gnostr-pool control topic",
-    version
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")")
 )]
 struct Args {
     /// kubo API port of the node to sample through.

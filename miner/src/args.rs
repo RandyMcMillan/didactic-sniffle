@@ -7,7 +7,12 @@ use std::path::PathBuf;
 use stratum_apps::config_helpers::load_config;
 
 #[derive(Debug, Parser)]
-#[command(author, version, about, long_about = None)]
+#[command(
+    author,
+    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"),
+    about,
+    long_about = None
+)]
 pub struct Args {
     #[arg(
         short = 'c',

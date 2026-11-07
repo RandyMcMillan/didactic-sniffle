@@ -130,7 +130,11 @@ impl BitcoindTemplateProvider {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
-        println!("gnostr-pool-server {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "gnostr-pool-server {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("BUILD_GIT_HASH")
+        );
         return Ok(());
     }
     // Initialize tracing/logging
