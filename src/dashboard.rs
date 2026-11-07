@@ -4,10 +4,11 @@
 //! all pool topics and publishes a health heartbeat, so the dashboard is a
 //! named, stale-detectable citizen of the mesh graph.
 //!
-//! Spun up by the orchestrator binary (src/main.rs) when `--dashboard` is
-//! passed. In-process by design: no child process, no pidfile — the node
-//! stops when the orchestrator exits. Keep the returned [`Dashboard`] alive
-//! for the rest of the run; dropping it stops the heartbeat and the node.
+//! Used by the `gnostr-pool-dashboard` binary (src/bin/gnostr-pool-dashboard.rs),
+//! which the orchestrator spawns as a child process when `--dashboard` is
+//! passed; the binary handles `-V`, repo/port env vars, and the coordinator
+//! dial, then parks on the returned [`Dashboard`] — dropping it stops the
+//! heartbeat and the node.
 //!
 //! NOTE: `start_api` exposes the writable CoreAPI; the listener is loopback
 //! only, on the non-default port the caller passes (8199 in the demo).
