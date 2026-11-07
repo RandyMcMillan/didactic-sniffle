@@ -60,6 +60,7 @@ pub fn start_ipfs_log_drain(home: &Path) {
 /// is running.
 pub fn heartbeat(
     name: String,
+    ident: String,
     node: Arc<Node>,
     peer: String,
     chain: String,
@@ -86,7 +87,7 @@ pub fn heartbeat(
             .unwrap_or_default()
             .as_secs();
         let payload = format!(
-            "{{\"type\":\"health\",\"pool\":\"{name}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
+            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
         );
         let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
         std::thread::sleep(Duration::from_secs(5));
@@ -342,7 +343,17 @@ pub fn start_time_sync(node: &MeshNode, home: &Path) {
 /// Consensus time comes from the time-sync sidecar's clock file, so
 /// start_hashrate must be called after start_time_sync. `debug_quorum`
 /// selects tiny windows so the verified quorum assembles in seconds.
-pub fn start_hashrate(node: &MeshNode, home: &Path, debug_quorum: bool) {
+/// `ident` is the node's mesh identity (pool-N@fp / miner-N@pool-fp): it is
+/// the name the hashrate protocol puts on the wire (windows, shares,
+/// attestations), so remote pools and the dashboard see the fingerprinted
+/// identity. Local state (log files, clock file) stays keyed by the plain
+/// node name.
+pub fn start_hashrate(
+    node: &MeshNode,
+    ident: &str,
+    home: &Path,
+    debug_quorum: bool,
+) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
         .current_dir(root())
@@ -367,7 +378,7 @@ pub fn start_hashrate(node: &MeshNode, home: &Path, debug_quorum: bool) {
             "--api",
             &node.api.to_string(),
             "--name",
-            &node.name,
+            ident,
             "--peer",
             &node.peer,
             "--clock-file",

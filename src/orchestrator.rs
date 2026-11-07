@@ -19,6 +19,7 @@ use crate::paths;
 use crate::pool_server;
 use crate::sidecars;
 use crate::swarm;
+use crate::util;
 use crate::PubSubSubscription;
 use clap::Parser;
 
@@ -58,9 +59,6 @@ pub fn connect_only(
     let _ = std::fs::remove_file(
         paths::ipfs_home().join(format!("{}.shares", node.name)),
     );
-    // This node's reward-account wallet for the coinbase split.
-    chain::ensure_reward_accounts(&[node.name.clone()], args.gui, &paths::ipfs_home());
-
     let target =
         match swarm::resolve_target(node.api, args.connect.as_deref().unwrap()) {
             Some(t) => t,
@@ -72,15 +70,27 @@ pub fn connect_only(
                 std::process::exit(1);
             }
         };
+    // Mesh identity: a miner is identified by the pool it mines for — the
+    // fingerprint of the mesh it joined through (fallback: its own peer).
+    let home_fp = target
+        .split("/p2p/")
+        .nth(1)
+        .unwrap_or(&node.peer)
+        .to_string();
+    let ident = util::node_ident(&node.name, &home_fp);
+    // This node's reward-account wallet for the coinbase split, named by
+    // its mesh identity so the GUI shows which pool it belongs to.
+    chain::ensure_reward_accounts(&[ident.clone()], args.gui, &paths::ipfs_home());
     if swarm::connect_node(node.api, &target) {
         println!("connected via {target}");
     }
     sidecars::subscribe_pool_topics(&node.handle, subs);
     sidecars::start_time_sync(&node, &paths::ipfs_home());
     // This miner measures its hash rate for the mesh's pools.
-    sidecars::start_hashrate(&node, &paths::ipfs_home(), paths::debug_quorum());
+    sidecars::start_hashrate(&node, &ident, &paths::ipfs_home(), paths::debug_quorum());
     sidecars::heartbeat(
             node.name.clone(),
+            ident.clone(),
             node.handle.clone(),
             node.peer.clone(),
             btc_node.chain.clone(),
@@ -92,7 +102,7 @@ pub fn connect_only(
     sidecars::start_mempool_feed(node.handle.clone(), btc);
     sidecars::start_template_feed(node.handle.clone(), btc);
 
-    println!("{} up: peer {}", node.name, node.peer);
+    println!("{ident} up: peer {}", node.peer);
     println!(
         "  swarm /ip4/127.0.0.1/tcp/{}  api http://127.0.0.1:{}",
         node.swarm, node.api
@@ -180,9 +190,26 @@ pub fn cluster_mesh(
         );
         miner_nodes.push(node);
     }
-    // One reward-account wallet per miner for the coinbase split.
+    // Mesh identities: a pool is identified by its own fingerprint; a
+    // miner by the fingerprint of the pool it mines for (the SV2 pool is
+    // the first pool node). Two machines can now each boot a pool-1 and
+    // tell them apart at a glance.
+    let pool_idents: Vec<String> = nodes
+        .iter()
+        .map(|n| util::node_ident(&n.name, &n.peer))
+        .collect();
+    let home_fp = nodes.first().map(|n| n.peer.clone()).unwrap_or_default();
+    let ident_of = |n: &MeshNode| -> String {
+        if n.name.starts_with("miner-") {
+            util::node_ident(&n.name, &home_fp)
+        } else {
+            util::node_ident(&n.name, &n.peer)
+        }
+    };
+    // One reward-account wallet per miner for the coinbase split, named by
+    // mesh identity (miner-N@<pool fp>) so the GUI shows pool membership.
     chain::ensure_reward_accounts(
-        &miner_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
+        &miner_nodes.iter().map(|n| ident_of(n)).collect::<Vec<_>>(),
         args.gui,
         &paths::ipfs_home(),
     );
@@ -230,9 +257,11 @@ pub fn cluster_mesh(
         sidecars::start_time_sync(n, &paths::ipfs_home());
         // Pool-verified hash rate: miners measure in BFT-timed windows;
         // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
-        sidecars::start_hashrate(n, &paths::ipfs_home(), paths::debug_quorum());
+        let ident = ident_of(n);
+        sidecars::start_hashrate(n, &ident, &paths::ipfs_home(), paths::debug_quorum());
         sidecars::heartbeat(
                 n.name.clone(),
+                ident,
                 n.handle.clone(),
                 n.peer.clone(),
                 btc_node.chain.clone(),
@@ -245,7 +274,7 @@ pub fn cluster_mesh(
     // Consensus-driven coinbase split: every pool's verified scores
     // become the miner weights in the pool server's coinbase.
     chain::start_reward_split(
-        nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
+        pool_idents.clone(),
         paths::ipfs_home(),
         paths::debug_quorum(),
     );
@@ -256,7 +285,9 @@ pub fn cluster_mesh(
     for n in &all {
         println!(
             "  {}: peer {} api http://127.0.0.1:{}",
-            n.name, n.peer, n.api
+            ident_of(n),
+            n.peer,
+            n.api
         );
     }
 

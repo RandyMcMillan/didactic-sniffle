@@ -848,6 +848,12 @@ pub fn start_gui() -> Option<String> {
 /// loaded by only one node, and the GUI must list them) and otherwise on
 /// the wallet sidecar. The miner -> address map is (re)written to
 /// `ipfs_home()/reward-accounts.json` for the payout path to consume.
+/// One reward-account wallet per miner, NAMED BY THE MINER'S MESH IDENTITY
+/// (`miner-N@<pool fingerprint>` — pass idents, not plain names): the wallet
+/// is the miner's economic identity, and the fingerprint makes it
+/// attributable on the Qt GUI across machines. The same ident keys
+/// `reward-accounts.json`, which `start_reward_split` joins against the
+/// pools' `<pool-ident>.scores` files.
 pub fn ensure_reward_accounts(
     miner_names: &[String],
     on_qt: bool,

@@ -104,6 +104,26 @@ mod tests {
         assert_eq!(run("echo", &["hello"]).unwrap(), "hello");
         assert!(run("false", &[]).is_none());
     }
+
+    #[test]
+    fn node_ident_fingerprint_shortens_peer() {
+        use sha2::{Digest, Sha256};
+        let peer = "12D3KooWMR2JQkyMZXb1qcJLQPMUxAmEcDjAFEjoNVfk4bTqpij6";
+        let expect: String = Sha256::digest(peer.as_bytes())
+            .iter()
+            .take(4)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(short_peer(peer), expect);
+        assert_eq!(node_ident("pool-1", peer), format!("pool-1@{expect}"));
+        // distinct peers -> distinct fingerprints, and no raw prefix leak:
+        // every Ed25519 peer id starts with the same base58 header.
+        let other = "12D3KooWAjSZS1PLs4R6GCpLjxdMza8yXHJqXB61U8T6FMUsyaQw";
+        assert_ne!(short_peer(peer), short_peer(other));
+        assert!(!short_peer(peer).starts_with("12D3KooW"));
+        // empty input still yields a stable fingerprint
+        assert_eq!(node_ident("pool-1", ""), "pool-1@e3b0c442");
+    }
 }
 
 /// Cargo's target directory for builds run in `dir`. Resolved via
@@ -123,4 +143,24 @@ pub fn target_dir(dir: &Path) -> PathBuf {
     resolved
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("target"))
+}
+
+/// Short fingerprint of a libp2p peer ID: the first 8 hex characters of its
+/// SHA-256. A plain prefix truncation does NOT work — Ed25519 peer IDs all
+/// share the same base58 multihash header (12D3KooW…), so the first
+/// characters collide for every node. The hash is uniform across key types,
+/// and anyone holding the peer ID can re-verify it, so the fingerprint
+/// inherits the peer ID's self-verifying trust.
+pub fn short_peer(peer: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(peer.as_bytes());
+    digest.iter().take(4).map(|b| format!("{b:02x}")).collect()
+}
+
+/// A node's mesh-visible identity: `<name>@<short peer fingerprint>`, e.g.
+/// `pool-1@AbCdEf12`. Names alone collide the moment two machines both boot
+/// a `pool-1`; the fingerprint makes every node identifiable in heartbeats,
+/// logs, and the dashboard with zero coordination.
+pub fn node_ident(name: &str, peer: &str) -> String {
+    format!("{name}@{}", short_peer(peer))
 }

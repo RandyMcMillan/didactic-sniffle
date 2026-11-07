@@ -111,8 +111,9 @@ impl Dashboard {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
+                    let ident = crate::util::node_ident("dashboard", &peer);
                     let payload = format!(
-                        "{{\"type\":\"health\",\"pool\":\"dashboard\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"ts\":{ts}}}"
+                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"ts\":{ts}}}"
                     );
                     let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
                     thread::sleep(Duration::from_secs(5));
