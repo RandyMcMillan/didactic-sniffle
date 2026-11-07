@@ -23,12 +23,13 @@
 
 use clap::Parser;
 use gnostr_pool_ffi as ipfs;
+use gnostr_pool_ffi::child_reaper::{kill_all, pid_alive, track, tracked};
 use std::io::Write;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -338,35 +339,6 @@ fn target_dir(dir: &Path) -> PathBuf {
     resolved
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("target"))
-}
-
-// ---------------------------------------------------------------------------
-// Child PID registry — everything we spawn dies with us (SIGTERM first,
-// matching the process-group cleanup contract of this binary).
-// ---------------------------------------------------------------------------
-
-fn kill_all(children: &[u32]) {
-    for pid in children {
-        unsafe {
-            libc::kill(*pid as i32, libc::SIGTERM);
-        }
-    }
-}
-
-/// Global list of child PIDs (tracked processes are killed at exit).
-fn pids() -> &'static Mutex<Vec<u32>> {
-    static PIDS: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
-    PIDS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn track(child: &Child) -> u32 {
-    let pid = child.id();
-    pids().lock().unwrap().push(pid);
-    pid
-}
-
-fn pid_alive(pid: u32) -> bool {
-    unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
 // ---------------------------------------------------------------------------
@@ -2679,7 +2651,7 @@ fn main() {
 
     // Kill everything we spawned on Ctrl-C / SIGTERM.
     ctrlc::set_handler(move || {
-        let pids = pids().lock().unwrap().clone();
+        let pids = tracked();
         kill_all(&pids);
         std::process::exit(130);
     })
