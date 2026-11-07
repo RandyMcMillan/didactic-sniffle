@@ -29,13 +29,11 @@ use gnostr_pool_ffi::dashboard;
 use gnostr_pool_ffi::ipfs_node::{self, MeshNode, NodeKind};
 use gnostr_pool_ffi::chain::{self, btc};
 use gnostr_pool_ffi::cpu_miner;
+use gnostr_pool_ffi::paths;
 use gnostr_pool_ffi::pool_server;
 use gnostr_pool_ffi::sidecars;
 use gnostr_pool_ffi::swarm;
 use gnostr_pool_ffi::util;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -56,44 +54,19 @@ const BUILD_ID: &str = concat!(
 
 const DASHBOARD_PORT: u16 = 8199;
 
-/// Bitcoin node datadir, set once from --datadir in main (default ./data).
-static DATADIR: OnceLock<PathBuf> = OnceLock::new();
-
-/// Debug knob (see --debug-quorum): tiny measurement windows and a fast
-/// aggregator so the verified quorum assembles in seconds. Read by
-/// start_hashrate and start_reward_split.
-static DEBUG_QUORUM: AtomicBool = AtomicBool::new(false);
-
-fn datadir() -> PathBuf {
-    DATADIR
-        .get()
-        .cloned()
-        .unwrap_or_else(|| PathBuf::from("./data"))
-}
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn ipfs_home() -> PathBuf {
-    // Hidden runtime dir: per-node kubo repos, claims, checkpoints, logs.
-    // Kept out of ./ipfs, which is the vendored kubo source tree — --clean
-    // may wipe everything under ipfs_home() but must never touch source.
-    root().join(".gnostr/pool/.ipfs")
-}
-
 // ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
 fn main() {
     let args = Args::parse();
-    DEBUG_QUORUM.store(args.debug_quorum, Ordering::Relaxed);
+    paths::set_debug_quorum(args.debug_quorum);
     if args.debug_quorum {
         println!("debug-quorum: tiny windows (4s), share target 16 bits, 2s aggregator");
     }
     cli::init_logging(args.logging);
     log::debug!("build: {BUILD_ID}");
-    let _ = DATADIR.set(args.datadir.clone());
+    paths::set_datadir(args.datadir.clone());
     if let Err(e) = std::fs::create_dir_all(&args.datadir) {
         eprintln!(
             "error: could not create datadir {}: {e}",
@@ -149,10 +122,10 @@ fn main() {
     .expect("failed to install signal handler");
 
     if args.clean {
-        chain::clean_regtest_state(&datadir(), &ipfs_home());
+        chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
     }
 
-    let btc_node = chain::ensure_chain_node(&datadir());
+    let btc_node = chain::ensure_chain_node(&paths::datadir());
     let _wallet_ok = chain::start_wallet_sidecar(&btc_node.chain);
     chain::start_tx_spam(args.tx_spam, &btc_node.chain);
     if args.gui {
@@ -160,7 +133,7 @@ fn main() {
     }
 
     let ipfs_pool = std::env::var("IPFS_POOL").as_deref() != Ok("0");
-    let _ = std::fs::create_dir_all(ipfs_home());
+    let _ = std::fs::create_dir_all(paths::ipfs_home());
     let mut skip: Vec<String> = Vec::new();
     let mut locks: Vec<String> = Vec::new();
     // Pubsub subscription handles — dropping one unsubscribes, so they are
@@ -173,26 +146,26 @@ fn main() {
             eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
             std::process::exit(1);
         }
-        ipfs_node::reap_orphans(&ipfs_home());
-        sidecars::start_ipfs_log_drain(&ipfs_home());
+        ipfs_node::reap_orphans(&paths::ipfs_home());
+        sidecars::start_ipfs_log_drain(&paths::ipfs_home());
         let Some(node) = ipfs_node::claim_and_start(
                 NodeKind::Miner,
                 &mut skip,
                 &mut locks,
                 args.public,
-                &ipfs_home(),
+                &paths::ipfs_home(),
             ) else {
             eprintln!("error: no free miner indices");
             std::process::exit(1);
         };
         let _ = std::fs::remove_file(
-            ipfs_home().join(format!("{}.nonce", node.name)),
+            paths::ipfs_home().join(format!("{}.nonce", node.name)),
         );
         let _ = std::fs::remove_file(
-            ipfs_home().join(format!("{}.shares", node.name)),
+            paths::ipfs_home().join(format!("{}.shares", node.name)),
         );
         // This node's reward-account wallet for the coinbase split.
-        chain::ensure_reward_accounts(&[node.name.clone()], args.gui, &ipfs_home());
+        chain::ensure_reward_accounts(&[node.name.clone()], args.gui, &paths::ipfs_home());
 
         let target =
             match swarm::resolve_target(node.api, args.connect.as_deref().unwrap()) {
@@ -209,15 +182,15 @@ fn main() {
             println!("connected via {target}");
         }
         sidecars::subscribe_pool_topics(&node.handle, &mut subs);
-        sidecars::start_time_sync(&node, &ipfs_home());
+        sidecars::start_time_sync(&node, &paths::ipfs_home());
         // This miner measures its hash rate for the mesh's pools.
-        sidecars::start_hashrate(&node, &ipfs_home(), DEBUG_QUORUM.load(Ordering::Relaxed));
+        sidecars::start_hashrate(&node, &paths::ipfs_home(), paths::debug_quorum());
         sidecars::heartbeat(
                 node.name.clone(),
                 node.handle.clone(),
                 node.peer.clone(),
                 btc_node.chain.clone(),
-                ipfs_home(),
+                paths::ipfs_home(),
             );
         if args.public {
             sidecars::start_discovery_sidecar(node.api, node.handle.clone());
@@ -252,7 +225,7 @@ fn main() {
             gaps_toml.as_deref(),
             args.cpu_percent,
             delay_ms.as_deref(),
-            &ipfs_home(),
+            &paths::ipfs_home(),
         );
         return;
     }
@@ -263,15 +236,15 @@ fn main() {
     let mut miner_nodes: Vec<MeshNode> = Vec::new();
 
     if ipfs_pool {
-        ipfs_node::reap_orphans(&ipfs_home());
-        sidecars::start_ipfs_log_drain(&ipfs_home());
+        ipfs_node::reap_orphans(&paths::ipfs_home());
+        sidecars::start_ipfs_log_drain(&paths::ipfs_home());
         for _ in 0..pools {
             let Some(node) = ipfs_node::claim_and_start(
                     NodeKind::Pool,
                     &mut skip,
                     &mut locks,
                     args.public,
-                    &ipfs_home(),
+                    &paths::ipfs_home(),
                 ) else {
                 eprintln!("error: could not start a pool node");
                 std::process::exit(1);
@@ -285,16 +258,16 @@ fn main() {
                     &mut skip,
                     &mut locks,
                     args.public,
-                    &ipfs_home(),
+                    &paths::ipfs_home(),
                 ) else {
                 eprintln!("error: could not start a miner node");
                 std::process::exit(1);
             };
             let _ = std::fs::remove_file(
-                ipfs_home().join(format!("{}.nonce", node.name)),
+                paths::ipfs_home().join(format!("{}.nonce", node.name)),
             );
             let _ = std::fs::remove_file(
-                ipfs_home().join(format!("{}.shares", node.name)),
+                paths::ipfs_home().join(format!("{}.shares", node.name)),
             );
             miner_nodes.push(node);
         }
@@ -302,7 +275,7 @@ fn main() {
         chain::ensure_reward_accounts(
             &miner_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
             args.gui,
-            &ipfs_home(),
+            &paths::ipfs_home(),
         );
 
         // Full-mesh connect within the new cluster.
@@ -345,16 +318,16 @@ fn main() {
             sidecars::subscribe_pool_topics(&n.handle, &mut subs);
         }
         for n in &all {
-            sidecars::start_time_sync(n, &ipfs_home());
+            sidecars::start_time_sync(n, &paths::ipfs_home());
             // Pool-verified hash rate: miners measure in BFT-timed windows;
             // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
-            sidecars::start_hashrate(n, &ipfs_home(), DEBUG_QUORUM.load(Ordering::Relaxed));
+            sidecars::start_hashrate(n, &paths::ipfs_home(), paths::debug_quorum());
             sidecars::heartbeat(
                     n.name.clone(),
                     n.handle.clone(),
                     n.peer.clone(),
                     btc_node.chain.clone(),
-                    ipfs_home(),
+                    paths::ipfs_home(),
                 );
             if args.public {
                 sidecars::start_discovery_sidecar(n.api, n.handle.clone());
@@ -364,8 +337,8 @@ fn main() {
         // become the miner weights in the pool server's coinbase.
         chain::start_reward_split(
             nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
-            ipfs_home(),
-            DEBUG_QUORUM.load(Ordering::Relaxed),
+            paths::ipfs_home(),
+            paths::debug_quorum(),
         );
         sidecars::start_mempool_feed(nodes[0].handle.clone(), btc);
         sidecars::start_template_feed(nodes[0].handle.clone(), btc);
@@ -382,7 +355,7 @@ fn main() {
             &all.into_iter().cloned().collect::<Vec<_>>(),
             branch_target.as_deref(),
             args.dashboard,
-            &ipfs_home(),
+            &paths::ipfs_home(),
             DASHBOARD_PORT,
         );
     }
@@ -405,11 +378,11 @@ fn main() {
     let _pool = pool_server::start_pool_server(
             None,
             first_pool_api,
-            &ipfs_home(),
-            DEBUG_QUORUM.load(Ordering::Relaxed),
+            &paths::ipfs_home(),
+            paths::debug_quorum(),
         )
         .expect("gnostr-pool-server failed to start");
-    pool_server::start_mining_status(ipfs_home());
+    pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
 
     if miner_nodes.is_empty() {
@@ -454,7 +427,7 @@ fn main() {
                 gaps_owned.as_deref(),
                 cpu_percent,
                 delay.as_deref(),
-                &ipfs_home(),
+                &paths::ipfs_home(),
             );
         });
     }
