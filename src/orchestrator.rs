@@ -12,6 +12,7 @@ use crate::cpu_miner;
 use crate::dashboard;
 use crate::ipfs_node::{self, MeshNode, NodeKind};
 use crate::paths;
+use crate::pool_server;
 use crate::sidecars;
 use crate::swarm;
 use crate::PubSubSubscription;
@@ -263,4 +264,83 @@ pub fn cluster_mesh(
     );
 
     (nodes, miner_nodes)
+}
+
+/// Start the mining stack after the mesh is up: the SV2 pool server (which
+/// holds all work back until the quorum is verified), the user-facing
+/// mining-status heartbeat, Template Provider peering, then one CPU miner
+/// per miner node with its nonce partition.
+///
+/// The coinbase is the pool-verified split — there is no fallback payout
+/// wallet and no unverified mining (docs/DECENTRALIZED_MINING_STRATEGY.md).
+///
+/// Returns immediately when `miner_nodes` is empty (IPFS disabled): the
+/// pool keeps running and the caller parks. Otherwise the spawned miner
+/// threads own the rest of the run and this returns once they are started.
+pub fn start_mining_stack(
+    args: &Args,
+    btc_node: &BtcNode,
+    nodes: &[MeshNode],
+    miner_nodes: &[MeshNode],
+    gaps_toml: Option<&str>,
+    delay_ms: Option<&str>,
+) {
+    println!(
+        "coinbase: pool-verified split; mining holds until the quorum is verified"
+    );
+    let first_pool_api = nodes.first().map(|n| n.api);
+    let _pool = pool_server::start_pool_server(
+            None,
+            first_pool_api,
+            &paths::ipfs_home(),
+            paths::debug_quorum(),
+        )
+        .expect("gnostr-pool-server failed to start");
+    pool_server::start_mining_status(paths::ipfs_home());
+    pool_server::peer_tp_bitcoind(btc_node.p2p_port);
+
+    if miner_nodes.is_empty() {
+        eprintln!(
+            "no miner node (IPFS disabled); pool is running, Ctrl-C to stop."
+        );
+        return;
+    }
+    // One CPU miner per miner node, each with its own nonce partition
+    // (nonce-partition rule): without --mixed, position j hashes
+    // start = nonce_start + j with stride N over the full (or --gaps) space;
+    // with --mixed, even positions run the full range as a class (stride =
+    // class size) and odd positions run the gap ranges with theirs.
+    let n = miner_nodes.len() as u32;
+    let base = args.nonce_start.unwrap_or(0);
+    println!("Pool is live. Starting {n} miner(s) (Ctrl-C to stop)...");
+    let mut j: u32 = 0;
+    for miner in miner_nodes {
+        let (start, stride, gaps) = if args.mixed {
+            if j % 2 == 0 {
+                (base + j / 2, (n + 1) / 2, None)
+            } else {
+                (base + j / 2, n / 2, gaps_toml)
+            }
+        } else {
+            (base + j, n, gaps_toml)
+        };
+        j += 1;
+        let name = miner.name.clone();
+        let api = miner.api;
+        let gaps_owned = gaps.map(String::from);
+        let delay = delay_ms.map(String::from);
+        let cpu_percent = args.cpu_percent;
+        std::thread::spawn(move || {
+            cpu_miner::start_cpu_miner(
+                &name,
+                api,
+                start,
+                stride,
+                gaps_owned.as_deref(),
+                cpu_percent,
+                delay.as_deref(),
+                &paths::ipfs_home(),
+            );
+        });
+    }
 }

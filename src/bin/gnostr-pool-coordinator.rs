@@ -26,10 +26,8 @@ use gnostr_pool_ffi::cli::{self, Args};
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, tracked};
 use gnostr_pool_ffi::chain;
-use gnostr_pool_ffi::cpu_miner;
 use gnostr_pool_ffi::orchestrator;
 use gnostr_pool_ffi::paths;
-use gnostr_pool_ffi::pool_server;
 use gnostr_pool_ffi::util;
 use std::time::Duration;
 
@@ -157,70 +155,14 @@ fn main() {
         }
     }
 
-    // The coinbase is the pool-verified split, and the pool holds back all
-    // work until the mining quorum is verified (docs/
-    // DECENTRALIZED_MINING_STRATEGY.md) — there is no fallback payout
-    // wallet and no unverified mining.
-    println!(
-        "coinbase: pool-verified split; mining holds until the quorum is verified"
+    orchestrator::start_mining_stack(
+        &args,
+        &btc_node,
+        &nodes,
+        &miner_nodes,
+        gaps_toml.as_deref(),
+        delay_ms.as_deref(),
     );
-    let first_pool_api = nodes.first().map(|n| n.api);
-    let _pool = pool_server::start_pool_server(
-            None,
-            first_pool_api,
-            &paths::ipfs_home(),
-            paths::debug_quorum(),
-        )
-        .expect("gnostr-pool-server failed to start");
-    pool_server::start_mining_status(paths::ipfs_home());
-    pool_server::peer_tp_bitcoind(btc_node.p2p_port);
-
-    if miner_nodes.is_empty() {
-        eprintln!(
-            "no miner node (IPFS disabled); pool is running, Ctrl-C to stop."
-        );
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
-        }
-    }
-    // One CPU miner per miner node, each with its own nonce partition
-    // (nonce-partition rule): without --mixed, position j hashes
-    // start = nonce_start + j with stride N over the full (or --gaps) space;
-    // with --mixed, even positions run the full range as a class (stride =
-    // class size) and odd positions run the gap ranges with theirs.
-    let n = miner_nodes.len() as u32;
-    let base = args.nonce_start.unwrap_or(0);
-    println!("Pool is live. Starting {n} miner(s) (Ctrl-C to stop)...");
-    let mut j: u32 = 0;
-    for miner in &miner_nodes {
-        let (start, stride, gaps) = if args.mixed {
-            if j % 2 == 0 {
-                (base + j / 2, (n + 1) / 2, None)
-            } else {
-                (base + j / 2, n / 2, gaps_toml.as_deref())
-            }
-        } else {
-            (base + j, n, gaps_toml.as_deref())
-        };
-        j += 1;
-        let name = miner.name.clone();
-        let api = miner.api;
-        let gaps_owned = gaps.map(String::from);
-        let delay = delay_ms.clone();
-        let cpu_percent = args.cpu_percent;
-        std::thread::spawn(move || {
-            cpu_miner::start_cpu_miner(
-                &name,
-                api,
-                start,
-                stride,
-                gaps_owned.as_deref(),
-                cpu_percent,
-                delay.as_deref(),
-                &paths::ipfs_home(),
-            );
-        });
-    }
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }
