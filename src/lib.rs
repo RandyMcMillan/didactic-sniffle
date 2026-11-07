@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod hashrate;
 pub mod ipfs_node;
 pub mod kubo_api;
+pub mod orchestrator;
 pub mod paths;
 pub mod pool_server;
 pub mod pubsub;

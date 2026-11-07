@@ -29,6 +29,7 @@ use gnostr_pool_ffi::dashboard;
 use gnostr_pool_ffi::ipfs_node::{self, MeshNode, NodeKind};
 use gnostr_pool_ffi::chain::{self, btc};
 use gnostr_pool_ffi::cpu_miner;
+use gnostr_pool_ffi::orchestrator;
 use gnostr_pool_ffi::paths;
 use gnostr_pool_ffi::pool_server;
 use gnostr_pool_ffi::sidecars;
@@ -142,91 +143,7 @@ fn main() {
 
     // --- --connect-only mode ------------------------------------------------
     if args.connect.is_some() && args.pools.is_none() {
-        if !ipfs_pool {
-            eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
-            std::process::exit(1);
-        }
-        ipfs_node::reap_orphans(&paths::ipfs_home());
-        sidecars::start_ipfs_log_drain(&paths::ipfs_home());
-        let Some(node) = ipfs_node::claim_and_start(
-                NodeKind::Miner,
-                &mut skip,
-                &mut locks,
-                args.public,
-                &paths::ipfs_home(),
-            ) else {
-            eprintln!("error: no free miner indices");
-            std::process::exit(1);
-        };
-        let _ = std::fs::remove_file(
-            paths::ipfs_home().join(format!("{}.nonce", node.name)),
-        );
-        let _ = std::fs::remove_file(
-            paths::ipfs_home().join(format!("{}.shares", node.name)),
-        );
-        // This node's reward-account wallet for the coinbase split.
-        chain::ensure_reward_accounts(&[node.name.clone()], args.gui, &paths::ipfs_home());
-
-        let target =
-            match swarm::resolve_target(node.api, args.connect.as_deref().unwrap()) {
-                Some(t) => t,
-                None => {
-                    eprintln!(
-                        "error: could not reach peer {}",
-                        args.connect.as_deref().unwrap()
-                    );
-                    std::process::exit(1);
-                }
-            };
-        if swarm::connect_node(node.api, &target) {
-            println!("connected via {target}");
-        }
-        sidecars::subscribe_pool_topics(&node.handle, &mut subs);
-        sidecars::start_time_sync(&node, &paths::ipfs_home());
-        // This miner measures its hash rate for the mesh's pools.
-        sidecars::start_hashrate(&node, &paths::ipfs_home(), paths::debug_quorum());
-        sidecars::heartbeat(
-                node.name.clone(),
-                node.handle.clone(),
-                node.peer.clone(),
-                btc_node.chain.clone(),
-                paths::ipfs_home(),
-            );
-        if args.public {
-            sidecars::start_discovery_sidecar(node.api, node.handle.clone());
-        }
-        sidecars::start_mempool_feed(node.handle.clone(), btc);
-        sidecars::start_template_feed(node.handle.clone(), btc);
-
-        println!("{} up: peer {}", node.name, node.peer);
-        println!(
-            "  swarm /ip4/127.0.0.1/tcp/{}  api http://127.0.0.1:{}",
-            node.swarm, node.api
-        );
-        println!("  joined mesh via the given peer only; Ctrl-C to stop.");
-
-        if args.no_mine {
-            println!("  --no-mine: mesh node only.");
-            loop {
-                std::thread::sleep(Duration::from_secs(3600));
-            }
-        }
-
-        // This node's claimed index is its nonce partition (start = index-1,
-        // stride = --miners); --nonce-start overrides the start.
-        let idx: u32 = node.name["miner-".len()..].parse().unwrap_or(1);
-        let nonce_start = args.nonce_start.unwrap_or(idx - 1);
-        println!("Pool is live. Starting miner (Ctrl-C to stop)...");
-        cpu_miner::start_cpu_miner(
-            &node.name,
-            node.api,
-            nonce_start,
-            args.miners,
-            gaps_toml.as_deref(),
-            args.cpu_percent,
-            delay_ms.as_deref(),
-            &paths::ipfs_home(),
-        );
+        orchestrator::connect_only(&args, &btc_node, gaps_toml.as_deref(), delay_ms.as_deref(), &mut subs);
         return;
     }
 
