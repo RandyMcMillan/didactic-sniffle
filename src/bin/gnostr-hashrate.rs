@@ -19,6 +19,7 @@
 //! trusted the miner's embedded timestamp, which a miner could backdate).
 
 use clap::Parser;
+use gnostr_pool_ffi::topics::{decode_base64url, encode_topic};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
@@ -91,54 +92,6 @@ struct Args {
     /// Reject windows longer than this.
     #[arg(long, default_value_t = 600.0)]
     max_window_len: f64,
-}
-
-/// base64url-encode without padding + multibase "u" prefix (kubo pubsub
-/// topic form).
-fn encode_topic(t: &str) -> String {
-    const TBL: &[u8] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::from("u");
-    for chunk in t.as_bytes().chunks(3) {
-        let n = chunk.iter().fold(0u32, |acc, &c| (acc << 8) | c as u32)
-            << (8 * (3 - chunk.len()));
-        let chars = match chunk.len() {
-            3 => 4,
-            2 => 3,
-            _ => 2,
-        };
-        for i in 0..chars {
-            out.push(TBL[((n >> (18 - 6 * i)) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
-/// Decode a multibase base64url ("u"-prefixed, unpadded) string.
-fn decode_base64url(s: &str) -> Option<Vec<u8>> {
-    let s = s.strip_prefix('u').unwrap_or(s);
-    let val = |c: u8| -> Option<u32> {
-        match c {
-            b'A'..=b'Z' => Some((c - b'A') as u32),
-            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
-            b'-' => Some(62),
-            b'_' => Some(63),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let mut acc = 0u32;
-    let mut bits = 0u32;
-    for &c in s.as_bytes() {
-        acc = (acc << 6) | val(c)?;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
 }
 
 /// Spawn a streaming HTTP pubsub subscription on `topic` and feed decoded

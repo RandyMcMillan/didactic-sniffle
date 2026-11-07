@@ -1,4 +1,5 @@
 pub mod bft_time;
+pub mod topics;
 
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;
