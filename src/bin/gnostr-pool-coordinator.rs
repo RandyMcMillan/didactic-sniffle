@@ -28,7 +28,6 @@ use gnostr_pool_ffi::child_reaper::{kill_all, tracked};
 use gnostr_pool_ffi::chain;
 use gnostr_pool_ffi::orchestrator;
 use gnostr_pool_ffi::paths;
-use gnostr_pool_ffi::util;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -69,44 +68,7 @@ fn main() {
         );
         std::process::exit(1);
     }
-    if args.miners < 1 {
-        eprintln!("--miners must be a positive integer");
-        std::process::exit(1);
-    }
-    if let Some(ns) = args.nonce_start {
-        if ns == u32::MAX {
-            // allowed; the u32 range check is clap's, this keeps the boundary
-        }
-        let _ = ns;
-    }
-    // --mixed (cluster mode) splits the run's miners into two classes: even
-    // positions hash the full 32-bit nonce range, odd positions hash only the
-    // --gaps ranges (defaulting to the 'example' preset when --gaps is absent).
-    if args.mixed && args.miners < 2 {
-        eprintln!("--mixed requires --miners 2 or more");
-        std::process::exit(1);
-    }
-    let gaps_spec = match (args.gaps.as_deref(), args.mixed) {
-        (Some(g), _) => Some(g),
-        (None, true) => Some("example"),
-        (None, false) => None,
-    };
-    let gaps_toml = match gaps_spec.map(util::gaps_to_toml) {
-        Some(Ok(g)) => Some(g),
-        Some(Err(e)) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-        None => None,
-    };
-    let delay_ms = match args.delay.as_deref().map(util::delay_to_ms) {
-        Some(Ok(d)) => Some(d),
-        Some(Err(e)) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-        None => None,
-    };
+    let (gaps_toml, delay_ms) = cli::validate_and_derive(&args);
 
     // Kill everything we spawned on Ctrl-C / SIGTERM.
     ctrlc::set_handler(move || {

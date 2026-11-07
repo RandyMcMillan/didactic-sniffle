@@ -176,3 +176,44 @@ pub fn init_logging(level: log::LevelFilter) {
     let _ = log::set_logger(&LOGGER);
     log::set_max_level(level);
 }
+
+/// Validate cross-flag constraints and derive the miner's gap/delay specs.
+///
+/// Exits with a message on invalid input — that is the CLI contract, shared
+/// by both modes. Returns `(gaps_toml, delay_ms)`, the parsed forms handed
+/// to the mining stack (None when the flag was not given).
+pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
+    if args.miners < 1 {
+        eprintln!("--miners must be a positive integer");
+        std::process::exit(1);
+    }
+    if args.mixed && args.miners < 2 {
+        eprintln!("--mixed requires --miners 2 or more");
+        std::process::exit(1);
+    }
+    // --mixed (cluster mode) splits the run's miners into two classes: even
+    // positions hash the full 32-bit nonce range, odd positions hash only
+    // the --gaps ranges (defaulting to the 'example' preset when absent).
+    let gaps_spec = match (args.gaps.as_deref(), args.mixed) {
+        (Some(g), _) => Some(g),
+        (None, true) => Some("example"),
+        (None, false) => None,
+    };
+    let gaps_toml = match gaps_spec.map(crate::util::gaps_to_toml) {
+        Some(Ok(g)) => Some(g),
+        Some(Err(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        None => None,
+    };
+    let delay_ms = match args.delay.as_deref().map(crate::util::delay_to_ms) {
+        Some(Ok(d)) => Some(d),
+        Some(Err(e)) => {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }
+        None => None,
+    };
+    (gaps_toml, delay_ms)
+}
