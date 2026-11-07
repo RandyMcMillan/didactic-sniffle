@@ -1,13 +1,17 @@
-//! Demo orchestration: the coordinator's per-mode boot sequences.
+//! Demo orchestration: the coordinator's per-mode boot sequences plus the
+//! composition root.
 //!
-//! Extracted from `gnostr-pool-coordinator`. `connect_only` boots a single
-//! miner node that joins a running mesh through the given peer; `cluster`
-//! (added in the next move) boots the full pool + miner mesh. The bin stays
-//! the composition root: it parses Args, sets up global state, and dispatches
-//! here.
+//! Extracted from `gnostr-pool-coordinator`. `run()` is the whole demo: it
+//! parses Args, sets globals, installs the child reaper, boots the chain,
+//! then dispatches — `connect_only` boots a single miner node that joins a
+//! running mesh through the given peer, and `cluster_mesh` + the mining
+//! stack boot the full pool + miner mesh. The binary itself is a one-line
+//! call into [`run`].
 
 use crate::chain::{self, btc, BtcNode};
 use crate::cli::Args;
+use crate::child_reaper;
+use crate::cli;
 use crate::cpu_miner;
 use crate::dashboard;
 use crate::ipfs_node::{self, MeshNode, NodeKind};
@@ -16,6 +20,7 @@ use crate::pool_server;
 use crate::sidecars;
 use crate::swarm;
 use crate::PubSubSubscription;
+use clap::Parser;
 
 /// Boot one miner node and join a running mesh through the given peer.
 ///
@@ -342,5 +347,105 @@ pub fn start_mining_stack(
                 &paths::ipfs_home(),
             );
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Composition root
+// ---------------------------------------------------------------------------
+
+/// Build identity, stamped by build.rs: `name version (short-hash)`. The hash
+/// is "unknown" outside a git checkout. Reported in debug logging so test and
+/// debug captures are attributable to the exact commit that produced them.
+pub const BUILD_ID: &str = concat!(
+    env!("CARGO_PKG_NAME"),
+    " ",
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("BUILD_GIT_HASH"),
+    ")"
+);
+
+/// The pool dashboard's loopback port.
+pub const DASHBOARD_PORT: u16 = 8199;
+
+/// The demo run, end to end: parse args, set globals, install the reaper,
+/// boot the chain, then dispatch — connect-only mode, or cluster mode
+/// (mesh + mining stack). Parks forever; Ctrl-C reaps all children.
+pub fn run() {
+    let args = Args::parse();
+    paths::set_debug_quorum(args.debug_quorum);
+    if args.debug_quorum {
+        println!("debug-quorum: tiny windows (4s), share target 16 bits, 2s aggregator");
+    }
+    cli::init_logging(args.logging);
+    log::debug!("build: {BUILD_ID}");
+    paths::set_datadir(args.datadir.clone());
+    if let Err(e) = std::fs::create_dir_all(&args.datadir) {
+        eprintln!(
+            "error: could not create datadir {}: {e}",
+            args.datadir.display()
+        );
+        std::process::exit(1);
+    }
+    let (gaps_toml, delay_ms) = cli::validate_and_derive(&args);
+
+    // Kill everything we spawned on Ctrl-C / SIGTERM.
+    ctrlc::set_handler(move || {
+        let pids = child_reaper::tracked();
+        child_reaper::kill_all(&pids);
+        std::process::exit(130);
+    })
+    .expect("failed to install signal handler");
+
+    if args.clean {
+        chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
+    }
+
+    let btc_node = chain::ensure_chain_node(&paths::datadir());
+    let _wallet_ok = chain::start_wallet_sidecar(&btc_node.chain);
+    chain::start_tx_spam(args.tx_spam, &btc_node.chain);
+    if args.gui {
+        chain::start_gui();
+    }
+
+    let _ = std::fs::create_dir_all(paths::ipfs_home());
+    // Pubsub subscription handles — dropping one unsubscribes, so they are
+    // held here for the whole run.
+    let mut subs: Vec<crate::PubSubSubscription> = Vec::new();
+
+    // --- --connect-only mode ------------------------------------------------
+    if args.connect.is_some() && args.pools.is_none() {
+        connect_only(&args, &btc_node, gaps_toml.as_deref(), delay_ms.as_deref(), &mut subs);
+        return;
+    }
+
+    // --- cluster mode -------------------------------------------------------
+    let pools = args.pools.unwrap_or(1);
+    let (nodes, miner_nodes) = cluster_mesh(
+        &args,
+        &btc_node,
+        pools,
+        DASHBOARD_PORT,
+        &mut subs,
+    );
+
+    if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {
+        println!("IPFS_MESH_ONLY=1: mesh running, mining stack not started. Ctrl-C to stop.");
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(3600));
+        }
+    }
+
+    start_mining_stack(
+        &args,
+        &btc_node,
+        &nodes,
+        &miner_nodes,
+        gaps_toml.as_deref(),
+        delay_ms.as_deref(),
+    );
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(3600));
     }
 }
