@@ -187,3 +187,99 @@ fn heal_agent_suffix(repo: &Path) {
         let _ = std::fs::write(cfg_path, out);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Dashboard cluster launcher (extracted from gnostr-pool-coordinator)
+// ---------------------------------------------------------------------------
+
+use crate::child_reaper::track;
+use crate::ipfs_node::{self, MeshNode};
+use crate::{kubo_api, swarm, util};
+use std::process::{Command, Stdio};
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Spawn the `gnostr-pool-dashboard` example binary as a tracked child and
+/// dial it into the cluster mesh. No-op unless `enabled` and the dashboard
+/// env kill-switch (`GNOSTR_POOL_DASHBOARD=0`) is unset; when a dashboard is
+/// already listening on `port`, the cluster nodes are still dialed into it.
+pub fn start(
+    cluster: &[MeshNode],
+    branch_target: Option<&str>,
+    enabled: bool,
+    home: &Path,
+    port: u16,
+) {
+    if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0")
+    {
+        return;
+    }
+    if kubo_api::post(port, "/id").is_some() {
+        println!(
+            "Pool dashboard already running: http://127.0.0.1:{port}/dashboard/"
+        );
+        // Still join this cluster to the dashboard node, or the new nodes
+        // never show up on the mesh graph.
+        for n in cluster {
+            swarm::connect_node(
+                port,
+                &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
+            );
+        }
+        return;
+    }
+    let _ = Command::new("cargo")
+        .args(["build", "--bin", "gnostr-pool-dashboard"])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let bin = util::target_dir(root()).join("debug/gnostr-pool-dashboard");
+    if !bin.exists() {
+        eprintln!("warning: dashboard binary not built; skipping dashboard.");
+        return;
+    }
+    let repo = home.join("dashboard");
+    // Existing dashboard repos predate the suffix baked into the example's
+    // init config; set it here when present.
+    if repo.join("config").exists() {
+        ipfs_node::patch_config(
+            &repo,
+            vec![(vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into())],
+        );
+    }
+    let logf = std::fs::File::create(home.join("dashboard.log")).unwrap();
+    match Command::new(bin)
+        .env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
+        .env("GNOSTR_POOL_DASHBOARD_PORT", port.to_string())
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            let dpid = track(&child);
+            let _ = std::fs::write(
+                home.join("dashboard.pid"),
+                format!("{dpid}\n{}", std::process::id()),
+            );
+            if ipfs_node::ipfs_node_wait(port) {
+                for n in cluster {
+                    swarm::connect_node(
+                        port,
+                        &format!(
+                            "/ip4/127.0.0.1/tcp/{}/p2p/{}",
+                            n.swarm, n.peer
+                        ),
+                    );
+                }
+                if let Some(t) = branch_target {
+                    swarm::connect_node(port, t);
+                }
+            }
+            println!("Pool dashboard: http://127.0.0.1:{port}/dashboard/");
+        }
+        Err(e) => eprintln!("warning: could not start dashboard: {e}"),
+    }
+}

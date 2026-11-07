@@ -1,10 +1,12 @@
 pub mod bft_time;
 pub mod chain;
+pub mod cpu_miner;
 pub mod child_reaper;
 pub mod dashboard;
 pub mod hashrate;
 pub mod ipfs_node;
 pub mod kubo_api;
+pub mod pool_server;
 pub mod pubsub;
 pub mod sidecars;
 pub mod swarm;

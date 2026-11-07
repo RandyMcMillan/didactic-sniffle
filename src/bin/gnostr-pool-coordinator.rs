@@ -23,14 +23,16 @@
 
 use clap::Parser;
 use gnostr_pool_ffi as ipfs;
-use gnostr_pool_ffi::child_reaper::{kill_all, pid_alive, track, tracked};
+use gnostr_pool_ffi::child_reaper::{kill_all, tracked};
+use gnostr_pool_ffi::dashboard;
 use gnostr_pool_ffi::ipfs_node::{self, MeshNode, NodeKind};
 use gnostr_pool_ffi::chain::{self, btc};
+use gnostr_pool_ffi::cpu_miner;
+use gnostr_pool_ffi::pool_server;
 use gnostr_pool_ffi::sidecars;
 use gnostr_pool_ffi::swarm;
-use gnostr_pool_ffi::{kubo_api, util};
+use gnostr_pool_ffi::util;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -265,481 +267,6 @@ fn ipfs_home() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// pleblottery pool server + TP peering
-// ---------------------------------------------------------------------------
-
-/// Launch pool_server (built first, then exec'ed directly so we track the
-/// real process), paying rewards to payout_addr when given. Blocks until the
-/// pool accepts sv2 connections.
-/// User-facing heartbeat: the run goes quiet after the boot logs while the
-/// pool holds for the quorum and then mines. Print one line every 10s so
-/// the terminal shows what is happening: awaiting verification, or mining
-/// at some height with the verified split live. The tip hash is included
-/// so the height is provably live (a new block changes both).
-fn start_mining_status() {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(10));
-        let height = btc(&["getblockcount"]).unwrap_or_default();
-        let tip = btc(&["getbestblockhash"])
-            .map(|h| h.chars().take(8).collect::<String>())
-            .unwrap_or_default();
-        if std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home())).is_ok() {
-            println!(
-                "mining: height {height} (tip {tip}…), verified split live — coinbase pays miner-1..miner-N"
-            );
-        } else {
-            println!(
-                "awaiting quorum: height {height} (tip {tip}…) — pool holds, no mining until verified"
-            );
-        }
-    });
-}
-
-fn start_pool_server(
-    payout_addr: Option<&str>,
-    first_pool_api: Option<u16>,
-) -> Result<Child, String> {
-    let pool_conf = root().join("pleblottery/config.toml");
-    let mut envs: Vec<(String, String)> = Vec::new();
-    if let Some(api) = first_pool_api {
-        envs.push(("PLEBLOTTERY_IPFS_API".into(), format!("127.0.0.1:{api}")));
-    }
-    // Consensus-split coinbase: start_reward_split rewrites this file from
-    // the pools' verified hashrate-scores; the pool server re-reads it on
-    // every template, so the split follows new attestations without a
-    // restart. A missing file means the single configured payout address.
-    envs.push((
-        "PLEBLOTTERY_COINBASE_OUTPUTS".into(),
-        chain::coinbase_outputs_path(&ipfs_home()).to_string_lossy().into_owned(),
-    ));
-    if DEBUG_QUORUM.load(Ordering::Relaxed) {
-        // Debug quorum: the pool picks the split up on the next template
-        // from the Template Provider; a 2s TP template interval makes
-        // mining start the moment the first split is written.
-        envs.push(("PLEBLOTTERY_SV2_INTERVAL".into(), "2".into()));
-    }
-    // Inject the payout address via a generated config copy so the committed
-    // config.toml stays untouched.
-    if let Some(addr) = payout_addr {
-        if let Ok(text) = std::fs::read_to_string(&pool_conf) {
-            let patched = text
-                .lines()
-                .map(|l| {
-                    if l.starts_with("coinbase_output_address") {
-                        format!("coinbase_output_address = \"{addr}\"")
-                    } else {
-                        l.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let gen = root().join("pleblottery").join(format!(
-                ".generated-pool-config.{}.toml",
-                std::process::id()
-            ));
-            if std::fs::write(&gen, patched).is_ok() {
-                envs.push((
-                    "PLEBLOTTERY_CONFIG".into(),
-                    gen.to_string_lossy().to_string(),
-                ));
-            }
-        }
-    }
-
-    // Build first, then exec the binary directly: with `cargo run` the
-    // tracked process is cargo, and killing it orphans the actual server.
-    // Capture the build output so a failed build says why, not just that.
-    let build = Command::new("cargo")
-        .args(["build", "--bin", "gnostr-pool-server"])
-        .current_dir(root().join("pleblottery"))
-        .output()
-        .map_err(|e| format!("could not run cargo build: {e}"))?;
-    if !build.status.success() {
-        return Err(format!(
-            "could not build gnostr-pool-server ({})\n{}",
-            build.status,
-            String::from_utf8_lossy(&build.stderr).trim()
-        ));
-    }
-    let bin = util::target_dir(&root().join("pleblottery"))
-        .join("debug/gnostr-pool-server");
-    let logf = std::fs::File::create(log_path()).map_err(|e| {
-        format!("could not create {}: {e}", log_path().display())
-    })?;
-    let mut cmd = Command::new(&bin);
-    cmd.current_dir(root().join("pleblottery"))
-        .stdout(
-            logf.try_clone()
-                .map_err(|e| format!("could not duplicate log file handle: {e}"))?,
-        )
-        .stderr(logf);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("could not spawn {}: {e}", bin.display()))?;
-    track(&child);
-
-    for _ in 0..300 {
-        if let Ok(log) = std::fs::read_to_string(log_path()) {
-            if log.contains("Downstream miners can connect") {
-                return Ok(child);
-            }
-        }
-        if !pid_alive(child.id()) {
-            return Err(format!(
-                "gnostr-pool-server exited before becoming ready; last log lines:\n{}",
-                pool_log_tail()
-            ));
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    Err(format!(
-        "timed out waiting for gnostr-pool-server; last log lines:\n{}",
-        pool_log_tail()
-    ))
-}
-
-/// Last non-empty lines of the pool server's log, for error messages.
-fn pool_log_tail() -> String {
-    std::fs::read_to_string(log_path())
-        .map(|log| {
-            log.lines()
-                .filter(|l| !l.trim().is_empty())
-                .rev()
-                .take(15)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_else(|e| format!("({}: {e})", log_path().display()))
-}
-
-/// Peer the Template Provider's bitcoind with the main node so blocks the
-/// pool finds land on the chain the miner wallet watches. The TP spawns its
-/// own bitcoind (datadir .bitcoin-<sv2port>, RPC sv2port+1) on a fresh chain;
-/// addnode right after boot syncs it onto the main chain.
-fn peer_tp_bitcoind(p2p_port: u16) {
-    let Ok(log) = std::fs::read_to_string(log_path()) else {
-        return;
-    };
-    let Some(pos) = log.find("Template Provider running at 127.0.0.1:") else {
-        return;
-    };
-    let rest = &log[pos + "Template Provider running at 127.0.0.1:".len()..];
-    let port_str: String =
-        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let Ok(sv2_port) = port_str.parse::<u16>() else {
-        return;
-    };
-    let tp_dir = root()
-        .join("pleblottery/template-provider")
-        .join(format!(".bitcoin-{sv2_port}"));
-    let tp_rpc = sv2_port + 1;
-    let cookie = tp_dir.join("regtest/.cookie");
-    for _ in 0..30 {
-        if cookie.exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if !cookie.exists() {
-        eprintln!("warning: could not peer TP bitcoind with the main node;");
-        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
-        return;
-    }
-    // The cookie file appears slightly before the RPC accepts calls; retry
-    // the peering instead of giving up on the first transient refusal.
-    let mut ok = false;
-    for _ in 0..30 {
-        ok = util::run(
-            "bitcoin-cli",
-            &[
-                &format!("-datadir={}", tp_dir.display()),
-                "-regtest",
-                &format!("-rpcport={tp_rpc}"),
-                "addnode",
-                &format!("127.0.0.1:{p2p_port}"),
-                "add",
-            ],
-        )
-        .is_some();
-        if ok {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if !ok {
-        eprintln!("warning: could not peer TP bitcoind with the main node;");
-        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
-        return;
-    }
-    println!("TP bitcoind peered with main node — pool blocks land on the main chain.");
-    // Wait until the TP has synced the main chain so the miner starts on the
-    // real tip instead of a stale private chain (best effort).
-    let target: u64 = btc(&["getblockcount"])
-        .and_then(|h| h.parse().ok())
-        .unwrap_or(0);
-    for _ in 0..60 {
-        let h: u64 = util::run(
-            "bitcoin-cli",
-            &[
-                &format!("-datadir={}", tp_dir.display()),
-                "-regtest",
-                &format!("-rpcport={tp_rpc}"),
-                "getblockcount",
-            ],
-        )
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-        if h >= target {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// CPU miner (foreground): nonce partition + optional gaps + share counting
-// ---------------------------------------------------------------------------
-
-/// Forward one miner output line; count "Submitting share" into the
-/// heartbeat sidecar file. Routine share accounting and block finds are
-/// per-second noise across five miners — the 10s heartbeat already shows
-/// the height climbing — so surface only errors and the unusual.
-fn count_line(line: &str, share_file: &Path, count: &mut u64) {
-    let routine = line.contains("Submitting share")
-        || line.contains("SubmitShares.Success")
-        || line.contains("share accounting updated")
-        || line.contains("Block found");
-    if !routine {
-        println!("{line}");
-    }
-    if line.contains("Submitting share") {
-        *count += 1;
-        let _ = std::fs::write(share_file, count.to_string());
-    }
-}
-
-/// Resolve the cpu miner binary once. Debug builds compile it in-process
-/// (no-op after the first call) and resolve it via `cargo metadata`, which
-/// honors CARGO_TARGET_DIR / target-dir overrides (e.g. the shared cargo
-/// cache) — the same way every other in-tree binary is resolved.
-/// Release builds do not shell out to the build tool: they resolve a
-/// system-installed `cpu_miner_sv2` on PATH.
-fn cpu_miner_binary() -> Option<PathBuf> {
-    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BIN.get_or_init(|| {
-        #[cfg(debug_assertions)]
-        {
-            let miner_dir = root().join("miner");
-            let _ = Command::new("cargo")
-                .args(["build", "-q", "--bin", "cpu_miner_sv2"])
-                .current_dir(&miner_dir)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            let bin = util::target_dir(&miner_dir).join("debug/cpu_miner_sv2");
-            return bin.exists().then_some(bin);
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            // Detect system-installed cpu_miner_sv2 via 'which' in release mode
-            let bin = match Command::new("which").arg("cpu_miner_sv2").output() {
-                Ok(output) if output.status.success() => {
-                    let path_str =
-                        String::from_utf8_lossy(&output.stdout).trim().to_string();
-                    PathBuf::from(path_str)
-                }
-                _ => PathBuf::from("cpu_miner_sv2"),
-            };
-            return bin.exists().then_some(bin);
-        }
-    })
-    .clone()
-}
-
-fn start_cpu_miner(
-    miner_name: &str,
-    miner_api: u16,
-    nonce_start: u32,
-    miners_total: u32,
-    gaps_toml: Option<&str>,
-    cpu_percent: u64,
-    delay_ms: Option<&str>,
-) {
-    let binary_path = match cpu_miner_binary() {
-        Some(p) => p,
-        None => {
-            eprintln!(
-                "warning: cpu_miner_sv2 not found; miner {miner_name} disabled."
-            );
-            return;
-        }
-    };
-
-    let miner_dir = root().join("miner");
-
-    let mut conf_path = miner_dir.join("config.toml");
-    let mut generated = None;
-    if let Some(gaps) = gaps_toml {
-        let gen = miner_dir.join(format!(
-            ".generated-config.{}-{miner_name}.toml",
-            std::process::id()
-        ));
-        if let Ok(text) = std::fs::read_to_string(&conf_path) {
-            if std::fs::write(&gen, format!("{text}\nnonce_gaps = {gaps}\n"))
-                .is_ok()
-            {
-                generated = Some(gen.clone());
-                conf_path = gen;
-            }
-        }
-    }
-    // Heartbeat sidecars: nonce partition (JSON fragment) + live share count.
-    let nonce_file = ipfs_home().join(format!("{miner_name}.nonce"));
-    let share_file = ipfs_home().join(format!("{miner_name}.shares"));
-    let _ = std::fs::write(
-        &nonce_file,
-        format!(
-            ",\"nonce\":{{\"start\":{nonce_start},\"stride\":{miners_total},\"gaps\":{}}}",
-            gaps_toml.unwrap_or("null")
-        ),
-    );
-    let _ = std::fs::write(&share_file, "0");
-    println!(
-        "CPU miner nonce partition: start {nonce_start} stride {miners_total}{}",
-        gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
-    );
-    let mut cmd = Command::new(&binary_path);
-    cmd.arg("-c")
-        .arg(&conf_path)
-        .current_dir(&miner_dir)
-        .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
-        .env("CPU_MINER__CPU_USAGE_PERCENT", cpu_percent.to_string())
-        .env("CPU_MINER__NONCE_START", nonce_start.to_string())
-        .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())
-        .env("CPU_MINER__IPFS_API", format!("127.0.0.1:{miner_api}"))
-        .env("CPU_MINER__MINER_ID", miner_name)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    if let Some(d) = delay_ms {
-        cmd.env("CPU_MINER__HASH_DELAY_MS", d);
-    }
-
-    let mut child = cmd.spawn().expect("failed to start cpu miner binary directly");
-    track(&child);
-
-    // Forward both streams; count submitted shares into the sidecar file.
-    let mut share_count = 0u64;
-    if let Some(stderr) = child.stderr.take() {
-        let sf = share_file.clone();
-        std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader};
-            let mut sc = 0u64;
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                count_line(&line, &sf, &mut sc);
-            }
-        });
-    }
-    if let Some(stdout) = child.stdout.take() {
-        use std::io::{BufRead, BufReader};
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            count_line(&line, &share_file, &mut share_count);
-        }
-    }
-    let _ = child.wait();
-    if let Some(gen) = generated {
-        let _ = std::fs::remove_file(gen);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Dashboard (gnostr-pool-dashboard example binary)
-// ---------------------------------------------------------------------------
-
-fn start_dashboard(
-    cluster: &[MeshNode],
-    branch_target: Option<&str>,
-    enabled: bool,
-) {
-    if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0") {
-        return;
-    }
-    if kubo_api::post(DASHBOARD_PORT, "/id").is_some() {
-        println!("Pool dashboard already running: http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
-        // Still join this cluster to the dashboard node, or the new nodes
-        // never show up on the mesh graph.
-        for n in cluster {
-            swarm::connect_node(
-                DASHBOARD_PORT,
-                &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
-            );
-        }
-        return;
-    }
-    let _ = Command::new("cargo")
-        .args(["build", "--bin", "gnostr-pool-dashboard"])
-        .current_dir(root())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let bin = util::target_dir(root()).join("debug/gnostr-pool-dashboard");
-    if !bin.exists() {
-        eprintln!("warning: dashboard binary not built; skipping dashboard.");
-        return;
-    }
-    let repo = ipfs_home().join("dashboard");
-    // Existing dashboard repos predate the suffix baked into the example's
-    // init config; set it here when present.
-    if repo.join("config").exists() {
-        ipfs_node::patch_config(
-                &repo,
-            vec![(vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into())],
-        );
-    }
-    let logf =
-        std::fs::File::create(ipfs_home().join("dashboard.log")).unwrap();
-    match Command::new(bin)
-        .env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
-        .env("GNOSTR_POOL_DASHBOARD_PORT", DASHBOARD_PORT.to_string())
-        .stdout(logf.try_clone().unwrap())
-        .stderr(logf)
-        .spawn()
-    {
-        Ok(child) => {
-            let dpid = track(&child);
-            let _ = std::fs::write(
-                ipfs_home().join("dashboard.pid"),
-                format!("{dpid}\n{}", std::process::id()),
-            );
-            if ipfs_node::ipfs_node_wait(DASHBOARD_PORT) {
-                for n in cluster {
-                    swarm::connect_node(
-                        DASHBOARD_PORT,
-                        &format!(
-                            "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-                            n.swarm, n.peer
-                        ),
-                    );
-                }
-                if let Some(t) = branch_target {
-                    swarm::connect_node(DASHBOARD_PORT, t);
-                }
-            }
-            println!(
-                "Pool dashboard: http://127.0.0.1:{DASHBOARD_PORT}/dashboard/"
-            );
-        }
-        Err(e) => eprintln!("warning: could not start dashboard: {e}"),
-    }
-}
-
-// ---------------------------------------------------------------------------
 // main
 // ---------------------------------------------------------------------------
 
@@ -902,7 +429,7 @@ fn main() {
         let idx: u32 = node.name["miner-".len()..].parse().unwrap_or(1);
         let nonce_start = args.nonce_start.unwrap_or(idx - 1);
         println!("Pool is live. Starting miner (Ctrl-C to stop)...");
-        start_cpu_miner(
+        cpu_miner::start_cpu_miner(
             &node.name,
             node.api,
             nonce_start,
@@ -910,6 +437,7 @@ fn main() {
             gaps_toml.as_deref(),
             args.cpu_percent,
             delay_ms.as_deref(),
+            &ipfs_home(),
         );
         return;
     }
@@ -1035,10 +563,12 @@ fn main() {
             );
         }
 
-        start_dashboard(
+        dashboard::start(
             &all.into_iter().cloned().collect::<Vec<_>>(),
             branch_target.as_deref(),
             args.dashboard,
+            &ipfs_home(),
+            DASHBOARD_PORT,
         );
     }
 
@@ -1057,10 +587,15 @@ fn main() {
         "coinbase: pool-verified split; mining holds until the quorum is verified"
     );
     let first_pool_api = nodes.first().map(|n| n.api);
-    let _pool = start_pool_server(None, first_pool_api)
+    let _pool = pool_server::start_pool_server(
+            None,
+            first_pool_api,
+            &ipfs_home(),
+            DEBUG_QUORUM.load(Ordering::Relaxed),
+        )
         .expect("gnostr-pool-server failed to start");
-    start_mining_status();
-    peer_tp_bitcoind(btc_node.p2p_port);
+    pool_server::start_mining_status(ipfs_home());
+    pool_server::peer_tp_bitcoind(btc_node.p2p_port);
 
     if miner_nodes.is_empty() {
         eprintln!(
@@ -1096,7 +631,7 @@ fn main() {
         let delay = delay_ms.clone();
         let cpu_percent = args.cpu_percent;
         std::thread::spawn(move || {
-            start_cpu_miner(
+            cpu_miner::start_cpu_miner(
                 &name,
                 api,
                 start,
@@ -1104,6 +639,7 @@ fn main() {
                 gaps_owned.as_deref(),
                 cpu_percent,
                 delay.as_deref(),
+                &ipfs_home(),
             );
         });
     }
