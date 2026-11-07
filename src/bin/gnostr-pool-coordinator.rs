@@ -1783,14 +1783,32 @@ fn start_template_feed(node: Arc<ipfs::Node>) {
 /// the control topic, runs the Marzullo/BFT consensus, and writes the clock
 /// state to `$IPFS_HOME/<name>.clock` for the heartbeat to embed.
 fn start_time_sync(node: &MeshNode) {
-    // Build once (no-op after the first call), then exec the binary directly.
-    let _ = Command::new("cargo")
-        .args(["build", "--bin", "gnostr-time-sync"])
-        .current_dir(root())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    #[cfg(debug_assertions)]
+    {
+        // Build once (no-op after the first call) in debug mode.
+        let _ = Command::new("cargo")
+            .args(["build", "--bin", "gnostr-time-sync"])
+            .current_dir(root())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    // Resolve binary path based on configuration profile
+    #[cfg(debug_assertions)]
     let bin = target_dir(root()).join("debug/gnostr-time-sync");
+
+    #[cfg(not(debug_assertions))]
+    let bin = {
+        // Detect system-installed gnostr-time-sync via 'which' in release mode
+        match Command::new("which").arg("gnostr-time-sync").output() {
+            Ok(output) if output.status.success() => {
+                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                PathBuf::from(path_str)
+            }
+            _ => PathBuf::from("gnostr-time-sync"),
+        }
+    };
     if !bin.exists() {
         eprintln!(
             "warning: gnostr-time-sync not built; node runs on system time."
@@ -2364,6 +2382,44 @@ fn count_line(line: &str, share_file: &Path, count: &mut u64) {
     }
 }
 
+/// Resolve the cpu miner binary once. Debug builds compile it in-process
+/// (no-op after the first call) and resolve it via `cargo metadata`, which
+/// honors CARGO_TARGET_DIR / target-dir overrides (e.g. the shared cargo
+/// cache) — the same way every other in-tree binary is resolved.
+/// Release builds do not shell out to the build tool: they resolve a
+/// system-installed `cpu_miner_sv2` on PATH.
+fn cpu_miner_binary() -> Option<PathBuf> {
+    static BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BIN.get_or_init(|| {
+        #[cfg(debug_assertions)]
+        {
+            let miner_dir = root().join("miner");
+            let _ = Command::new("cargo")
+                .args(["build", "-q", "--bin", "cpu_miner_sv2"])
+                .current_dir(&miner_dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let bin = target_dir(&miner_dir).join("debug/cpu_miner_sv2");
+            return bin.exists().then_some(bin);
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            // Detect system-installed cpu_miner_sv2 via 'which' in release mode
+            let bin = match Command::new("which").arg("cpu_miner_sv2").output() {
+                Ok(output) if output.status.success() => {
+                    let path_str =
+                        String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    PathBuf::from(path_str)
+                }
+                _ => PathBuf::from("cpu_miner_sv2"),
+            };
+            return bin.exists().then_some(bin);
+        }
+    })
+    .clone()
+}
+
 fn start_cpu_miner(
     miner_name: &str,
     miner_api: u16,
@@ -2373,7 +2429,18 @@ fn start_cpu_miner(
     cpu_percent: u64,
     delay_ms: Option<&str>,
 ) {
+    let binary_path = match cpu_miner_binary() {
+        Some(p) => p,
+        None => {
+            eprintln!(
+                "warning: cpu_miner_sv2 not found; miner {miner_name} disabled."
+            );
+            return;
+        }
+    };
+
     let miner_dir = root().join("miner");
+
     let mut conf_path = miner_dir.join("config.toml");
     let mut generated = None;
     if let Some(gaps) = gaps_toml {
@@ -2405,44 +2472,6 @@ fn start_cpu_miner(
         "CPU miner nonce partition: start {nonce_start} stride {miners_total}{}",
         gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
     );
-
-
-
-// 1. Build the binary from the root manifest directory so artifacts land in the expected target folder
-    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .unwrap_or_else(|_| std::env::current_dir().unwrap().to_string_lossy().into_owned());
-
-let miner_cargo_path = format!("{}/miner/Cargo.toml", manifest_dir);
-
-
-let mut build_cmd = Command::new("cargo");
-    let build_status = build_cmd
-        .args(["build", "-q", "--manifest-path", &miner_cargo_path, "--bin", "cpu_miner_sv2"])
-        .status();
-
-    if let Ok(status) = build_status {
-        if !status.success() {
-            eprintln!("Warning: initial cargo build returned non-zero status");
-        }
-    }
-
-
-// Resolve the binary path directly from the cargo cache target directory
-    let binary_path = std::env::var("CARGO_BIN_PATH").unwrap_or_else(|_| {
-        let home = std::env::var("HOME")
-            .or_else(|_| std::env::var("USERPROFILE"))
-            .unwrap_or_else(|_| ".".to_string());
-        
-        #[cfg(target_os = "windows")]
-        {
-            format!(r"{}\.cache\cargo\debug\cpu_miner_sv2.exe", home)
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            format!("{}/.cache/cargo/debug/cpu_miner_sv2", home)
-        }
-    });
-
     let mut cmd = Command::new(&binary_path);
     cmd.arg("-c")
         .arg(&conf_path)
