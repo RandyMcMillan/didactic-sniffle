@@ -1,4 +1,5 @@
 pub mod bft_time;
+pub mod chain;
 pub mod child_reaper;
 pub mod dashboard;
 pub mod hashrate;
