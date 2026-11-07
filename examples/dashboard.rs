@@ -4,6 +4,10 @@ use std::thread;
 use std::time::Duration;
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     println!("Kubo version: {}", gnostr_pool_ffi::version());
 
     // 1. Set up temp repository path

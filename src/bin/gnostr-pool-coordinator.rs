@@ -39,6 +39,7 @@ use std::time::Duration;
 #[command(
     name = "gnostr-pool",
     about = "gnostr-pool demo orchestrator",
+    version,
     disable_help_flag = true
 )]
 struct Args {

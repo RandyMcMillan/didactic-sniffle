@@ -49,6 +49,10 @@ const POOL_CONFIG: &str = r#"{
 }"#;
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+        println!("gnostr-pool-dashboard {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     println!("kubo version: {}", gnostr_pool_ffi::version());
 
     let repo = std::env::var("POOL_DASHBOARD_REPO").unwrap_or_else(|_| {

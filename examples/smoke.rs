@@ -2,6 +2,10 @@
 use gnostr_pool_ffi::Node;
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+        println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let base = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "/tmp/kubo-smoke".into());
