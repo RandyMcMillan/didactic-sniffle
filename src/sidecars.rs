@@ -386,10 +386,12 @@ pub fn start_hashrate(
                 .join(format!("{}.clock", node.name))
                 .to_string_lossy(),
         ])
-        // Cap grinding workers: one-per-core per miner oversubscribes the
-        // box (miners x cores spinning threads), context-switch thrash
-        // collapses grinding to ~30 H/s and the quorum never assembles.
-        // Two workers per miner still find 16/18-bit shares in seconds.
+        // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
+        // chain::start_gui): cap grinding workers — one-per-core per miner
+        // oversubscribes the box (miners x cores spinning threads), and
+        // context-switch thrash collapses grinding to ~30 H/s so the quorum
+        // never assembles. Two workers per miner still find 16/18-bit
+        // shares in seconds (~110 KH/s each in debug).
         .args(["--workers", "2"])
         .args(if debug_quorum {
             [

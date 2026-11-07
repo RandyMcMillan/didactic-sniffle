@@ -125,11 +125,14 @@ pub fn start_cpu_miner(
         "CPU miner nonce partition: start {nonce_start} stride {miners_total}{}",
         gaps_toml.map(|g| format!(" gaps {g}")).unwrap_or_default()
     );
-    // Nice the miner BELOW normal priority: 5 miners at --cpu-percent 33
-    // otherwise oversubscribe every core (duty-cycled spinning), starving
-    // the quorum pipeline — hashrate grinding collapses to ~25 H/s, no
-    // shares verify, and the pool holds at "awaiting quorum" forever.
-    // Mining is background work; verification is foreground.
+    // Priority policy (keep in sync with chain::start_gui and
+    // sidecars::start_hashrate): mining is pure brute force — zero latency
+    // sensitivity — so it runs niced (nice -n 10 on unix). Under CPU
+    // contention the scheduler serves the quorum pipeline (hashrate
+    // verification, time sync, heartbeats) and the share/template path
+    // (pool server, TP bitcoinds) first; mining eats only idle cycles.
+    // Without this, 5 miners at --cpu-percent 33 oversubscribe every core
+    // and the pool holds at "awaiting quorum" forever.
     let mut cmd = if cfg!(unix) {
         let mut c = Command::new("nice");
         c.arg("-n").arg("10").arg(&binary_path);

@@ -51,6 +51,13 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
 /// Launch pool_server (built first, then exec'ed directly so we track the
 /// real process), paying rewards to `payout_addr` when given. Blocks until
 /// the pool accepts sv2 connections.
+///
+/// Priority policy (keep in sync with cpu_miner::start_cpu_miner,
+/// chain::start_gui, sidecars::start_hashrate): the pool server
+/// deliberately runs at NORMAL priority — it is on the share/template
+/// latency path (miners submit sv2 shares to it), so it must not be
+/// descheduled under contention. Only pure-burn work (CPU miners, grinding
+/// workers) and UI chrome (the Qt node) run niced.
 pub fn start_pool_server(
     payout_addr: Option<&str>,
     first_pool_api: Option<u16>,

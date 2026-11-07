@@ -691,13 +691,33 @@ pub fn start_tx_spam(secs: f64, chain: &str) {
     println!("--tx-spam: self-sending 0.001 BTC every {secs}s from 'miner-hd'");
     std::thread::spawn(move || loop {
         let addr = wbtc(Some("miner-hd"), &["getnewaddress"]);
+        if let Some(a) = &addr {
+            // Pre-label the receive address BEFORE sending: the incoming
+            // transaction then shows "from miner-hd" automatically in the
+            // Core GUI and listtransactions when it lands — no post-hoc
+            // labeling pass needed. Same pattern labels any miner-N
+            // wallet payment with its source.
+            let _ = wbtc(
+                Some("miner-hd"),
+                &["setlabel", a, "tx-spam from miner-hd"],
+            );
+        }
         // sendtoaddress address amount "" "" subtractfeefromamount=true
-        let _sent = addr.and_then(|a| {
+        let sent = addr.and_then(|a| {
             wbtc(
                 Some("miner-hd"),
                 &["sendtoaddress", &a, "0.001", "", "", "true"],
             )
         });
+        if let Some(txid) = sent {
+            // Label the tx itself on the sent side (Core 25+); older Cores
+            // ignore the unknown RPC and the address label above carries
+            // the story.
+            let _ = wbtc(
+                Some("miner-hd"),
+                &["settxlabel", &txid, "miner-hd → miner-hd (tx-spam)"],
+            );
+        }
         // Failures (e.g. the 25-unconfirmed-descendant limit) just skip one
         // interval; the pool mines several regtest blocks per second.
         std::thread::sleep(Duration::from_secs_f64(secs));
@@ -791,7 +811,21 @@ pub fn start_gui() -> Option<String> {
     }
     if !attached {
         let logf = std::fs::File::create(root().join("qt-node.log")).ok()?;
-        match Command::new(&qt_bin)
+        // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
+        // sidecars::start_hashrate): the Qt node is UI chrome plus a regtest
+        // full node whose work is trivial — it runs niced so that under CPU
+        // contention the quorum pipeline (hashrate verification, time sync,
+        // kubo heartbeats) and the share/template path (pool server, TP
+        // bitcoinds, chain node) always win. Nice only matters under load;
+        // on a quiet machine the GUI is unaffected.
+        let mut qt_cmd = if cfg!(unix) {
+            let mut c = Command::new("nice");
+            c.arg("-n").arg("10").arg(&qt_bin);
+            c
+        } else {
+            Command::new(&qt_bin)
+        };
+        match qt_cmd
             .args([
                 "-regtest",
                 "-server=1",
