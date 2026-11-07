@@ -7,3 +7,5 @@
 # Pool runtime state: per-node kubo repos, claims, checkpoints, logs.
 # ./ipfs is the vendored kubo source tree and stays tracked.
 /.gnostr/
+
+gemini-code-*
