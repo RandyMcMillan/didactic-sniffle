@@ -24,8 +24,8 @@
 use clap::Parser;
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, pid_alive, track, tracked};
+use gnostr_pool_ffi::{kubo_api, util};
 use std::io::Write;
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -345,15 +345,6 @@ fn target_dir(dir: &Path) -> PathBuf {
 // Small helpers
 // ---------------------------------------------------------------------------
 
-/// Run a command to completion; return trimmed stdout on success.
-fn run(cmd: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(cmd).args(args).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
 /// JSON-RPC against the main chain node (rbitcoin-node).
 fn btc(args: &[&str]) -> Option<String> {
     rpc(RPC_PORT, None, args)
@@ -397,7 +388,7 @@ fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
         None => "/".to_string(),
     };
     let url = format!("http://127.0.0.1:{port}{path}");
-    let out = run(
+    let out = util::run(
         "curl",
         &[
             "-sf",
@@ -420,80 +411,6 @@ fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
     }
 }
 
-fn port_in_use(port: u16) -> bool {
-    TcpStream::connect_timeout(
-        &([127, 0, 0, 1], port).into(),
-        Duration::from_millis(200),
-    )
-    .is_ok()
-}
-
-/// POST to a kubo node's CoreAPI; returns the body on success.
-/// Bounded: a hung API call fails after 5s instead of blocking the run.
-fn kubo_api(api_port: u16, path: &str) -> Option<String> {
-    log::trace!("kubo_api :{api_port} {path}");
-    // Keep --disable first so user curl defaults cannot alter local API requests.
-    let out = run(
-        "curl",
-        &[
-            "--disable",
-            "-sf",
-            "-m",
-            "5",
-            "-X",
-            "POST",
-            &format!("http://127.0.0.1:{api_port}/api/v0{path}"),
-        ],
-    );
-    if out.is_none() {
-        log::debug!("kubo_api :{api_port} {path} -> no answer");
-    }
-    out
-}
-
-fn gaps_to_toml(spec: &str) -> Result<String, String> {
-    let spec = if spec == "example" {
-        "1500000000-2000000000,2500000000-3000000000,3500000000-4000000000"
-    } else {
-        spec
-    };
-    let mut parts = Vec::new();
-    for pair in spec.split(',') {
-        let (s, e) = pair.split_once('-').ok_or_else(|| {
-            format!("invalid --gaps range '{pair}' (want start-end)")
-        })?;
-        let s: u64 = s
-            .parse()
-            .map_err(|_| format!("invalid --gaps range '{pair}'"))?;
-        let e: u64 = e
-            .parse()
-            .map_err(|_| format!("invalid --gaps range '{pair}'"))?;
-        if s >= e || e > u32::MAX as u64 {
-            return Err(format!(
-                "invalid --gaps range '{pair}' (want start < end <= 2^32-1)"
-            ));
-        }
-        parts.push(format!("[{s}, {e}]"));
-    }
-    Ok(format!("[{}]", parts.join(", ")))
-}
-
-/// --delay accepts a bare millisecond count, a 250ms form, or (fractional)
-/// seconds; normalize to milliseconds for CPU_MINER__HASH_DELAY_MS.
-fn delay_to_ms(spec: &str) -> Result<String, String> {
-    let bad =
-        || format!("invalid --delay '{spec}' (want e.g. 250, 250ms or 2s)");
-    let digits = spec.strip_suffix("ms").unwrap_or(spec);
-    if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
-        return Ok(digits.to_string());
-    }
-    if let Some(secs) = spec.strip_suffix('s') {
-        let s: f64 = secs.parse().map_err(|_| bad())?;
-        return Ok(format!("{}", (s * 1000.0) as u64));
-    }
-    Err(bad())
-}
-
 // ---------------------------------------------------------------------------
 // chain node bootstrap (rbitcoin)
 // ---------------------------------------------------------------------------
@@ -510,7 +427,7 @@ fn clean_regtest_state() {
     // reset. Exclude ourselves (our own cmdline matches the pattern: the
     // binary is named gnostr-pool, whether run directly or via cargo run).
     let self_pid = std::process::id().to_string();
-    if let Some(pids) = run("pgrep", &["-f", "gnostr-pool"]) {
+    if let Some(pids) = util::run("pgrep", &["-f", "gnostr-pool"]) {
         for pid in pids.lines() {
             let pid = pid.trim();
             if pid.is_empty() || pid == self_pid {
@@ -537,7 +454,7 @@ fn clean_regtest_state() {
     let qt_pat = format!("bitcoin-qt.*-datadir={}", qt_datadir());
     let _ = Command::new("pkill").args(["-f", &qt_pat]).status();
     let qt_gone =
-        || run("pgrep", &["-f", &qt_pat]).is_none_or(|p| p.is_empty());
+        || util::run("pgrep", &["-f", &qt_pat]).is_none_or(|p| p.is_empty());
     for _ in 0..15 {
         if qt_gone() {
             break;
@@ -552,7 +469,7 @@ fn clean_regtest_state() {
     let wallet_pat = wallet_dir.to_string_lossy().to_string();
     let _ = Command::new("pkill").args(["-f", &wallet_pat]).status();
     let wallet_gone =
-        || run("pgrep", &["-f", &wallet_pat]).is_none_or(|p| p.is_empty());
+        || util::run("pgrep", &["-f", &wallet_pat]).is_none_or(|p| p.is_empty());
     for _ in 0..15 {
         if wallet_gone() {
             break;
@@ -605,7 +522,7 @@ fn clean_regtest_state() {
     let data = chain_datadir();
     let datadir_pat = data.to_string_lossy().to_string();
     let node_gone =
-        || run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty());
+        || util::run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty());
     for _ in 0..30 {
         if node_gone() {
             break;
@@ -859,7 +776,7 @@ fn core_bin(name: &str) -> Option<String> {
     if local.exists() {
         return Some(local.to_string_lossy().to_string());
     }
-    run("which", &[name])
+    util::run("which", &[name])
 }
 
 /// Start (or attach to) the wallet sidecar and make sure the demo HD wallet
@@ -1093,7 +1010,7 @@ fn start_gui() -> Option<String> {
             let local = root().join("bin/bitcoin-qt");
             local.exists().then(|| local.to_string_lossy().to_string())
         })
-        .or_else(|| run("which", &["bitcoin-qt"]))
+        .or_else(|| util::run("which", &["bitcoin-qt"]))
         .unwrap_or_default();
     if qt_bin.is_empty() || !Path::new(&qt_bin).exists() {
         eprintln!("warning: bitcoin-qt not found (PATH or in-tree bundle)");
@@ -1120,7 +1037,7 @@ fn start_gui() -> Option<String> {
         ];
         a.extend(args.iter().map(|s| s.to_string()));
         let aref: Vec<&str> = a.iter().map(String::as_str).collect();
-        run("bitcoin-cli", &aref)
+        util::run("bitcoin-cli", &aref)
     };
 
     // A Qt on this datadir already holds the lock: attach when its RPC
@@ -1128,7 +1045,7 @@ fn start_gui() -> Option<String> {
     // it and relaunch below.
     let qt_pat = format!("bitcoin-qt.*-datadir={qt_datadir}");
     let qt_alive =
-        || run("pgrep", &["-f", &qt_pat]).is_some_and(|p| !p.is_empty());
+        || util::run("pgrep", &["-f", &qt_pat]).is_some_and(|p| !p.is_empty());
     let mut attached = false;
     if qt_alive() {
         for _ in 0..5 {
@@ -1153,7 +1070,7 @@ fn start_gui() -> Option<String> {
             }
         }
     }
-    if !attached && port_in_use(QT_RPC_PORT) {
+    if !attached && util::port_in_use(QT_RPC_PORT) {
         println!("Qt node RPC port {QT_RPC_PORT} already in use — attaching to the running GUI.");
         attached = true;
     }
@@ -1295,7 +1212,7 @@ fn claim_index(kind: NodeKind, skip: &[String]) -> Option<u16> {
         if skip.contains(&format!("{}-{i}", kind.label())) {
             continue;
         }
-        if !port_in_use(swarm_b + i) && !port_in_use(api_b + i) {
+        if !util::port_in_use(swarm_b + i) && !util::port_in_use(api_b + i) {
             return Some(i);
         }
     }
@@ -1451,7 +1368,7 @@ fn ipfs_node_init(path: &Path, swarm: u16, api: u16, public: bool) {
 
 fn ipfs_node_wait(api: u16) -> bool {
     for _ in 0..30 {
-        if kubo_api(api, "/id").is_some() {
+        if kubo_api::post(api, "/id").is_some() {
             return true;
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -1638,8 +1555,8 @@ fn start_discovery_sidecar(api: u16, node: Arc<ipfs::Node>) {
     };
     println!("public discovery: rendezvous {cid} ({PROTO_ID})");
     std::thread::spawn(move || loop {
-        let _ = kubo_api(api, &format!("/routing/provide?arg={cid}"));
-        if let Some(body) = kubo_api(
+        let _ = kubo_api::post(api, &format!("/routing/provide?arg={cid}"));
+        if let Some(body) = kubo_api::post(
             api,
             &format!("/routing/findprovs?arg={cid}&num-providers=20"),
         ) {
@@ -1664,7 +1581,7 @@ fn start_discovery_sidecar(api: u16, node: Arc<ipfs::Node>) {
                 }
                 for id in ids {
                     if !id.is_empty() {
-                        let _ = kubo_api(
+                        let _ = kubo_api::post(
                             api,
                             &format!("/swarm/connect?arg=/p2p/{id}"),
                         );
@@ -2072,7 +1989,7 @@ fn start_reward_split(pool_names: Vec<String>) {
 
 fn connect_node(api: u16, addr: &str) -> bool {
     for _ in 0..3 {
-        if kubo_api(api, &format!("/swarm/connect?arg={addr}")).is_some() {
+        if kubo_api::post(api, &format!("/swarm/connect?arg={addr}")).is_some() {
             return true;
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -2093,13 +2010,13 @@ fn resolve_target(api: u16, target: &str) -> Option<String> {
     eprintln!("resolving peer ID {target} on loopback ports...");
     for p in (POOL_SWARM_BASE + 1)..=(POOL_SWARM_BASE + POOL_MAX_INDEX) {
         let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
-        if kubo_api(api, &format!("/swarm/connect?arg={cand}")).is_some() {
+        if kubo_api::post(api, &format!("/swarm/connect?arg={cand}")).is_some() {
             return Some(cand);
         }
     }
     for p in (MINER_SWARM_BASE + 1)..=(MINER_SWARM_BASE + MINER_MAX_INDEX) {
         let cand = format!("/ip4/127.0.0.1/tcp/{p}/p2p/{target}");
-        if kubo_api(api, &format!("/swarm/connect?arg={cand}")).is_some() {
+        if kubo_api::post(api, &format!("/swarm/connect?arg={cand}")).is_some() {
             return Some(cand);
         }
     }
@@ -2306,7 +2223,7 @@ fn peer_tp_bitcoind(p2p_port: u16) {
     // the peering instead of giving up on the first transient refusal.
     let mut ok = false;
     for _ in 0..30 {
-        ok = run(
+        ok = util::run(
             "bitcoin-cli",
             &[
                 &format!("-datadir={}", tp_dir.display()),
@@ -2335,7 +2252,7 @@ fn peer_tp_bitcoind(p2p_port: u16) {
         .and_then(|h| h.parse().ok())
         .unwrap_or(0);
     for _ in 0..60 {
-        let h: u64 = run(
+        let h: u64 = util::run(
             "bitcoin-cli",
             &[
                 &format!("-datadir={}", tp_dir.display()),
@@ -2521,7 +2438,7 @@ fn start_dashboard(
     if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0") {
         return;
     }
-    if kubo_api(DASHBOARD_PORT, "/id").is_some() {
+    if kubo_api::post(DASHBOARD_PORT, "/id").is_some() {
         println!("Pool dashboard already running: http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
         // Still join this cluster to the dashboard node, or the new nodes
         // never show up on the mesh graph.
@@ -2632,7 +2549,7 @@ fn main() {
         (None, true) => Some("example"),
         (None, false) => None,
     };
-    let gaps_toml = match gaps_spec.map(gaps_to_toml) {
+    let gaps_toml = match gaps_spec.map(util::gaps_to_toml) {
         Some(Ok(g)) => Some(g),
         Some(Err(e)) => {
             eprintln!("error: {e}");
@@ -2640,7 +2557,7 @@ fn main() {
         }
         None => None,
     };
-    let delay_ms = match args.delay.as_deref().map(delay_to_ms) {
+    let delay_ms = match args.delay.as_deref().map(util::delay_to_ms) {
         Some(Ok(d)) => Some(d),
         Some(Err(e)) => {
             eprintln!("error: {e}");

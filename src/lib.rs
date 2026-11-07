@@ -2,9 +2,11 @@ pub mod bft_time;
 pub mod child_reaper;
 pub mod dashboard;
 pub mod hashrate;
+pub mod kubo_api;
 pub mod pubsub;
 pub mod time_sync;
 pub mod topics;
+pub mod util;
 
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;
