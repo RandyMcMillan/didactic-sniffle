@@ -24,6 +24,10 @@
 use clap::Parser;
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, pid_alive, track, tracked};
+use gnostr_pool_ffi::ipfs_node::{
+    self, MeshNode, NodeKind, MINER_MAX_INDEX, MINER_SWARM_BASE,
+    POOL_MAX_INDEX, POOL_SWARM_BASE,
+};
 use gnostr_pool_ffi::{kubo_api, util};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -225,12 +229,6 @@ const BUILD_ID: &str = concat!(
     ")"
 );
 
-const POOL_SWARM_BASE: u16 = 4100;
-const POOL_API_BASE: u16 = 5100;
-const MINER_SWARM_BASE: u16 = 4200;
-const MINER_API_BASE: u16 = 5200;
-const POOL_MAX_INDEX: u16 = 60;
-const MINER_MAX_INDEX: u16 = 99;
 const DASHBOARD_PORT: u16 = 8199;
 
 // The pool's wire identity is generated from the pool-bridge crate's Cargo
@@ -1176,294 +1174,6 @@ fn ensure_reward_accounts(miner_names: &[String], on_qt: bool) {
             eprintln!("warning: could not write {}: {e}", path.display());
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// IPFS node lifecycle (claim, init, start, reap)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, PartialEq)]
-enum NodeKind {
-    Pool,
-    Miner,
-}
-
-impl NodeKind {
-    fn bases(self) -> (u16, u16, u16) {
-        match self {
-            NodeKind::Pool => (POOL_SWARM_BASE, POOL_API_BASE, POOL_MAX_INDEX),
-            NodeKind::Miner => {
-                (MINER_SWARM_BASE, MINER_API_BASE, MINER_MAX_INDEX)
-            }
-        }
-    }
-    fn label(self) -> &'static str {
-        match self {
-            NodeKind::Pool => "pool",
-            NodeKind::Miner => "miner",
-        }
-    }
-}
-
-/// Lowest index whose swarm and API ports are both free.
-fn claim_index(kind: NodeKind, skip: &[String]) -> Option<u16> {
-    let (swarm_b, api_b, max) = kind.bases();
-    for i in 1..=max {
-        if skip.contains(&format!("{}-{i}", kind.label())) {
-            continue;
-        }
-        if !util::port_in_use(swarm_b + i) && !util::port_in_use(api_b + i) {
-            return Some(i);
-        }
-    }
-    None
-}
-
-/// Reap daemons from dead runs via $IPFS_HOME/<name>.pid (line 1: daemon
-/// pid, line 2: owning script pid). A live owner is never touched.
-fn reap_orphans() {
-    let Ok(rd) = std::fs::read_dir(ipfs_home()) else {
-        return;
-    };
-    for entry in rd.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) != Some("pid") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let mut lines = text.lines();
-        let dpid: Option<u32> =
-            lines.next().and_then(|s| s.trim().parse().ok());
-        let opid: Option<u32> =
-            lines.next().and_then(|s| s.trim().parse().ok());
-        if let Some(o) = opid {
-            if pid_alive(o) {
-                continue; // owned by a live run
-            }
-        }
-        if let Some(d) = dpid {
-            if pid_alive(d) {
-                unsafe {
-                    libc::kill(d as i32, libc::SIGTERM);
-                }
-            }
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
-/// Set dotted keys on a kubo repo's config (plain JSON patching — the node
-/// reads the file at start, so no CLI round-trip is needed).
-fn patch_config(repo: &Path, patches: Vec<(Vec<&str>, serde_json::Value)>) {
-    let cfg_path = repo.join("config");
-    let Ok(text) = std::fs::read_to_string(&cfg_path) else {
-        return;
-    };
-    let Ok(mut cfg) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    for (path, value) in patches {
-        let (last, parents) = path.split_last().unwrap();
-        let mut node = &mut cfg;
-        for key in parents {
-            if !node.is_object() {
-                *node = serde_json::json!({});
-            }
-            // IndexMut on a missing key vivifies it as Null.
-            node = &mut node[*key];
-        }
-        if !node.is_object() && !node.is_null() {
-            *node = serde_json::json!({});
-        }
-        node[*last] = value;
-    }
-    if let Ok(out) = serde_json::to_string_pretty(&cfg) {
-        let _ = std::fs::write(cfg_path, out);
-    }
-}
-
-/// Create the repo if missing (FFI default config, Ed25519 identity), then
-/// pin the pool's config keys in <repo>/config. Replaces the old `ipfs init`
-/// + `ipfs config` shell-outs; in-process nodes read this config at start.
-fn ipfs_node_init(path: &Path, swarm: u16, api: u16, public: bool) {
-    let p = path.to_string_lossy().to_string();
-    if !path.join("config").exists() {
-        let rc = if public {
-            ipfs::init_repo_networked(&p)
-        } else {
-            ipfs::init_repo(&p)
-        };
-        if let Err(e) = rc {
-            eprintln!("warning: ipfs init failed for {}: {e}", path.display());
-            return;
-        }
-    }
-    // Self-repair: an interrupted init/write can leave blocks/ without the
-    // flatfs SHARDING marker, which makes every subsequent command fail with
-    // "directory missing SHARDING file".
-    let blocks = path.join("blocks");
-    if blocks.is_dir() && !blocks.join("SHARDING").exists() {
-        let _ = std::fs::write(
-            blocks.join("SHARDING"),
-            "/repo/flatfs/shard/v1/next-to-last/2\n",
-        );
-    }
-    // Public mode listens on all interfaces (TCP + QUIC) so remote pools can
-    // be dialed and hole punching has a non-loopback listener to upgrade to;
-    // LAN mode stays on loopback. API and Gateway stay on loopback either way.
-    let swarm_cfg = if public {
-        serde_json::json!([
-            format!("/ip4/0.0.0.0/tcp/{swarm}"),
-            format!("/ip4/0.0.0.0/udp/{swarm}/quic-v1"),
-        ])
-    } else {
-        serde_json::json!([format!("/ip4/127.0.0.1/tcp/{swarm}")])
-    };
-    let mut patches: Vec<(Vec<&str>, serde_json::Value)> = vec![
-        (vec!["Pubsub", "Enabled"], true.into()),
-        (vec!["Discovery", "MDNS", "Enabled"], true.into()),
-        // NOTE: Swarm.EnableHolePunching + Swarm.RelayClient/Service.Enabled
-        // are forced OFF here: enabling the relay stack makes core.NewNode
-        // kill the process outright (silent exit 1) when constructed through
-        // the FFI, while the same config works under `ipfs daemon`. Hole
-        // punching only matters for --public NAT traversal; mDNS + explicit
-        // connects cover the demo. The explicit false also heals repos
-        // written while the keys were patched to true. Re-enable once the
-        // FFI-path death is root-caused in the kubo side.
-        (vec!["Swarm", "EnableHolePunching"], false.into()),
-        (vec!["Swarm", "RelayClient", "Enabled"], false.into()),
-        (vec!["Swarm", "RelayService", "Enabled"], false.into()),
-        // Identify as a pool node on /api/v0/id and libp2p identify.
-        (vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into()),
-        // Allow the dashboard page to query this node's API cross-origin.
-        (
-            vec!["API", "HTTPHeaders", "Access-Control-Allow-Origin"],
-            serde_json::json!(["*"]),
-        ),
-        (vec!["Addresses", "Swarm"], swarm_cfg),
-        (
-            vec!["Addresses", "API"],
-            format!("/ip4/127.0.0.1/tcp/{api}").into(),
-        ),
-        // No Addresses.Gateway: per-node gateways are not started under the
-        // FFI (kubo_node_start_gateway wedges the API server — see
-        // claim_and_start), and nothing in the demo serves gateway content
-        // from pool/miner nodes.
-    ];
-    if public {
-        // Join the broader IPFS network: default bootstrap peers + the
-        // public DHT. The pool rendezvous CID (start_discovery_sidecar) is
-        // only resolvable while these nodes route on the public DHT.
-        patches.push((vec!["Routing", "Type"], "dht".into()));
-    } else {
-        // Pure LAN mode: no bootstrap, no routing (peers are connected
-        // explicitly or found via mDNS).
-        patches.push((vec!["Bootstrap"], serde_json::json!([])));
-        patches.push((vec!["Routing", "Type"], "none".into()));
-    }
-    patch_config(path, patches);
-}
-
-fn ipfs_node_wait(api: u16) -> bool {
-    for _ in 0..30 {
-        if kubo_api::post(api, "/id").is_some() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    false
-}
-
-#[derive(Clone)]
-struct MeshNode {
-    name: String,
-    api: u16,
-    swarm: u16,
-    peer: String,
-    /// In-process kubo node (FFI). Dropping the last handle stops the node.
-    handle: Arc<ipfs::Node>,
-}
-
-/// Claim the next workable index and start the node, retrying past indices
-/// whose nodes fail to come up (port races with concurrent runs).
-fn claim_and_start(
-    kind: NodeKind,
-    skip: &mut Vec<String>,
-    locks: &mut Vec<String>,
-    public: bool,
-) -> Option<MeshNode> {
-    let (swarm_b, api_b, _) = kind.bases();
-    for _ in 0..10 {
-        let i = claim_index(kind, skip)?;
-        skip.push(format!("{}-{i}", kind.label()));
-        let name = format!("{}-{i}", kind.label());
-        // Cross-run claim lock (mkdir is atomic); steal if the owner is dead.
-        let lock_dir = ipfs_home().join(".claims").join(&name);
-        let _ = std::fs::create_dir_all(lock_dir.parent().unwrap());
-        if std::fs::create_dir(&lock_dir).is_err() {
-            let owner = std::fs::read_to_string(lock_dir.join("owner"))
-                .ok()
-                .and_then(|s| s.trim().parse::<u32>().ok());
-            match owner {
-                Some(o) if pid_alive(o) => continue,
-                _ => {
-                    let _ = std::fs::remove_dir_all(&lock_dir);
-                    if std::fs::create_dir(&lock_dir).is_err() {
-                        continue;
-                    }
-                }
-            }
-        }
-        let _ = std::fs::write(
-            lock_dir.join("owner"),
-            std::process::id().to_string(),
-        );
-
-        let path = ipfs_home().join(&name);
-        let (swarm, api) = (swarm_b + i, api_b + i);
-        log::debug!("{name}: init repo {}", path.display());
-        ipfs_node_init(&path, swarm, api, public);
-        log::debug!("{name}: starting in-process kubo node");
-        let node = match ipfs::Node::start(&path.to_string_lossy(), true) {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&lock_dir);
-                eprintln!("{name} failed to start: {e}; trying next index");
-                continue;
-            }
-        };
-        log::debug!("{name}: binding API on 127.0.0.1:{api}");
-        if node
-            .start_api(&format!("/ip4/127.0.0.1/tcp/{api}"))
-            .is_none()
-        {
-            node.stop();
-            let _ = std::fs::remove_dir_all(&lock_dir);
-            eprintln!("{name} API bind failed; trying next index");
-            continue;
-        }
-        // No start_gateway: kubo_node_start_gateway wedges the API server
-        // (listener accepts, HTTP never answers) and the demo serves no
-        // gateway content from pool/miner nodes.
-        log::debug!("{name}: waiting for API readiness");
-        if ipfs_node_wait(api) {
-            locks.push(name.clone());
-            let peer = node.peer_id().unwrap_or_default();
-            return Some(MeshNode {
-                name,
-                api,
-                swarm,
-                peer,
-                handle: Arc::new(node),
-            });
-        }
-        node.stop();
-        let _ = std::fs::remove_dir_all(&lock_dir);
-        eprintln!("{name} API readiness check failed; trying next index");
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -2465,8 +2175,8 @@ fn start_dashboard(
     // Existing dashboard repos predate the suffix baked into the example's
     // init config; set it here when present.
     if repo.join("config").exists() {
-        patch_config(
-            &repo,
+        ipfs_node::patch_config(
+                &repo,
             vec![(vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into())],
         );
     }
@@ -2485,7 +2195,7 @@ fn start_dashboard(
                 ipfs_home().join("dashboard.pid"),
                 format!("{dpid}\n{}", std::process::id()),
             );
-            if ipfs_node_wait(DASHBOARD_PORT) {
+            if ipfs_node::ipfs_node_wait(DASHBOARD_PORT) {
                 for n in cluster {
                     connect_node(
                         DASHBOARD_PORT,
@@ -2599,14 +2309,15 @@ fn main() {
             eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
             std::process::exit(1);
         }
-        reap_orphans();
+        ipfs_node::reap_orphans(&ipfs_home());
         start_ipfs_log_drain();
-        let Some(node) = claim_and_start(
-            NodeKind::Miner,
-            &mut skip,
-            &mut locks,
-            args.public,
-        ) else {
+        let Some(node) = ipfs_node::claim_and_start(
+                NodeKind::Miner,
+                &mut skip,
+                &mut locks,
+                args.public,
+                &ipfs_home(),
+            ) else {
             eprintln!("error: no free miner indices");
             std::process::exit(1);
         };
@@ -2686,15 +2397,16 @@ fn main() {
     let mut miner_nodes: Vec<MeshNode> = Vec::new();
 
     if ipfs_pool {
-        reap_orphans();
+        ipfs_node::reap_orphans(&ipfs_home());
         start_ipfs_log_drain();
         for _ in 0..pools {
-            let Some(node) = claim_and_start(
-                NodeKind::Pool,
-                &mut skip,
-                &mut locks,
-                args.public,
-            ) else {
+            let Some(node) = ipfs_node::claim_and_start(
+                    NodeKind::Pool,
+                    &mut skip,
+                    &mut locks,
+                    args.public,
+                    &ipfs_home(),
+                ) else {
                 eprintln!("error: could not start a pool node");
                 std::process::exit(1);
             };
@@ -2702,12 +2414,13 @@ fn main() {
         }
         // One mesh node per declared miner — --miners N really runs N miners.
         for _ in 0..args.miners {
-            let Some(node) = claim_and_start(
-                NodeKind::Miner,
-                &mut skip,
-                &mut locks,
-                args.public,
-            ) else {
+            let Some(node) = ipfs_node::claim_and_start(
+                    NodeKind::Miner,
+                    &mut skip,
+                    &mut locks,
+                    args.public,
+                    &ipfs_home(),
+                ) else {
                 eprintln!("error: could not start a miner node");
                 std::process::exit(1);
             };

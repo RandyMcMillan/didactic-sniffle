@@ -2,6 +2,7 @@ pub mod bft_time;
 pub mod child_reaper;
 pub mod dashboard;
 pub mod hashrate;
+pub mod ipfs_node;
 pub mod kubo_api;
 pub mod pubsub;
 pub mod time_sync;
