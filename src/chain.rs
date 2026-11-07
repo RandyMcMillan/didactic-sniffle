@@ -363,6 +363,7 @@ pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
             std::process::exit(1);
         };
         let data = chain_datadir(datadir);
+        crate::util::log_sidecar_version("sidecar rbitcoin-node", &bin, "-V");
         // RPC auth (Core-format cookie; rbitcoin accepts Basic against it)
         // and the SV2 TP authority key live in the datadir as 0600 files —
         // never in argv, where `ps` would show them.
@@ -511,6 +512,12 @@ pub fn start_wallet_sidecar(chain: &str) -> bool {
             return false;
         };
         let data = wallet_data_dir();
+        // bitcoind answers -version, not -V.
+        crate::util::log_sidecar_version(
+            "sidecar bitcoind (wallet)",
+            Path::new(&bin),
+            "-version",
+        );
         let logf = match std::fs::File::create(root().join("wallet-node.log"))
         {
             Ok(f) => f,
@@ -755,6 +762,8 @@ pub fn start_gui() -> Option<String> {
         );
         return None;
     }
+    // bitcoin-qt answers -version, not -V.
+    util::log_sidecar_version("sidecar bitcoin-qt", Path::new(&qt_bin), "-version");
     let qt_datadir = qt_datadir();
     // bitcoin-qt (unlike bitcoind -daemon) refuses a missing datadir.
     if let Err(e) = std::fs::create_dir_all(&qt_datadir) {

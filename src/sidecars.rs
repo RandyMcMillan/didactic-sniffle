@@ -302,6 +302,7 @@ pub fn start_time_sync(node: &MeshNode, home: &Path) {
         );
         return;
     }
+    crate::util::log_sidecar_version("sidecar gnostr-time-sync", &bin, "-V");
     let logf = match std::fs::File::create(
         home.join(format!("{}.clock.log", node.name)),
     ) {
@@ -367,6 +368,7 @@ pub fn start_hashrate(
         );
         return;
     }
+    crate::util::log_sidecar_version("sidecar gnostr-hashrate", &bin, "-V");
     let logf = match std::fs::File::create(
         home.join(format!("{}.hashrate.log", node.name)),
     ) {

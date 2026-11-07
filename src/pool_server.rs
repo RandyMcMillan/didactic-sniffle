@@ -128,6 +128,7 @@ pub fn start_pool_server(
     }
     let bin = util::target_dir(&root().join("pleblottery"))
         .join("debug/gnostr-pool-server");
+    util::log_sidecar_version("sidecar gnostr-pool-server", &bin, "-V");
     let logf = std::fs::File::create(log_path()).map_err(|e| {
         format!("could not create {}: {e}", log_path().display())
     })?;

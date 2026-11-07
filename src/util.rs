@@ -15,6 +15,35 @@ pub fn run(cmd: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Print one `<name>: <version>` line for a sidecar binary we are about to
+/// spawn, so every run's log (and the dashboard of what a smoke actually
+/// exercised) records exactly which build of each sidecar took part. The
+/// sidecar's own stdout goes to a log file; this line goes to the
+/// coordinator's stdout unconditionally — it is diagnostics, not chatter, so
+/// there is no quiet flag. `version_flag` is usually "-V"; bitcoin-qt wants
+/// "-version". A sidecar that cannot answer is reported as such rather than
+/// silently skipped — a missing version line means either the binary is
+/// stale (pre-version-stamp) or the flag drifted, both worth knowing.
+pub fn log_sidecar_version(name: &str, bin: &Path, version_flag: &str) {
+    let reported = Command::new(bin)
+        .arg(version_flag)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        });
+    match reported {
+        Some(v) if !v.is_empty() => println!("{name}: {v}"),
+        _ => println!("{name}: (no version output from `{version_flag}`)"),
+    }
+}
+
 /// True when something is already listening on loopback `port`.
 pub fn port_in_use(port: u16) -> bool {
     TcpStream::connect_timeout(
@@ -103,6 +132,22 @@ mod tests {
     fn run_captures_stdout() {
         assert_eq!(run("echo", &["hello"]).unwrap(), "hello");
         assert!(run("false", &[]).is_none());
+    }
+
+    #[test]
+    fn sidecar_version_reporting() {
+        // A binary that answers the flag: the helper must not panic and
+        // must surface its first output line (goes to stdout).
+        log_sidecar_version("test echo", Path::new("/bin/echo"), "-V");
+        // A binary that exits nonzero on the flag: the fallthrough branch
+        // ("no version output") must also not panic.
+        log_sidecar_version("test false", Path::new("/bin/false"), "-V");
+        // A path that does not exist at all.
+        log_sidecar_version(
+            "test missing",
+            Path::new("/nonexistent/sidecar"),
+            "-V",
+        );
     }
 
     #[test]

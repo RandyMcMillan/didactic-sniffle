@@ -94,6 +94,12 @@ pub fn start_cpu_miner(
 
     let miner_dir = root().join("miner");
 
+    crate::util::log_sidecar_version(
+        &format!("sidecar cpu_miner_sv2 ({miner_name})"),
+        &binary_path,
+        "-V",
+    );
+
     let mut conf_path = miner_dir.join("config.toml");
     let mut generated = None;
     if let Some(gaps) = gaps_toml {
