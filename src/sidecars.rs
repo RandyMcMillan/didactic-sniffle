@@ -1,0 +1,405 @@
+//! Pubsub sidecars for one mesh node: the IPFS log drain, health
+//! heartbeats, pool-topic subscriptions, public-DHT discovery, and the
+//! time-sync / hash-rate sidecar process launches.
+//!
+//! Extracted from `gnostr-pool-coordinator`. Functions that publish chain
+//! data (mempool/template feeds, reward split) live with the chain module —
+//! they need the node's JSON-RPC, not just its pubsub handle.
+
+use crate::child_reaper::track;
+use crate::ipfs_node::MeshNode;
+use crate::kubo_api;
+use crate::{Node, PubSubSubscription};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The pool's wire identity, generated from the pool-bridge crate's Cargo
+/// metadata by this crate's build.rs (same source the coordinator uses).
+const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
+const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
+const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
+const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
+const POOL_TOPICS: [&str; 5] = [
+    env!("GNOSTR_POOL_TOPIC_SHARES"),
+    env!("GNOSTR_POOL_TOPIC_TEMPLATES"),
+    env!("GNOSTR_POOL_TOPIC_BLOCKS"),
+    TOPIC_CONTROL,
+    env!("GNOSTR_POOL_TOPIC_MEMPOOL"),
+];
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The Go side keeps one process-global log buffer for all in-process nodes;
+/// drain it into a single file under `home` so per-run debugging keeps
+/// working now that there are no per-daemon log files.
+pub fn start_ipfs_log_drain(home: &Path) {
+    let path = home.join("ipfs-nodes.log");
+    std::thread::spawn(move || loop {
+        let logs = crate::get_logs();
+        if !logs.is_empty() {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                use std::io::Write;
+                let _ = f.write_all(logs.as_bytes());
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    });
+}
+
+/// Publish a health heartbeat every 5s. Miner nodes additionally carry their
+/// nonce partition and a live share count maintained in sidecar files under
+/// `home`; every node embeds its BFT clock state when the time-sync sidecar
+/// is running.
+pub fn heartbeat(
+    name: String,
+    node: Arc<Node>,
+    peer: String,
+    chain: String,
+    home: PathBuf,
+) {
+    let nonce_file = home.join(format!("{name}.nonce"));
+    let share_file = home.join(format!("{name}.shares"));
+    let clock_file = home.join(format!("{name}.clock"));
+    std::thread::spawn(move || loop {
+        let mut extra =
+            std::fs::read_to_string(&nonce_file).unwrap_or_default();
+        if let Ok(shares) = std::fs::read_to_string(&share_file) {
+            let n: u64 = shares.trim().parse().unwrap_or(0);
+            extra.push_str(&format!(",\"shares\":{n}"));
+        }
+        if let Ok(clock) = std::fs::read_to_string(&clock_file) {
+            let clock = clock.trim();
+            if !clock.is_empty() {
+                extra.push_str(&format!(",\"clock\":{clock}"));
+            }
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = format!(
+            "{{\"type\":\"health\",\"pool\":\"{name}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
+        );
+        let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
+        std::thread::sleep(Duration::from_secs(5));
+    });
+}
+
+/// Keep this node joined to every topic mesh. The subscriptions land in
+/// `hold` and must stay alive for the node's lifetime (dropping one
+/// unsubscribes).
+pub fn subscribe_pool_topics(node: &Node, hold: &mut Vec<PubSubSubscription>) {
+    for t in POOL_TOPICS {
+        match node.pubsub_subscribe(t) {
+            Ok(sub) => hold.push(sub),
+            Err(e) => eprintln!("warning: subscribe {t} failed: {e}"),
+        }
+    }
+}
+
+/// (--public) Make the pool discoverable on the broader IPFS network.
+/// PubSub topics are not announced in the DHT, so the well-known anchor is a
+/// rendezvous CID — the CID of the bare protocol string (PROTO_ID, e.g.
+/// "gnostr-pool/v1", derived from the pool-bridge crate's Cargo metadata).
+/// Every node re-provides that CID every 5 minutes and connects out to the
+/// other providers it finds; gossipsub takes it from there.
+pub fn start_discovery_sidecar(api: u16, node: Arc<Node>) {
+    let cid = match node.unixfs_add_bytes(PROTO_ID.as_bytes()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!(
+                "warning: could not compute the rendezvous CID ({e}); public discovery off"
+            );
+            return;
+        }
+    };
+    println!("public discovery: rendezvous {cid} ({PROTO_ID})");
+    std::thread::spawn(move || loop {
+        let _ = kubo_api::post(api, &format!("/routing/provide?arg={cid}"));
+        if let Some(body) = kubo_api::post(
+            api,
+            &format!("/routing/findprovs?arg={cid}&num-providers=20"),
+        ) {
+            // kubo streams NDJSON provider records; peer IDs show up either
+            // top-level or inside a "Responses" array depending on the
+            // record type — take both, skip empties.
+            for line in body.lines() {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
+                else {
+                    continue;
+                };
+                let mut ids: Vec<String> = Vec::new();
+                if let Some(id) = v["ID"].as_str() {
+                    ids.push(id.to_string());
+                }
+                if let Some(rs) = v["Responses"].as_array() {
+                    for r in rs {
+                        if let Some(id) = r["ID"].as_str() {
+                            ids.push(id.to_string());
+                        }
+                    }
+                }
+                for id in ids {
+                    if !id.is_empty() {
+                        let _ = kubo_api::post(
+                            api,
+                            &format!("/swarm/connect?arg=/p2p/{id}"),
+                        );
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(300));
+    });
+}
+
+/// Publish getmempoolinfo + the 40 newest txs on the mempool topic every 2s
+/// for the dashboard's mempool tab. `btc` is the caller's chain-RPC getter
+/// (moved here with the sidecars; the chain module lands in move 5e).
+pub fn start_mempool_feed(
+    node: Arc<Node>,
+    btc: fn(&[&str]) -> Option<String>,
+) {
+    std::thread::spawn(move || loop {
+        let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
+            .and_then(|s| serde_json::from_str(&s).ok());
+        let Some(info) = info else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        let txs: serde_json::Value = btc(&["getrawmempool", "true"])
+            .and_then(|s| {
+                serde_json::from_str::<
+                        serde_json::Map<String, serde_json::Value>,
+                    >(&s)
+                    .ok()
+            })
+            .map(|m| {
+                let mut v: Vec<_> = m.into_iter().collect();
+                v.sort_by_key(|(_, e)| e["time"].as_u64().unwrap_or(0));
+                v.reverse();
+                v.truncate(40);
+                v.into_iter()
+                    .map(|(txid, e)| {
+                        serde_json::json!({
+                            "txid": txid,
+                            "vsize": e["vsize"].as_u64().unwrap_or(0),
+                            "fee": e["fees"]["base"].as_f64().unwrap_or(0.0),
+                            "time": e["time"].as_u64().unwrap_or(0),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .map(serde_json::Value::Array)
+            .unwrap_or(serde_json::json!([]));
+        let height: u64 = btc(&["getblockcount"])
+            .and_then(|h| h.parse().ok())
+            .unwrap_or(0);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = serde_json::json!({
+            "type": "mempool",
+            "height": height,
+            "size": info["size"].as_u64().unwrap_or(0),
+            "bytes": info["bytes"].as_u64().unwrap_or(0),
+            "usage": info["usage"].as_u64().unwrap_or(0),
+            "total_fee": info["total_fee"].as_f64().unwrap_or(0.0),
+            "min_fee": info["mempoolminfee"].as_f64().unwrap_or(0.0),
+            "txs": txs,
+            "ts": ts,
+        });
+        let _ =
+            node.pubsub_publish(TOPIC_MEMPOOL, payload.to_string().as_bytes());
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    println!("mempool feed: publishing {TOPIC_MEMPOOL} every 2s");
+}
+
+/// Publish the current block template — what the miners are mining right
+/// now — on the templates topic every 2s for the dashboard's local tab.
+pub fn start_template_feed(
+    node: Arc<Node>,
+    btc: fn(&[&str]) -> Option<String>,
+) {
+    std::thread::spawn(move || loop {
+        let tpl: Option<serde_json::Value> =
+            btc(&["getblocktemplate", "{\"rules\":[\"segwit\"]}"])
+                .and_then(|s| serde_json::from_str(&s).ok());
+        let Some(tpl) = tpl else {
+            std::thread::sleep(Duration::from_secs(5));
+            continue;
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let payload = serde_json::json!({
+            "type": "template",
+            "height": tpl["height"].as_u64().unwrap_or(0),
+            "prev_hash": tpl["previousblockhash"].as_str().unwrap_or(""),
+            "bits": tpl["bits"].as_str().unwrap_or(""),
+            "target": tpl["target"].as_str().unwrap_or(""),
+            "curtime": tpl["curtime"].as_u64().unwrap_or(0),
+            "coinbase_value": tpl["coinbasevalue"].as_u64().unwrap_or(0),
+            "tx_count": tpl["transactions"]
+                .as_array()
+                .map(|t| t.len())
+                .unwrap_or(0),
+            "ts": ts,
+        });
+        let _ = node
+            .pubsub_publish(TOPIC_TEMPLATES, payload.to_string().as_bytes());
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    println!("template feed: publishing {TOPIC_TEMPLATES} every 2s");
+}
+
+/// Launch the BFT time-sync sidecar binary for a node: samples peer
+/// heartbeats on the control topic, runs the Marzullo/BFT consensus, and
+/// writes the clock state to `<home>/<name>.clock` for the heartbeat to
+/// embed. Sidecar files and logs live under `home`.
+pub fn start_time_sync(node: &MeshNode, home: &Path) {
+    #[cfg(debug_assertions)]
+    {
+        // Build once (no-op after the first call) in debug mode.
+        let _ = Command::new("cargo")
+            .args(["build", "--bin", "gnostr-time-sync"])
+            .current_dir(root())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    // Resolve binary path based on configuration profile
+    #[cfg(debug_assertions)]
+    let bin = crate::util::target_dir(root()).join("debug/gnostr-time-sync");
+
+    #[cfg(not(debug_assertions))]
+    let bin = {
+        // Detect system-installed gnostr-time-sync via 'which' in release mode
+        match Command::new("which").arg("gnostr-time-sync").output() {
+            Ok(output) if output.status.success() => {
+                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                PathBuf::from(path_str)
+            }
+            _ => PathBuf::from("gnostr-time-sync"),
+        }
+    };
+    if !bin.exists() {
+        eprintln!(
+            "warning: gnostr-time-sync not built; node runs on system time."
+        );
+        return;
+    }
+    let logf = match std::fs::File::create(
+        home.join(format!("{}.clock.log", node.name)),
+    ) {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    match Command::new(bin)
+        .args([
+            "--api",
+            &node.api.to_string(),
+            "--name",
+            &node.name,
+            "--peer",
+            &node.peer,
+            "--clock-file",
+            &home
+                .join(format!("{}.clock", node.name))
+                .to_string_lossy(),
+        ])
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            track(&child);
+        }
+        Err(e) => eprintln!(
+            "warning: could not start time sync for {}: {e}",
+            node.name
+        ),
+    }
+}
+
+/// Launch the pool-verified hash-rate sidecar (docs/
+/// DECENTRALIZED_MINING_STRATEGY.md) for a node. The node name is the role:
+/// `miner-N` measures its hash rate (BFT-timed windows + share grinding),
+/// `pool-N` verifies every miner's shares and attests `hashrate-score`s on
+/// the control topic that the dashboard renders as pool-verified H/s.
+/// Consensus time comes from the time-sync sidecar's clock file, so
+/// start_hashrate must be called after start_time_sync. `debug_quorum`
+/// selects tiny windows so the verified quorum assembles in seconds.
+pub fn start_hashrate(node: &MeshNode, home: &Path, debug_quorum: bool) {
+    let _ = Command::new("cargo")
+        .args(["build", "--bin", "gnostr-hashrate"])
+        .current_dir(root())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let bin = crate::util::target_dir(root()).join("debug/gnostr-hashrate");
+    if !bin.exists() {
+        eprintln!(
+            "warning: gnostr-hashrate not built; node has no verified H/s"
+        );
+        return;
+    }
+    let logf = match std::fs::File::create(
+        home.join(format!("{}.hashrate.log", node.name)),
+    ) {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    match Command::new(bin)
+        .args([
+            "--api",
+            &node.api.to_string(),
+            "--name",
+            &node.name,
+            "--peer",
+            &node.peer,
+            "--clock-file",
+            &home
+                .join(format!("{}.clock", node.name))
+                .to_string_lossy(),
+        ])
+        .args(if debug_quorum {
+            [
+                "--share-bits",
+                "16",
+                "--window-secs",
+                "4",
+                "--lead-secs",
+                "1",
+                "--grace-secs",
+                "1",
+            ]
+            .as_slice()
+        } else {
+            [""; 0].as_slice()
+        })
+        .stdout(logf.try_clone().unwrap())
+        .stderr(logf)
+        .spawn()
+    {
+        Ok(child) => {
+            track(&child);
+        }
+        Err(e) => eprintln!(
+            "warning: could not start hash-rate sidecar for {}: {e}",
+            node.name
+        ),
+    }
+}

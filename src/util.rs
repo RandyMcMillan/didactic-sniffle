@@ -2,6 +2,7 @@
 //! coordinator-side binaries. Extracted from `gnostr-pool-coordinator`.
 
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -103,4 +104,23 @@ mod tests {
         assert_eq!(run("echo", &["hello"]).unwrap(), "hello");
         assert!(run("false", &[]).is_none());
     }
+}
+
+/// Cargo's target directory for builds run in `dir`. Resolved via
+/// `cargo metadata` so CARGO_TARGET_DIR and ~/.cargo/config.toml target-dir
+/// overrides (e.g. a shared cache) are honored; falls back to <dir>/target.
+pub fn target_dir(dir: &Path) -> PathBuf {
+    let resolved = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .current_dir(dir)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()
+        })
+        .and_then(|v| v["target_directory"].as_str().map(String::from));
+    resolved
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.join("target"))
 }

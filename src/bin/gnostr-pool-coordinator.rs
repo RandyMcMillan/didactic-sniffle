@@ -28,12 +28,12 @@ use gnostr_pool_ffi::ipfs_node::{
     self, MeshNode, NodeKind, MINER_MAX_INDEX, MINER_SWARM_BASE,
     POOL_MAX_INDEX, POOL_SWARM_BASE,
 };
+use gnostr_pool_ffi::sidecars;
 use gnostr_pool_ffi::{kubo_api, util};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
@@ -238,20 +238,6 @@ const DASHBOARD_PORT: u16 = 8199;
 // back on this crate's lib, which cargo allows only for dev-dependencies —
 // so build.rs re-derives the same env vars from the same metadata file.)
 const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
-const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
-const TOPIC_SHARES: &str = env!("GNOSTR_POOL_TOPIC_SHARES");
-const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
-const TOPIC_BLOCKS: &str = env!("GNOSTR_POOL_TOPIC_BLOCKS");
-const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
-const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
-
-const POOL_TOPICS: [&str; 5] = [
-    TOPIC_SHARES,
-    TOPIC_TEMPLATES,
-    TOPIC_BLOCKS,
-    TOPIC_CONTROL,
-    TOPIC_MEMPOOL,
-];
 /// Last height with a nonzero regtest subsidy (halving every 150 blocks;
 /// 50 BTC >> 33 == 0).
 const LAST_SUBSIDY_HEIGHT: u64 = 4949;
@@ -318,25 +304,6 @@ fn ipfs_home() -> PathBuf {
     // Kept out of ./ipfs, which is the vendored kubo source tree — --clean
     // may wipe everything under ipfs_home() but must never touch source.
     root().join(".gnostr/pool/.ipfs")
-}
-
-/// Cargo's target directory for builds run in `dir`. Resolved via
-/// `cargo metadata` so CARGO_TARGET_DIR and ~/.cargo/config.toml target-dir
-/// overrides (e.g. a shared cache) are honored; falls back to <dir>/target.
-fn target_dir(dir: &Path) -> PathBuf {
-    let resolved = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(dir)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| {
-            serde_json::from_slice::<serde_json::Value>(&o.stdout).ok()
-        })
-        .and_then(|v| v["target_directory"].as_str().map(String::from));
-    resolved
-        .map(PathBuf::from)
-        .unwrap_or_else(|| dir.join("target"))
 }
 
 // ---------------------------------------------------------------------------
@@ -587,7 +554,7 @@ struct BtcNode {
 /// when missing (debug profile is plenty for regtest).
 fn ensure_rbitcoin_built() -> Option<PathBuf> {
     let rbitcoin = root().join("rbitcoin");
-    let bin = target_dir(&rbitcoin).join("debug/rbitcoin-node");
+    let bin = util::target_dir(&rbitcoin).join("debug/rbitcoin-node");
     if bin.exists() {
         return Some(bin);
     }
@@ -1180,363 +1147,6 @@ fn ensure_reward_accounts(miner_names: &[String], on_qt: bool) {
 // Pubsub sidecars: heartbeats, topic subscriptions, mempool feed
 // ---------------------------------------------------------------------------
 
-/// The Go side keeps one process-global log buffer for all in-process nodes;
-/// drain it into a single file so per-run debugging keeps working now that
-/// there are no per-daemon log files.
-fn start_ipfs_log_drain() {
-    let path = ipfs_home().join("ipfs-nodes.log");
-    std::thread::spawn(move || loop {
-        let logs = ipfs::get_logs();
-        if !logs.is_empty() {
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-            {
-                let _ = f.write_all(logs.as_bytes());
-            }
-        }
-        std::thread::sleep(Duration::from_secs(2));
-    });
-}
-
-/// Publish a health heartbeat every 5s. Miner nodes additionally carry their
-/// nonce partition and a live share count maintained in sidecar files; every
-/// node embeds its BFT clock state when the time-sync sidecar is running.
-fn heartbeat(name: String, node: Arc<ipfs::Node>, peer: String, chain: String) {
-    let nonce_file = ipfs_home().join(format!("{name}.nonce"));
-    let share_file = ipfs_home().join(format!("{name}.shares"));
-    let clock_file = ipfs_home().join(format!("{name}.clock"));
-    std::thread::spawn(move || loop {
-        let mut extra =
-            std::fs::read_to_string(&nonce_file).unwrap_or_default();
-        if let Ok(shares) = std::fs::read_to_string(&share_file) {
-            let n: u64 = shares.trim().parse().unwrap_or(0);
-            extra.push_str(&format!(",\"shares\":{n}"));
-        }
-        if let Ok(clock) = std::fs::read_to_string(&clock_file) {
-            let clock = clock.trim();
-            if !clock.is_empty() {
-                extra.push_str(&format!(",\"clock\":{clock}"));
-            }
-        }
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let payload = format!(
-            "{{\"type\":\"health\",\"pool\":\"{name}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
-        );
-        let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
-        std::thread::sleep(Duration::from_secs(5));
-    });
-}
-
-/// Keep this node joined to every topic mesh. The subscriptions land in
-/// `hold` and must stay alive for the node's lifetime (dropping one
-/// unsubscribes).
-fn subscribe_pool_topics(
-    node: &ipfs::Node,
-    hold: &mut Vec<ipfs::PubSubSubscription>,
-) {
-    for t in POOL_TOPICS {
-        match node.pubsub_subscribe(t) {
-            Ok(sub) => hold.push(sub),
-            Err(e) => eprintln!("warning: subscribe {t} failed: {e}"),
-        }
-    }
-}
-
-/// (--public) Make the pool discoverable on the broader IPFS network.
-/// PubSub topics are not announced in the DHT, so the well-known anchor is a
-/// rendezvous CID — the CID of the bare protocol string (PROTO_ID, e.g.
-/// "gnostr-pool/v1", derived from the pool-bridge crate's Cargo metadata).
-/// Every node re-provides that CID every 5 minutes and connects out to the
-/// other providers it finds; gossipsub takes it from there.
-fn start_discovery_sidecar(api: u16, node: Arc<ipfs::Node>) {
-    let cid = match node.unixfs_add_bytes(PROTO_ID.as_bytes()) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!(
-                "warning: could not compute the rendezvous CID ({e}); public discovery off"
-            );
-            return;
-        }
-    };
-    println!("public discovery: rendezvous {cid} ({PROTO_ID})");
-    std::thread::spawn(move || loop {
-        let _ = kubo_api::post(api, &format!("/routing/provide?arg={cid}"));
-        if let Some(body) = kubo_api::post(
-            api,
-            &format!("/routing/findprovs?arg={cid}&num-providers=20"),
-        ) {
-            // kubo streams NDJSON provider records; peer IDs show up either
-            // top-level or inside a "Responses" array depending on the
-            // record type — take both, skip empties.
-            for line in body.lines() {
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(line)
-                else {
-                    continue;
-                };
-                let mut ids: Vec<String> = Vec::new();
-                if let Some(id) = v["ID"].as_str() {
-                    ids.push(id.to_string());
-                }
-                if let Some(rs) = v["Responses"].as_array() {
-                    for r in rs {
-                        if let Some(id) = r["ID"].as_str() {
-                            ids.push(id.to_string());
-                        }
-                    }
-                }
-                for id in ids {
-                    if !id.is_empty() {
-                        let _ = kubo_api::post(
-                            api,
-                            &format!("/swarm/connect?arg=/p2p/{id}"),
-                        );
-                    }
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_secs(300));
-    });
-}
-
-/// Publish getmempoolinfo + the 40 newest txs on gnostr-pool/mempool/v1
-/// every 2s for the dashboard's mempool tab.
-fn start_mempool_feed(node: Arc<ipfs::Node>) {
-    std::thread::spawn(move || loop {
-        let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
-            .and_then(|s| serde_json::from_str(&s).ok());
-        let Some(info) = info else {
-            std::thread::sleep(Duration::from_secs(5));
-            continue;
-        };
-        let txs: serde_json::Value = btc(&["getrawmempool", "true"])
-            .and_then(|s| {
-                serde_json::from_str::<
-                        serde_json::Map<String, serde_json::Value>,
-                    >(&s)
-                    .ok()
-            })
-            .map(|m| {
-                let mut v: Vec<_> = m.into_iter().collect();
-                v.sort_by_key(|(_, e)| e["time"].as_u64().unwrap_or(0));
-                v.reverse();
-                v.truncate(40);
-                v.into_iter()
-                    .map(|(txid, e)| {
-                        serde_json::json!({
-                            "txid": txid,
-                            "vsize": e["vsize"].as_u64().unwrap_or(0),
-                            "fee": e["fees"]["base"].as_f64().unwrap_or(0.0),
-                            "time": e["time"].as_u64().unwrap_or(0),
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .map(serde_json::Value::Array)
-            .unwrap_or(serde_json::json!([]));
-        let height: u64 = btc(&["getblockcount"])
-            .and_then(|h| h.parse().ok())
-            .unwrap_or(0);
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let payload = serde_json::json!({
-            "type": "mempool",
-            "height": height,
-            "size": info["size"].as_u64().unwrap_or(0),
-            "bytes": info["bytes"].as_u64().unwrap_or(0),
-            "usage": info["usage"].as_u64().unwrap_or(0),
-            "total_fee": info["total_fee"].as_f64().unwrap_or(0.0),
-            "min_fee": info["mempoolminfee"].as_f64().unwrap_or(0.0),
-            "txs": txs,
-            "ts": ts,
-        });
-        let _ =
-            node.pubsub_publish(TOPIC_MEMPOOL, payload.to_string().as_bytes());
-        std::thread::sleep(Duration::from_secs(2));
-    });
-    println!("mempool feed: publishing {TOPIC_MEMPOOL} every 2s");
-}
-
-/// Publish the current block template — what the miners are mining right
-/// now — on gnostr-pool/templates/v1 every 2s for the dashboard's local tab.
-fn start_template_feed(node: Arc<ipfs::Node>) {
-    std::thread::spawn(move || loop {
-        let tpl: Option<serde_json::Value> =
-            btc(&["getblocktemplate", "{\"rules\":[\"segwit\"]}"])
-                .and_then(|s| serde_json::from_str(&s).ok());
-        let Some(tpl) = tpl else {
-            std::thread::sleep(Duration::from_secs(5));
-            continue;
-        };
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let payload = serde_json::json!({
-            "type": "template",
-            "height": tpl["height"].as_u64().unwrap_or(0),
-            "prev_hash": tpl["previousblockhash"].as_str().unwrap_or(""),
-            "bits": tpl["bits"].as_str().unwrap_or(""),
-            "target": tpl["target"].as_str().unwrap_or(""),
-            "curtime": tpl["curtime"].as_u64().unwrap_or(0),
-            "coinbase_value": tpl["coinbasevalue"].as_u64().unwrap_or(0),
-            "tx_count": tpl["transactions"]
-                .as_array()
-                .map(|t| t.len())
-                .unwrap_or(0),
-            "ts": ts,
-        });
-        let _ = node
-            .pubsub_publish(TOPIC_TEMPLATES, payload.to_string().as_bytes());
-        std::thread::sleep(Duration::from_secs(2));
-    });
-    println!("template feed: publishing {TOPIC_TEMPLATES} every 2s");
-}
-
-/// Launch the BFT time-sync sidecar for a node: samples peer heartbeats on
-/// the control topic, runs the Marzullo/BFT consensus, and writes the clock
-/// state to `$IPFS_HOME/<name>.clock` for the heartbeat to embed.
-fn start_time_sync(node: &MeshNode) {
-    #[cfg(debug_assertions)]
-    {
-        // Build once (no-op after the first call) in debug mode.
-        let _ = Command::new("cargo")
-            .args(["build", "--bin", "gnostr-time-sync"])
-            .current_dir(root())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-
-    // Resolve binary path based on configuration profile
-    #[cfg(debug_assertions)]
-    let bin = target_dir(root()).join("debug/gnostr-time-sync");
-
-    #[cfg(not(debug_assertions))]
-    let bin = {
-        // Detect system-installed gnostr-time-sync via 'which' in release mode
-        match Command::new("which").arg("gnostr-time-sync").output() {
-            Ok(output) if output.status.success() => {
-                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                PathBuf::from(path_str)
-            }
-            _ => PathBuf::from("gnostr-time-sync"),
-        }
-    };
-    if !bin.exists() {
-        eprintln!(
-            "warning: gnostr-time-sync not built; node runs on system time."
-        );
-        return;
-    }
-    let logf = match std::fs::File::create(
-        ipfs_home().join(format!("{}.clock.log", node.name)),
-    ) {
-        Ok(f) => f,
-        Err(_) => return,
-    };
-    match Command::new(bin)
-        .args([
-            "--api",
-            &node.api.to_string(),
-            "--name",
-            &node.name,
-            "--peer",
-            &node.peer,
-            "--clock-file",
-            &ipfs_home()
-                .join(format!("{}.clock", node.name))
-                .to_string_lossy(),
-        ])
-        .stdout(logf.try_clone().unwrap())
-        .stderr(logf)
-        .spawn()
-    {
-        Ok(child) => {
-            track(&child);
-        }
-        Err(e) => eprintln!(
-            "warning: could not start time sync for {}: {e}",
-            node.name
-        ),
-    }
-}
-
-/// Launch the pool-verified hash-rate sidecar (docs/
-/// DECENTRALIZED_MINING_STRATEGY.md) for a node. The node name is the role:
-/// `miner-N` measures its hash rate (BFT-timed windows + share grinding),
-/// `pool-N` verifies every miner's shares and attests `hashrate-score`s on
-/// the control topic that the dashboard renders as pool-verified H/s.
-/// Consensus time comes from the time-sync sidecar's clock file, so
-/// start_hashrate must be called after start_time_sync.
-fn start_hashrate(node: &MeshNode) {
-    let _ = Command::new("cargo")
-        .args(["build", "--bin", "gnostr-hashrate"])
-        .current_dir(root())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    let bin = target_dir(root()).join("debug/gnostr-hashrate");
-    if !bin.exists() {
-        eprintln!(
-            "warning: gnostr-hashrate not built; node has no verified H/s"
-        );
-        return;
-    }
-    let logf = match std::fs::File::create(
-        ipfs_home().join(format!("{}.hashrate.log", node.name)),
-    ) {
-        Ok(f) => f,
-        Err(_) => return,
-    };
-    match Command::new(bin)
-        .args([
-            "--api",
-            &node.api.to_string(),
-            "--name",
-            &node.name,
-            "--peer",
-            &node.peer,
-            "--clock-file",
-            &ipfs_home()
-                .join(format!("{}.clock", node.name))
-                .to_string_lossy(),
-        ])
-        .args(if DEBUG_QUORUM.load(Ordering::Relaxed) {
-            [
-                "--share-bits",
-                "16",
-                "--window-secs",
-                "4",
-                "--lead-secs",
-                "1",
-                "--grace-secs",
-                "1",
-            ]
-            .as_slice()
-        } else {
-            [""; 0].as_slice()
-        })
-        .stdout(logf.try_clone().unwrap())
-        .stderr(logf)
-        .spawn()
-    {
-        Ok(child) => {
-            track(&child);
-        }
-        Err(e) => eprintln!(
-            "warning: could not start hash-rate sidecar for {}: {e}",
-            node.name
-        ),
-    }
-}
-
 /// Aggregate the pools' verified hashrate-scores (their `<pool>.scores`
 /// sidecar files) into the coinbase split the pool server reads (docs/
 /// DECENTRALIZED_MINING_STRATEGY.md): each miner's weight is its median
@@ -1839,7 +1449,7 @@ fn start_pool_server(
             String::from_utf8_lossy(&build.stderr).trim()
         ));
     }
-    let bin = target_dir(&root().join("pleblottery"))
+    let bin = util::target_dir(&root().join("pleblottery"))
         .join("debug/gnostr-pool-server");
     let logf = std::fs::File::create(log_path()).map_err(|e| {
         format!("could not create {}: {e}", log_path().display())
@@ -2020,7 +1630,7 @@ fn cpu_miner_binary() -> Option<PathBuf> {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            let bin = target_dir(&miner_dir).join("debug/cpu_miner_sv2");
+            let bin = util::target_dir(&miner_dir).join("debug/cpu_miner_sv2");
             return bin.exists().then_some(bin);
         }
         #[cfg(not(debug_assertions))]
@@ -2166,7 +1776,7 @@ fn start_dashboard(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let bin = target_dir(root()).join("debug/gnostr-pool-dashboard");
+    let bin = util::target_dir(root()).join("debug/gnostr-pool-dashboard");
     if !bin.exists() {
         eprintln!("warning: dashboard binary not built; skipping dashboard.");
         return;
@@ -2310,7 +1920,7 @@ fn main() {
             std::process::exit(1);
         }
         ipfs_node::reap_orphans(&ipfs_home());
-        start_ipfs_log_drain();
+        sidecars::start_ipfs_log_drain(&ipfs_home());
         let Some(node) = ipfs_node::claim_and_start(
                 NodeKind::Miner,
                 &mut skip,
@@ -2344,21 +1954,22 @@ fn main() {
         if connect_node(node.api, &target) {
             println!("connected via {target}");
         }
-        subscribe_pool_topics(&node.handle, &mut subs);
-        start_time_sync(&node);
+        sidecars::subscribe_pool_topics(&node.handle, &mut subs);
+        sidecars::start_time_sync(&node, &ipfs_home());
         // This miner measures its hash rate for the mesh's pools.
-        start_hashrate(&node);
-        heartbeat(
-            node.name.clone(),
-            node.handle.clone(),
-            node.peer.clone(),
-            btc_node.chain.clone(),
-        );
+        sidecars::start_hashrate(&node, &ipfs_home(), DEBUG_QUORUM.load(Ordering::Relaxed));
+        sidecars::heartbeat(
+                node.name.clone(),
+                node.handle.clone(),
+                node.peer.clone(),
+                btc_node.chain.clone(),
+                ipfs_home(),
+            );
         if args.public {
-            start_discovery_sidecar(node.api, node.handle.clone());
+            sidecars::start_discovery_sidecar(node.api, node.handle.clone());
         }
-        start_mempool_feed(node.handle.clone());
-        start_template_feed(node.handle.clone());
+        sidecars::start_mempool_feed(node.handle.clone(), btc);
+        sidecars::start_template_feed(node.handle.clone(), btc);
 
         println!("{} up: peer {}", node.name, node.peer);
         println!(
@@ -2398,7 +2009,7 @@ fn main() {
 
     if ipfs_pool {
         ipfs_node::reap_orphans(&ipfs_home());
-        start_ipfs_log_drain();
+        sidecars::start_ipfs_log_drain(&ipfs_home());
         for _ in 0..pools {
             let Some(node) = ipfs_node::claim_and_start(
                     NodeKind::Pool,
@@ -2475,21 +2086,22 @@ fn main() {
 
         // Join every topic mesh, then time sync, heartbeats + mempool feed.
         for n in &all {
-            subscribe_pool_topics(&n.handle, &mut subs);
+            sidecars::subscribe_pool_topics(&n.handle, &mut subs);
         }
         for n in &all {
-            start_time_sync(n);
+            sidecars::start_time_sync(n, &ipfs_home());
             // Pool-verified hash rate: miners measure in BFT-timed windows;
             // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
-            start_hashrate(n);
-            heartbeat(
-                n.name.clone(),
-                n.handle.clone(),
-                n.peer.clone(),
-                btc_node.chain.clone(),
-            );
+            sidecars::start_hashrate(n, &ipfs_home(), DEBUG_QUORUM.load(Ordering::Relaxed));
+            sidecars::heartbeat(
+                    n.name.clone(),
+                    n.handle.clone(),
+                    n.peer.clone(),
+                    btc_node.chain.clone(),
+                    ipfs_home(),
+                );
             if args.public {
-                start_discovery_sidecar(n.api, n.handle.clone());
+                sidecars::start_discovery_sidecar(n.api, n.handle.clone());
             }
         }
         // Consensus-driven coinbase split: every pool's verified scores
@@ -2497,8 +2109,8 @@ fn main() {
         start_reward_split(
             nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
         );
-        start_mempool_feed(nodes[0].handle.clone());
-        start_template_feed(nodes[0].handle.clone());
+        sidecars::start_mempool_feed(nodes[0].handle.clone(), btc);
+        sidecars::start_template_feed(nodes[0].handle.clone(), btc);
 
         println!("IPFS pool cluster up ({} nodes):", all.len());
         for n in &all {
