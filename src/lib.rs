@@ -1,5 +1,6 @@
 pub mod bft_time;
 pub mod dashboard;
+pub mod hashrate;
 pub mod pubsub;
 pub mod time_sync;
 pub mod topics;
