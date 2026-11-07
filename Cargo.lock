@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "gnostr-pool-ffi"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "clap",
  "crossterm",
