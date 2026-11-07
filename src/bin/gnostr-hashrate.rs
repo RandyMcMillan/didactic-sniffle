@@ -19,12 +19,12 @@
 //! trusted the miner's embedded timestamp, which a miner could backdate).
 
 use clap::Parser;
-use gnostr_pool_ffi::topics::{decode_base64url, encode_topic};
+use gnostr_pool_ffi::pubsub::{publish, spawn_subscription};
+use gnostr_pool_ffi::time_sync::system_unix;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -94,80 +94,6 @@ struct Args {
     max_window_len: f64,
 }
 
-/// Spawn a streaming HTTP pubsub subscription on `topic` and feed decoded
-/// payload lines into the returned channel.
-fn spawn_subscription(
-    api: u16,
-    topic: &str,
-) -> (Child, mpsc::Receiver<String>) {
-    let mut child = Command::new("curl")
-        .args([
-            "--disable",
-            "-sfN",
-            "-X",
-            "POST",
-            &format!(
-                "http://127.0.0.1:{api}/api/v0/pubsub/sub?arg={}",
-                encode_topic(topic)
-            ),
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("failed to start pubsub subscription");
-    let stdout = child.stdout.take().expect("subscription stdout");
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        // kubo streams one JSON envelope per line; the message payload is the
-        // base64url "data" field.
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let Ok(env) = serde_json::from_str::<serde_json::Value>(&line)
-            else {
-                continue;
-            };
-            let Some(data) = env["data"].as_str() else {
-                continue;
-            };
-            let Some(bytes) = decode_base64url(data) else {
-                continue;
-            };
-            if let Ok(text) = String::from_utf8(bytes) {
-                if tx.send(text).is_err() {
-                    return;
-                }
-            }
-        }
-    });
-    (child, rx)
-}
-
-/// Publish a payload on `topic` (curl -F file=@-).
-fn publish(api: u16, topic: &str, payload: &str) {
-    if let Ok(mut c) = Command::new("curl")
-        .args([
-            "--disable",
-            "-sf",
-            "-X",
-            "POST",
-            "-F",
-            "file=@-",
-            &format!(
-                "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
-                encode_topic(topic)
-            ),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = c.stdin.take() {
-            let _ = stdin.write_all(payload.as_bytes());
-        }
-        let _ = c.wait();
-    }
-}
-
 /// Double-SHA256 of the share preimage. The window start is bound into the
 /// preimage, so shares for a window cannot be pre-mined before that window
 /// is announced.
@@ -196,13 +122,6 @@ fn leading_zero_bits(hash: &[u8; 32]) -> u32 {
 
 fn hex(b: &[u8; 32]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-fn system_unix() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
 }
 
 /// The time-sync sidecar's BFT clock, extrapolated between file reads with
