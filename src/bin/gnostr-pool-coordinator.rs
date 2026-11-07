@@ -25,15 +25,11 @@ use clap::Parser;
 use gnostr_pool_ffi::cli::{self, Args};
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, tracked};
-use gnostr_pool_ffi::dashboard;
-use gnostr_pool_ffi::ipfs_node::{self, MeshNode, NodeKind};
-use gnostr_pool_ffi::chain::{self, btc};
+use gnostr_pool_ffi::chain;
 use gnostr_pool_ffi::cpu_miner;
 use gnostr_pool_ffi::orchestrator;
 use gnostr_pool_ffi::paths;
 use gnostr_pool_ffi::pool_server;
-use gnostr_pool_ffi::sidecars;
-use gnostr_pool_ffi::swarm;
 use gnostr_pool_ffi::util;
 use std::time::Duration;
 
@@ -133,10 +129,7 @@ fn main() {
         chain::start_gui();
     }
 
-    let ipfs_pool = std::env::var("IPFS_POOL").as_deref() != Ok("0");
     let _ = std::fs::create_dir_all(paths::ipfs_home());
-    let mut skip: Vec<String> = Vec::new();
-    let mut locks: Vec<String> = Vec::new();
     // Pubsub subscription handles — dropping one unsubscribes, so they are
     // held here for the whole run.
     let mut subs: Vec<ipfs::PubSubSubscription> = Vec::new();
@@ -149,133 +142,13 @@ fn main() {
 
     // --- cluster mode -------------------------------------------------------
     let pools = args.pools.unwrap_or(1);
-    let mut nodes: Vec<MeshNode> = Vec::new();
-    let mut miner_nodes: Vec<MeshNode> = Vec::new();
-
-    if ipfs_pool {
-        ipfs_node::reap_orphans(&paths::ipfs_home());
-        sidecars::start_ipfs_log_drain(&paths::ipfs_home());
-        for _ in 0..pools {
-            let Some(node) = ipfs_node::claim_and_start(
-                    NodeKind::Pool,
-                    &mut skip,
-                    &mut locks,
-                    args.public,
-                    &paths::ipfs_home(),
-                ) else {
-                eprintln!("error: could not start a pool node");
-                std::process::exit(1);
-            };
-            nodes.push(node);
-        }
-        // One mesh node per declared miner — --miners N really runs N miners.
-        for _ in 0..args.miners {
-            let Some(node) = ipfs_node::claim_and_start(
-                    NodeKind::Miner,
-                    &mut skip,
-                    &mut locks,
-                    args.public,
-                    &paths::ipfs_home(),
-                ) else {
-                eprintln!("error: could not start a miner node");
-                std::process::exit(1);
-            };
-            let _ = std::fs::remove_file(
-                paths::ipfs_home().join(format!("{}.nonce", node.name)),
-            );
-            let _ = std::fs::remove_file(
-                paths::ipfs_home().join(format!("{}.shares", node.name)),
-            );
-            miner_nodes.push(node);
-        }
-        // One reward-account wallet per miner for the coinbase split.
-        chain::ensure_reward_accounts(
-            &miner_nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
-            args.gui,
-            &paths::ipfs_home(),
-        );
-
-        // Full-mesh connect within the new cluster.
-        let all: Vec<&MeshNode> =
-            nodes.iter().chain(miner_nodes.iter()).collect();
-        for a in &all {
-            for b in &all {
-                if a.name != b.name {
-                    swarm::connect_node(
-                        a.api,
-                        &format!(
-                            "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-                            b.swarm, b.peer
-                        ),
-                    );
-                }
-            }
-        }
-
-        // Branch onto a running mesh through the given peer.
-        let mut branch_target = None;
-        if let Some(connect) = args.connect.as_deref() {
-            match swarm::resolve_target(nodes[0].api, connect) {
-                Some(t) => {
-                    for n in &all {
-                        swarm::connect_node(n.api, &t);
-                    }
-                    println!("branched onto mesh via {t}");
-                    branch_target = Some(t);
-                }
-                None => {
-                    eprintln!("error: could not reach peer {connect}");
-                    std::process::exit(1);
-                }
-            }
-        }
-
-        // Join every topic mesh, then time sync, heartbeats + mempool feed.
-        for n in &all {
-            sidecars::subscribe_pool_topics(&n.handle, &mut subs);
-        }
-        for n in &all {
-            sidecars::start_time_sync(n, &paths::ipfs_home());
-            // Pool-verified hash rate: miners measure in BFT-timed windows;
-            // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
-            sidecars::start_hashrate(n, &paths::ipfs_home(), paths::debug_quorum());
-            sidecars::heartbeat(
-                    n.name.clone(),
-                    n.handle.clone(),
-                    n.peer.clone(),
-                    btc_node.chain.clone(),
-                    paths::ipfs_home(),
-                );
-            if args.public {
-                sidecars::start_discovery_sidecar(n.api, n.handle.clone());
-            }
-        }
-        // Consensus-driven coinbase split: every pool's verified scores
-        // become the miner weights in the pool server's coinbase.
-        chain::start_reward_split(
-            nodes.iter().map(|n| n.name.clone()).collect::<Vec<_>>(),
-            paths::ipfs_home(),
-            paths::debug_quorum(),
-        );
-        sidecars::start_mempool_feed(nodes[0].handle.clone(), btc);
-        sidecars::start_template_feed(nodes[0].handle.clone(), btc);
-
-        println!("IPFS pool cluster up ({} nodes):", all.len());
-        for n in &all {
-            println!(
-                "  {}: peer {} api http://127.0.0.1:{}",
-                n.name, n.peer, n.api
-            );
-        }
-
-        dashboard::start(
-            &all.into_iter().cloned().collect::<Vec<_>>(),
-            branch_target.as_deref(),
-            args.dashboard,
-            &paths::ipfs_home(),
-            DASHBOARD_PORT,
-        );
-    }
+    let (nodes, miner_nodes) = orchestrator::cluster_mesh(
+        &args,
+        &btc_node,
+        pools,
+        DASHBOARD_PORT,
+        &mut subs,
+    );
 
     if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {
         println!("IPFS_MESH_ONLY=1: mesh running, mining stack not started. Ctrl-C to stop.");
