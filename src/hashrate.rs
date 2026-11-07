@@ -307,6 +307,71 @@ fn win_key(start: f64) -> u64 {
     (start * 1000.0).round() as u64
 }
 
+/// What the verifier decided about one share message.
+#[derive(Debug, PartialEq, Eq)]
+enum ShareVerdict {
+    /// Counted: recomputed PoW meets the protocol target.
+    Accepted,
+    /// Seen and ruled out: counted in the window's `rejected` tally.
+    Rejected,
+    /// Dropped without a verdict: a share for a window start we are not
+    /// tracking (no counter — it may belong to another pool's view).
+    Ignored,
+}
+
+/// Pure share-verification decision, extracted from the verifier loop so the
+/// anti-fake invariants are unit-testable. `miner` is the wire name (the
+/// window map key), `receipt` the verifier's own consensus time when the
+/// share arrived. Order matters and is part of the security policy:
+/// a late share does NOT consume its nonce (the miner may resubmit inside a
+/// future window's bound... no — the nonce is window-bound via the preimage,
+/// so marking it seen would only wrongly reject a legitimately-timely retry
+/// of the same message), while a PoW-failing share DOES (it can never become
+/// valid).
+fn verify_share(
+    ws: &mut WindowState,
+    miner: &str,
+    win: f64,
+    nonce: u64,
+    hash_hex: &str,
+    receipt: f64,
+    share_bits: u32,
+    grace_secs: f64,
+) -> ShareVerdict {
+    if (win - ws.start).abs() > f64::EPSILON {
+        return ShareVerdict::Ignored; // stale-window share
+    }
+    // Arrival bound on OUR clock: a share that reaches us after the window
+    // plus grace was not mined inside the window, no matter what timestamp
+    // the miner attached.
+    if !(ws.start..=ws.end + grace_secs).contains(&receipt) {
+        ws.rejected += 1;
+        return ShareVerdict::Rejected;
+    }
+    if !ws.seen.insert(nonce) {
+        ws.rejected += 1; // duplicate
+        return ShareVerdict::Rejected;
+    }
+    // Recompute the PoW: the hash must match the claim and meet the
+    // PROTOCOL target, not the claimed bits.
+    let actual = share_hash(ws.start, miner, nonce);
+    let bits = leading_zero_bits(&actual);
+    if hex(&actual) != hash_hex || bits < share_bits {
+        ws.rejected += 1;
+        return ShareVerdict::Rejected;
+    }
+    ws.accepted += 1;
+    ws.bits_sum += bits as u64;
+    ShareVerdict::Accepted
+}
+
+/// Un-fakeable window score: sum-of-work per consensus second. Each accepted
+/// share represents 2^target expected hashes; crediting achieved bits would
+/// be luck-dominated, crediting claimed bits farmable with weak shares.
+fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
+    accepted as f64 * (share_bits as f64).exp2() / secs
+}
+
 /// Pool role: collect window announcements (control topic) and shares
 /// (hashrate topic), verify every share independently — recompute the PoW,
 /// require the protocol target bits, bound arrivals by the verifier's own
@@ -425,33 +490,17 @@ pub fn run_verifier(args: &HashrateConfig) {
                     else {
                         continue; // no accepted window from this miner
                     };
-                    if (win - ws.start).abs() > f64::EPSILON {
-                        continue; // stale-window share
-                    }
-                    // Arrival bound on OUR clock: a share that reaches us
-                    // after the window plus grace was not mined inside the
-                    // window, no matter what timestamp the miner attached.
                     let receipt = clock.now();
-                    if !(ws.start..=ws.end + args.grace_secs).contains(&receipt)
-                    {
-                        ws.rejected += 1;
-                        continue;
-                    }
-                    if !ws.seen.insert(nonce) {
-                        ws.rejected += 1; // duplicate
-                        continue;
-                    }
-                    // Recompute the PoW: the hash must match the claim and
-                    // meet the PROTOCOL target, not the claimed bits.
-                    let actual = share_hash(ws.start, miner, nonce);
-                    if hex(&actual) != hash_hex
-                        || leading_zero_bits(&actual) < args.share_bits
-                    {
-                        ws.rejected += 1;
-                        continue;
-                    }
-                    ws.accepted += 1;
-                    ws.bits_sum += leading_zero_bits(&actual) as u64;
+                    let _ = verify_share(
+                        ws,
+                        miner,
+                        win,
+                        nonce,
+                        hash_hex,
+                        receipt,
+                        args.share_bits,
+                        args.grace_secs,
+                    );
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -475,12 +524,7 @@ pub fn run_verifier(args: &HashrateConfig) {
             }
             ws.attested = true;
             let secs = ws.end - ws.start;
-            // Sum-of-work per consensus second: each accepted share
-            // represents 2^target expected hashes. Crediting achieved bits
-            // would be luck-dominated; crediting claimed bits would be
-            // farmable with weak shares.
-            let score =
-                ws.accepted as f64 * (args.share_bits as f64).exp2() / secs;
+            let score = window_score(ws.accepted, args.share_bits, secs);
             let avg = if ws.accepted > 0 {
                 ws.bits_sum as f64 / ws.accepted as f64
             } else {
@@ -572,5 +616,137 @@ mod tests {
     fn win_key_millis_roundtrip() {
         assert_eq!(win_key(12345.6789), 12_345_679);
         assert_eq!(win_key(0.0), 0);
+    }
+
+    fn ws(start: f64, end: f64) -> WindowState {
+        WindowState {
+            start,
+            end,
+            miner_name: "miner-1@abcd1234".into(),
+            seen: HashSet::new(),
+            accepted: 0,
+            rejected: 0,
+            bits_sum: 0,
+            attested: false,
+        }
+    }
+
+    /// The lowest nonce whose share hash meets `bits`, plus its hash hex —
+    /// found by grinding exactly like a miner would.
+    fn grind(start: f64, miner: &str, bits: u32) -> (u64, String) {
+        let mut n = 0u64;
+        loop {
+            let h = share_hash(start, miner, n);
+            if leading_zero_bits(&h) >= bits {
+                return (n, hex(&h));
+            }
+            n += 1;
+        }
+    }
+
+    #[test]
+    fn share_meeting_target_accepted() {
+        let mut w = ws(1000.0, 1004.0);
+        let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
+        let v = verify_share(
+            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0,
+        );
+        assert_eq!(v, ShareVerdict::Accepted);
+        assert_eq!(w.accepted, 1);
+        assert_eq!(w.rejected, 0);
+    }
+
+    #[test]
+    fn late_share_rejected_and_does_not_consume_nonce() {
+        let mut w = ws(1000.0, 1004.0);
+        let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
+        // receipt past end + grace: rejected...
+        let v = verify_share(
+            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1006.0, 8, 1.0,
+        );
+        assert_eq!(v, ShareVerdict::Rejected);
+        assert_eq!(w.rejected, 1);
+        // ...and the nonce is NOT marked seen: a retransmit inside the
+        // bound (e.g. the first copy was misrouted) still counts.
+        let v = verify_share(
+            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1002.0, 8, 1.0,
+        );
+        assert_eq!(v, ShareVerdict::Accepted);
+        assert_eq!(w.accepted, 1);
+    }
+
+    #[test]
+    fn duplicate_nonce_rejected() {
+        let mut w = ws(1000.0, 1004.0);
+        let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
+        assert_eq!(
+            verify_share(&mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0),
+            ShareVerdict::Accepted
+        );
+        assert_eq!(
+            verify_share(&mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0),
+            ShareVerdict::Rejected
+        );
+        assert_eq!(w.accepted, 1);
+        assert_eq!(w.rejected, 1);
+    }
+
+    #[test]
+    fn forged_hash_rejected() {
+        // Claimed hash does not recompute from the preimage: rejected and
+        // the nonce consumed (a wrong-hash share can never become valid).
+        let mut w = ws(1000.0, 1004.0);
+        let (_, real) = grind(1000.0, "miner-1@abcd1234", 8);
+        let v = verify_share(
+            &mut w,
+            "miner-1@abcd1234",
+            1000.0,
+            42,
+            &real, // hash belongs to the ground nonce, not 42
+            1001.0,
+            8,
+            1.0,
+        );
+        assert_eq!(v, ShareVerdict::Rejected);
+        assert!(w.seen.contains(&42));
+    }
+
+    #[test]
+    fn below_protocol_target_rejected_even_if_hash_matches() {
+        // A valid 8-bit share presented to a 16-bit-target pool: the hash
+        // recomputes fine but fails the PROTOCOL target. Target strength is
+        // the pool's call, never the miner's claim.
+        let mut w = ws(1000.0, 1004.0);
+        let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
+        let v = verify_share(
+            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 16, 1.0,
+        );
+        assert_eq!(v, ShareVerdict::Rejected);
+        assert_eq!(w.rejected, 1);
+    }
+
+    #[test]
+    fn wrong_window_start_ignored_not_rejected() {
+        // A share for a different round of the same miner: no verdict, no
+        // counters — it may belong to a window this pool never accepted.
+        let mut w = ws(1000.0, 1004.0);
+        let (n, h) = grind(2000.0, "miner-1@abcd1234", 8);
+        let v = verify_share(
+            &mut w, "miner-1@abcd1234", 2000.0, n, &h, 1001.0, 8, 1.0,
+        );
+        assert_eq!(v, ShareVerdict::Ignored);
+        assert_eq!(w.accepted + w.rejected, 0);
+    }
+
+    #[test]
+    fn window_score_is_expected_work_per_second() {
+        // 4 accepted 8-bit shares over a 4s window: 4 * 256 / 4 = 256 H/s.
+        let s = window_score(4, 8, 4.0);
+        assert!((s - 256.0).abs() < f64::EPSILON);
+        // Linearity in accepted, inverse in secs, exp2 in target bits.
+        assert!((window_score(8, 8, 4.0) - 512.0).abs() < f64::EPSILON);
+        assert!((window_score(4, 8, 8.0) - 128.0).abs() < f64::EPSILON);
+        assert!((window_score(4, 9, 4.0) - 512.0).abs() < f64::EPSILON);
+        assert_eq!(window_score(0, 8, 4.0), 0.0);
     }
 }
