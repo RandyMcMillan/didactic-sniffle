@@ -953,6 +953,62 @@ pub fn ensure_reward_accounts(
 /// (nothing verified in the last 3 minutes) or without a reward-account
 /// address are not paid; when nobody is eligible the split file is removed
 /// and the pool pays the single configured address again.
+///
+/// Pure aggregation, split out of the loop below so the payout math is
+/// unit-testable without timers or the filesystem: `pool_scores` is each
+/// pool's raw scores-file text keyed by pool name, `accounts` the miner ->
+/// reward address map. Returns (miner, address, median H/s) sorted by miner
+/// for a stable summary line.
+fn aggregate_rates(
+    pool_scores: &[(String, String)],
+    accounts: &std::collections::HashMap<String, String>,
+    now: f64,
+    stale_after: f64,
+) -> Vec<(String, String, f64)> {
+    // Verified rates per miner, one entry per pool's attestation.
+    let mut by_miner: std::collections::HashMap<String, Vec<f64>> =
+        std::collections::HashMap::new();
+    for (_, text) in pool_scores {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+            continue;
+        };
+        let Some(entries) = v.as_object() else {
+            continue;
+        };
+        for (miner, e) in entries {
+            let (Some(hr), Some(ts)) =
+                (e["hashrate"].as_f64(), e["ts"].as_f64())
+            else {
+                continue;
+            };
+            if now - ts > stale_after {
+                continue;
+            }
+            by_miner.entry(miner.clone()).or_default().push(hr);
+        }
+    }
+
+    let mut rates: Vec<(String, String, f64)> = Vec::new();
+    for (miner, mut hrs) in by_miner {
+        hrs.sort_by(f64::total_cmp);
+        let mid = hrs.len() / 2;
+        let median = if hrs.len() % 2 == 1 {
+            hrs[mid]
+        } else {
+            (hrs[mid - 1] + hrs[mid]) / 2.0
+        };
+        if median <= 0.0 {
+            continue;
+        }
+        let Some(addr) = accounts.get(&miner) else {
+            continue;
+        };
+        rates.push((miner, addr.clone(), median));
+    }
+    rates.sort_by(|a, b| a.0.cmp(&b.0));
+    rates
+}
+
 pub fn start_reward_split(
     pool_names: Vec<String>,
     ipfs_home: PathBuf,
@@ -972,32 +1028,13 @@ pub fn start_reward_split(
                 .unwrap_or_default()
                 .as_secs_f64();
 
-            // Verified rates per miner, one entry per pool's attestation.
-            let mut by_miner: std::collections::HashMap<String, Vec<f64>> =
-                std::collections::HashMap::new();
+            // Verified rates per miner, one raw scores file per pool.
+            let mut pool_scores: Vec<(String, String)> = Vec::new();
             for p in &pool_names {
-                let Ok(text) =
+                if let Ok(text) =
                     std::fs::read_to_string(ipfs_home.join(format!("{p}.scores")))
-                else {
-                    continue;
-                };
-                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
-                else {
-                    continue;
-                };
-                let Some(entries) = v.as_object() else {
-                    continue;
-                };
-                for (miner, e) in entries {
-                    let (Some(hr), Some(ts)) =
-                        (e["hashrate"].as_f64(), e["ts"].as_f64())
-                    else {
-                        continue;
-                    };
-                    if now - ts > stale_after {
-                        continue;
-                    }
-                    by_miner.entry(miner.clone()).or_default().push(hr);
+                {
+                    pool_scores.push((p.clone(), text));
                 }
             }
 
@@ -1010,6 +1047,12 @@ pub fn start_reward_split(
                 .and_then(|t| serde_json::from_str(&t).ok())
                 .unwrap_or_default();
 
+            let rates = aggregate_rates(&pool_scores, &accounts, now, stale_after);
+            // Miners with at least one fresh, payable score — the quorum-hold
+            // view: every miner with a reward account must be in this set.
+            let scored: std::collections::HashSet<String> =
+                rates.iter().map(|(m, _, _)| m.clone()).collect();
+
             // Debug quorum: once the first miner is verified, hold the
             // announcement until EVERY miner with a reward account has a
             // fresh score — up to 45s more (a few measurement rounds) —
@@ -1018,7 +1061,7 @@ pub fn start_reward_split(
             // score, not to aggregator start (mesh boot takes most of
             // the lead time).
             let complete = accounts.is_empty()
-                || accounts.keys().all(|m| by_miner.contains_key(m));
+                || accounts.keys().all(|m| scored.contains(m));
             if !complete && last_summary.is_empty() {
                 let first = *first_score_at.get_or_insert(now);
                 if !debug || now - first < 45.0 {
@@ -1030,33 +1073,13 @@ pub fn start_reward_split(
                 first_score_at = None;
             }
 
-            let mut rates: Vec<(String, String, f64)> = Vec::new();
-            let mut total = 0.0f64;
-            for (miner, mut hrs) in by_miner {
-                hrs.sort_by(f64::total_cmp);
-                let mid = hrs.len() / 2;
-                let median = if hrs.len() % 2 == 1 {
-                    hrs[mid]
-                } else {
-                    (hrs[mid - 1] + hrs[mid]) / 2.0
-                };
-                if median <= 0.0 {
-                    continue;
-                }
-                let Some(addr) = accounts.get(&miner) else {
-                    continue;
-                };
-                total += median;
-                rates.push((miner, addr.clone(), median));
-            }
+            let rates = aggregate_rates(&pool_scores, &accounts, now, stale_after);
+            let total: f64 = rates.iter().map(|(_, _, r)| r).sum();
 
             let path = coinbase_outputs_path(&ipfs_home);
             if total <= 0.0 || rates.is_empty() {
                 let _ = std::fs::remove_file(&path);
             } else {
-                // Sort by miner name so the printed summary is stable across
-                // rounds (HashMap iteration order would flip it constantly).
-                rates.sort_by(|a, b| a.0.cmp(&b.0));
                 let outputs: Vec<_> = rates
                     .iter()
                     .map(|(m, a, r)| {
@@ -1113,4 +1136,137 @@ pub fn start_reward_split(
 /// the pleblottery source tree.
 pub fn coinbase_outputs_path(ipfs_home: &Path) -> PathBuf {
     ipfs_home.join("coinbase-outputs.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pool scores file: miner ident -> {hashrate, ts}.
+    fn scores(entries: &[(&str, f64, f64)]) -> String {
+        let m: serde_json::Map<String, serde_json::Value> = entries
+            .iter()
+            .map(|(m, hr, ts)| {
+                (
+                    m.to_string(),
+                    serde_json::json!({"hashrate": hr, "ts": ts}),
+                )
+            })
+            .collect();
+        serde_json::Value::Object(m).to_string()
+    }
+
+    fn accounts(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(m, a)| (m.to_string(), a.to_string()))
+            .collect()
+    }
+
+    const NOW: f64 = 1_000_000.0;
+
+    #[test]
+    fn aggregate_median_across_pools() {
+        // Two pools attest three miners; the miner's rate is the MEDIAN
+        // across pools, not the mean — a single inflated attestation must
+        // not move a miner's pay.
+        let pool_scores = vec![
+            ("pool-1".into(), scores(&[
+                ("miner-1@a", 100.0, NOW),
+                ("miner-2@b", 200.0, NOW),
+            ])),
+            ("pool-2".into(), scores(&[
+                ("miner-1@a", 104.0, NOW),
+                ("miner-2@b", 208.0, NOW),
+                ("miner-3@c", 300.0, NOW),
+            ])),
+            ("pool-3".into(), scores(&[
+                ("miner-1@a", 10_000.0, NOW), // outlier: median ignores it
+                ("miner-2@b", 202.0, NOW),
+                ("miner-3@c", 360.0, NOW),
+            ])),
+        ];
+        let accts = accounts(&[
+            ("miner-1@a", "addr1"),
+            ("miner-2@b", "addr2"),
+            ("miner-3@c", "addr3"),
+        ]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        assert_eq!(rates.len(), 3);
+        // sorted by miner name
+        assert_eq!(rates[0].0, "miner-1@a");
+        assert!((rates[0].2 - 104.0).abs() < f64::EPSILON);
+        assert!((rates[1].2 - 202.0).abs() < f64::EPSILON); // median of [200,202,208]
+        assert!((rates[2].2 - 330.0).abs() < f64::EPSILON); // median of [300,360] = 330
+        assert_eq!(rates[0].1, "addr1");
+    }
+
+    #[test]
+    fn aggregate_stale_scores_excluded() {
+        let pool_scores = vec![("pool-1".into(), scores(&[
+            ("miner-1@a", 100.0, NOW),            // fresh
+            ("miner-2@b", 200.0, NOW - 179.0),    // fresh (just inside)
+            ("miner-3@c", 300.0, NOW - 181.0),    // stale
+        ]))];
+        let accts = accounts(&[
+            ("miner-1@a", "addr1"),
+            ("miner-2@b", "addr2"),
+            ("miner-3@c", "addr3"),
+        ]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        assert_eq!(rates.len(), 2);
+        assert!(rates.iter().all(|(m, _, _)| m != "miner-3@c"));
+    }
+
+    #[test]
+    fn aggregate_requires_reward_account() {
+        // A verified miner with no reward account is measured but NOT paid
+        // — the address lookup is what ties a score to a payout.
+        let pool_scores = vec![("pool-1".into(), scores(&[
+            ("miner-1@a", 100.0, NOW),
+            ("miner-2@b", 200.0, NOW),
+        ]))];
+        let accts = accounts(&[("miner-1@a", "addr1")]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        assert_eq!(rates.len(), 1);
+        assert_eq!(rates[0].0, "miner-1@a");
+    }
+
+    #[test]
+    fn aggregate_skips_malformed_files_and_entries() {
+        let pool_scores = vec![
+            ("pool-1".into(), "{ not json".to_string()),
+            ("pool-2".into(), "42".to_string()), // valid JSON, not an object
+            ("pool-3".into(), scores(&[("miner-1@a", 100.0, NOW)])),
+            (
+                "pool-4".into(),
+                // entry missing ts must be skipped without killing the file
+                serde_json::json!({"miner-1@a": {"hashrate": 500.0}}).to_string(),
+            ),
+        ];
+        let accts = accounts(&[("miner-1@a", "addr1")]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        assert_eq!(rates.len(), 1);
+        assert!((rates[0].2 - 100.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn aggregate_zero_and_negative_medians_unpaid() {
+        let pool_scores = vec![
+            ("pool-1".into(), scores(&[
+                ("miner-1@a", 0.0, NOW),
+                ("miner-2@b", -10.0, NOW),
+            ])),
+            ("pool-2".into(), scores(&[
+                ("miner-1@a", 0.0, NOW),
+                ("miner-2@b", -5.0, NOW),
+            ])),
+        ];
+        let accts = accounts(&[
+            ("miner-1@a", "addr1"),
+            ("miner-2@b", "addr2"),
+        ]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        assert!(rates.is_empty());
+    }
 }
