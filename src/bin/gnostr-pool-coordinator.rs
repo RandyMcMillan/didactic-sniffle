@@ -232,16 +232,6 @@ const BUILD_ID: &str = concat!(
 
 const DASHBOARD_PORT: u16 = 8199;
 
-// The pool's wire identity is generated from the pool-bridge crate's Cargo
-// metadata (gnostr-pool/Cargo.toml) by this crate's build.rs: bump the crate
-// name or [package.metadata.pool] protocol and every consumer follows. (The
-// binary can't depend on the pool-bridge crate itself — that crate depends
-// back on this crate's lib, which cargo allows only for dev-dependencies —
-// so build.rs re-derives the same env vars from the same metadata file.)
-const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
-fn root() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
 /// Bitcoin node datadir, set once from --datadir in main (default ./data).
 static DATADIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -256,9 +246,10 @@ fn datadir() -> PathBuf {
         .cloned()
         .unwrap_or_else(|| PathBuf::from("./data"))
 }
-fn log_path() -> PathBuf {
-    root().join("pool_server.log")
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
 }
+
 fn ipfs_home() -> PathBuf {
     // Hidden runtime dir: per-node kubo repos, claims, checkpoints, logs.
     // Kept out of ./ipfs, which is the vendored kubo source tree — --clean
