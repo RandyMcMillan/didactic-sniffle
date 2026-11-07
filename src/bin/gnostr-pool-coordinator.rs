@@ -22,6 +22,7 @@
 //! Build: cargo build   (binary: gnostr-pool)
 
 use clap::Parser;
+use gnostr_pool_ffi::cli::{self, Args};
 use gnostr_pool_ffi as ipfs;
 use gnostr_pool_ffi::child_reaper::{kill_all, tracked};
 use gnostr_pool_ffi::dashboard;
@@ -36,183 +37,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
-
-// ---------------------------------------------------------------------------
-// CLI (this binary's flags are the canonical demo interface)
-// ---------------------------------------------------------------------------
-
-#[derive(Parser, Debug)]
-#[command(
-    name = "gnostr-pool",
-    about = "gnostr-pool demo orchestrator",
-    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"),
-    disable_help_flag = true
-)]
-struct Args {
-    /// Boot a cluster of N pool nodes + 1 miner node.
-    ///
-    /// Headless; add --dashboard to also serve the dashboard.
-    #[arg(
-        long,
-        help_heading = "Cluster",
-        value_parser = clap::value_parser!(u32).range(1..=20)
-    )]
-    pools: Option<u32>,
-
-    /// Join a running mesh through this peer.
-    ///
-    /// Accepts a multiaddr or a bare peer ID.
-    #[arg(long, help_heading = "Cluster")]
-    connect: Option<String>,
-
-    /// Limit the CPU miner to half-open nonce ranges.
-    ///
-    /// "example" or start-end,start-end,... (start < end <= 2^32-1).
-    #[arg(long, help_heading = "Mining")]
-    gaps: Option<String>,
-
-    /// Run a mixed miner set (cluster mode, needs --miners >= 2).
-    ///
-    /// Even positions hash the full 32-bit nonce range, odd positions hash
-    /// only the --gaps ranges (defaulting to the 'example' preset).
-    #[arg(long, help_heading = "Mining")]
-    mixed: bool,
-
-    /// Fixed delay between hash attempts.
-    ///
-    /// Bare milliseconds, Nms, or (fractional) Ns — e.g. --delay 1s keeps
-    /// the chain under the height-4950 subsidy cliff on long runs.
-    #[arg(long, help_heading = "Mining")]
-    delay: Option<String>,
-
-    /// Declare N cooperating CPU miners in the mesh (nonce stride).
-    #[arg(long, help_heading = "Mining", default_value_t = 1)]
-    miners: u32,
-
-    /// Override the derived nonce_start partition.
-    #[arg(long, help_heading = "Mining")]
-    nonce_start: Option<u32>,
-
-    /// (regtest) Self-send 0.001 BTC every SECS seconds.
-    ///
-    /// Decimals allowed. Currently disabled: needs the regtest signer
-    /// (RBITCOIN_PLAN.md Step 4).
-    #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
-    tx_spam: f64,
-
-    /// CPU usage cap (duty cycle, 1-100) for each CPU miner.
-    #[arg(
-        long,
-        help_heading = "Mining",
-        default_value_t = 1,
-        value_parser = clap::value_parser!(u64).range(1..=100)
-    )]
-    cpu_percent: u64,
-
-    /// Also launch a Bitcoin Qt node wired into this regtest network.
-    #[arg(long, help_heading = "Chain")]
-    gui: bool,
-
-    /// Join the broader IPFS network.
-    ///
-    /// Default bootstrap peers + public DHT, and every node runs a
-    /// discovery sidecar that re-provides the pool's rendezvous CID and
-    /// connects out to the other providers.
-    #[arg(long, help_heading = "Cluster")]
-    public: bool,
-
-    /// (regtest only) Full reset before boot.
-    ///
-    /// Stop the chain node, pool server, miners and IPFS daemons, then
-    /// wipe the regtest chain + wallets, the mesh repos (peer IDs
-    /// change!), TP chains and logs.
-    #[arg(long, help_heading = "Lifecycle")]
-    clean: bool,
-
-    /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
-    ///
-    /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
-    /// it off even with the flag.
-    #[arg(long, help_heading = "Cluster")]
-    dashboard: bool,
-
-    /// Mesh node only, do not mine.
-    #[arg(long, help_heading = "Lifecycle")]
-    no_mine: bool,
-
-    /// Debug: assemble the verified mining quorum as fast as possible —
-    /// tiny measurement windows (4s), low share target, 2s aggregator.
-    /// Measurements are coarser and noisier; for development only.
-    #[arg(long, help_heading = "Lifecycle")]
-    debug_quorum: bool,
-
-    /// Bitcoin node datadir (created if missing).
-    #[arg(long, help_heading = "Chain", default_value = "./data")]
-    datadir: PathBuf,
-
-    /// Log verbosity: off, error, warn, info, debug or trace.
-    ///
-    /// Diagnostics go to stderr; stdout keeps the run summary.
-    #[arg(
-        long,
-        help_heading = "Lifecycle",
-        default_value = "info",
-        value_parser = parse_log_level
-    )]
-    logging: log::LevelFilter,
-
-    /// Print short help.
-    #[arg(
-        short = 'h',
-        action = clap::ArgAction::HelpShort,
-        help_heading = "Lifecycle"
-    )]
-    help_short: Option<bool>,
-
-    /// Print verbose help.
-    #[arg(
-        long = "help",
-        action = clap::ArgAction::HelpLong,
-        help_heading = "Lifecycle"
-    )]
-    help_long: Option<bool>,
-}
-
-// ---------------------------------------------------------------------------
-// Logging: `log` facade with a tiny stderr logger (no env_logger dep).
-// ---------------------------------------------------------------------------
-
-fn parse_log_level(s: &str) -> Result<log::LevelFilter, String> {
-    s.parse()
-        .map_err(|_| format!("invalid --logging level '{s}'"))
-}
-
-struct StderrLogger;
-
-impl log::Log for StderrLogger {
-    fn enabled(&self, _: &log::Metadata) -> bool {
-        true
-    }
-    fn log(&self, rec: &log::Record) {
-        // Stamp every line with the short build hash so a debug capture is
-        // self-describing: any log line identifies the commit that built it.
-        eprintln!(
-            "{:5} {} {}: {}",
-            rec.level(),
-            env!("BUILD_GIT_HASH"),
-            rec.target(),
-            rec.args()
-        );
-    }
-    fn flush(&self) {}
-}
-
-static LOGGER: StderrLogger = StderrLogger;
-
-fn init_logging(level: log::LevelFilter) {
-    let _ = log::set_logger(&LOGGER);
-    log::set_max_level(level);
-}
 
 // ---------------------------------------------------------------------------
 // Constants (single source of truth for the demo's ports and identity)
@@ -267,7 +91,7 @@ fn main() {
     if args.debug_quorum {
         println!("debug-quorum: tiny windows (4s), share target 16 bits, 2s aggregator");
     }
-    init_logging(args.logging);
+    cli::init_logging(args.logging);
     log::debug!("build: {BUILD_ID}");
     let _ = DATADIR.set(args.datadir.clone());
     if let Err(e) = std::fs::create_dir_all(&args.datadir) {

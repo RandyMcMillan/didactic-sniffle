@@ -1,5 +1,6 @@
 pub mod bft_time;
 pub mod chain;
+pub mod cli;
 pub mod cpu_miner;
 pub mod child_reaper;
 pub mod dashboard;
