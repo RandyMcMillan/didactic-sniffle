@@ -8,7 +8,9 @@
 //! receive + change), so pool payouts to [`default_payout_address`] show up
 //! in that wallet and in the GUI.
 
-use bitcoin::{Address, CompressedPublicKey, Network};
+use bitcoin::{Address, CompressedPublicKey};
+#[cfg(test)]
+use bitcoin::Network;
 use bitcoin::address::KnownHrp;
 use std::str::FromStr;
 
