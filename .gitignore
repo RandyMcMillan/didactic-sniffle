@@ -8,4 +8,9 @@
 # ./ipfs is the vendored kubo source tree and stays tracked.
 /.gnostr/
 
+# Prebuilt bitcoin-sv2-tp binary bundle downloaded by the pleblottery build
+# (pleblottery/.gitignore covers its in-tree copy; extractions at the repo
+# root land here). Re-downloadable, never tracked.
+/template-provider/
+
 gemini-code-*
