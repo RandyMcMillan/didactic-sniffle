@@ -320,6 +320,12 @@ fn init_repo(path: &str, public: bool) -> Result<(), String> {
         true.into(),
     );
     set_cfg(&mut cfg, &["Version", "AgentSuffix"], AGENT_SUFFIX.into());
+    // Silence kubo's CGNAT banner (Internal.CGNATCheck): the check fires on
+    // this network (RFC 6598 carrier-grade NAT) and its multi-line warning
+    // tears the interactive prompt apart. The NAT facts it states are real —
+    // this is exactly why hole punching + relay are enabled above — they
+    // just do not need re-stating on every startup.
+    set_cfg(&mut cfg, &["Internal", "CGNATCheck"], false.into());
     // All-interface listeners (TCP + QUIC): dialable from the LAN, and
     // AutoNAT/hole punching need a non-loopback listener to classify and
     // upgrade. Public mode keeps the networked-init all-interface set.
