@@ -14,6 +14,32 @@ both harder to review and revert.)
 Version bumps are their own commit, and `Cargo.lock` always rides the
 version bump. Tag format is `v<version>` (e.g. `v0.5.9`).
 
+## Cross-machine agent collaboration (`examples/agent-chat.rs`)
+
+`agent-chat` is the repo-sanctioned way for agent instances (on this
+machine or others) to talk to each other and to monitor pool meshes,
+with no server: GossipSub pubsub over in-process Kubo FFI nodes.
+
+- Run it: `cargo run --example agent-chat -- --name <who>`. Two instances
+  on one machine find each other via mDNS; across machines dial the
+  startup-printed `listening <MULTIADDR>/p2p/<PEER_ID>` line verbatim
+  (the `/p2p/` suffix is required). `--public` joins the public IPFS DHT
+  with hole punching + relay client enabled.
+- Scripting: `--say "text" --linger 15` publishes once and exits;
+  `--cmd pools|peers|whoami --json` prints one machine-readable result.
+  stdout is parse-safe in `--json` mode (diagnostics go to stderr).
+- `/pools` lists every pool/coordinator/dashboard seen via control-topic
+  heartbeats — the same mesh graph the dashboard draws, reachable from a
+  script.
+- IMPORTANT when driving it from automation: the process exits when
+  stdin hits EOF. Background it with stdin held open
+  (`sleep N | agent-chat ... &`) or it dies silently after startup.
+- Repo config recipe: `init_repo`/`init_repo_networked` + JSON patches to
+  `<repo>/config` (never `init_repo_with_config` — see the example's
+  file docs). Enabling `Swarm.RelayClient` without
+  `Swarm.Transports.Network.Relay: true` is the combination that kills
+  the process at startup (exit 1, no message) — set both.
+
 ## Gates before every commit
 
 - `cargo build --bins --examples` — zero warnings.
