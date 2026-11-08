@@ -221,6 +221,42 @@ mod tests {
         }
     }
 
+    /// Config files written before `hash_delay_ms` existed must still load,
+    /// with the field defaulting to 0 (no delay).
+    #[test]
+    fn deserializes_config_without_hash_delay_ms() {
+        let toml_str = r#"
+            server_addr = "127.0.0.1:3333"
+            n_extended_channels = 1
+            n_standard_channels = 1
+            user_identity = "user"
+            device_id = "cpu_miner_sv2"
+            single_submit = false
+            cpu_usage_percent = 100
+            nominal_hashrate_multiplier = 1.0
+        "#;
+        let config: Sv2CpuMinerConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.hash_delay_ms, 0);
+        assert_eq!(config.nonce_stride, 1);
+    }
+
+    #[test]
+    fn deserializes_config_with_hash_delay_ms() {
+        let toml_str = r#"
+            server_addr = "127.0.0.1:3333"
+            n_extended_channels = 1
+            n_standard_channels = 1
+            user_identity = "user"
+            device_id = "cpu_miner_sv2"
+            single_submit = false
+            cpu_usage_percent = 100
+            nominal_hashrate_multiplier = 1.0
+            hash_delay_ms = 1000
+        "#;
+        let config: Sv2CpuMinerConfig = toml::from_str(toml_str).unwrap();
+        assert_eq!(config.hash_delay_ms, 1000);
+    }
+
     #[test]
     fn rejects_zero_nonce_stride() {
         let config = Sv2CpuMinerConfig {

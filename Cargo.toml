@@ -30,3 +30,25 @@ gnostr-pool = { path = "./gnostr-pool", package = "gnostr-pool" }
 
 [build-dependencies]
 # build.rs invokes `go build` to produce libkubo_ffi.a
+
+# ---------------------------------------------------------------------------
+# Workspace: the coordinator stack builds as one unit — ffi crate, pool
+# bridge, pleblottery pool server, sv2 cpu miner. rbitcoin stays its own
+# workspace (own AGENTS.md, own release cadence); ipfs/ is Go, built by
+# build.rs. Patch tables live here because cargo only honors [patch] at the
+# workspace root (moved from miner/Cargo.toml when miner joined).
+# ---------------------------------------------------------------------------
+[workspace]
+resolver = "2"
+members = [".", "gnostr-pool", "miner", "pleblottery"]
+
+# Preserve stratum-apps' Swagger UI 9 API while using the patched ZIP reader.
+[patch.crates-io]
+utoipa-swagger-ui = { path = "miner/vendor/utoipa-swagger-ui" }
+
+# cpu_miner_sv2 needs SupportedChannelTypes::StandardAndExtended, which is not yet on
+# stratum main; see https://github.com/stratum-mining/stratum/issues/2393. Point at the
+# feature branch on the plebhash fork; drop this section and re-pin via Cargo.lock once the
+# upstream PR merges.
+[patch."https://github.com/stratum-mining/stratum"]
+stratum-core = { git = "https://github.com/plebhash/stratum", branch = "2026-09-16-standard-and-extended-channel-type" }
