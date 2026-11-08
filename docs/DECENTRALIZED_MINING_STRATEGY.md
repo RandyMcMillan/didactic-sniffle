@@ -113,3 +113,40 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
   pool started without the split env var pays its single configured
   address. Verified end to end on regtest: mined blocks pay miner-1 and
   miner-2 their attested ratios, and each miner's wallet sees its coinbase.
+
+## Test boundary
+
+The money-handling and score-handling paths are pure functions under
+test (see AGENTS.md gates — `cargo test` must stay green):
+
+- `pleblottery::coinbase::parse_split` / `distribute` — split-file parsing
+  policy (bad-entry skip, wrong-network rejection, output cap) and the
+  exact-sum invariant with remainder-to-largest; zero-value outputs are
+  filtered (0-sat TxOuts are consensus-invalid dust).
+- `gnostr_pool_ffi::chain::aggregate_rates` — median-across-pools,
+  staleness window, no-account-no-pay, malformed-input isolation.
+- `gnostr_pool_ffi::hashrate::{verify_share, window_score}` — the
+  anti-fake core: verifier-clock arrival bound (late shares rejected
+  without consuming their nonce), nonce dedupe, exact PoW recompute
+  against the protocol target, and the expected-work score
+  (`accepted × 2^bits / secs`).
+
+## Next phases
+
+1. **Consensus-clock slew fix.** `hashrate::ConsensusClock::now`
+   extrapolates the last file read at *wall* rate, ignoring the
+   sidecar's `slew_rate`. In-cluster clock files show `slewing` at
+   0.995 with consensus lagging wall by tens of seconds, so verifier
+   arrival bounds and miner window edges drift from true consensus time.
+   Standalone repro (live clock file, even 30 s behind + slewing) grinds
+   at full speed, so the grinding collapse is environmental, not the
+   clock read — but the slew blind spot remains a correctness bug.
+2. **Grinding-stall diagnosis.** In-cluster `--debug-quorum` runs
+   sometimes produce 2–5 hashes per 4 s window instead of ~900 K with
+   identical commands. Standalone runs at `--workers 2` sustain ~225
+   KH/s; the next probe is `sample <pid>` thread stacks during a live
+   stall to locate the block (open-wait, close-wait, or worker join).
+3. **Larger network simulation.** `tests/ffi_mesh.rs` (ignored: spawns
+   real kubo nodes) propagates state across meshes; exercised to n=120
+   locally. Extend to multi-pool topologies with Byzantine clock
+   injectors before raising pool counts on real machines.
