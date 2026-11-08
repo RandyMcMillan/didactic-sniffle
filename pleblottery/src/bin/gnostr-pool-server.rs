@@ -137,8 +137,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
-    // Initialize tracing/logging
-    let _ = tracing_subscriber::fmt::try_init();
+    // Initialize tracing/logging. RUST_LOG controls verbosity
+    // (e.g. RUST_LOG=debug); unset defaults to info, matching the
+    // coordinator's --logging default.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .try_init();
 
     println!("🚀 Starting Stratum V2 Template Provider server...");
 
