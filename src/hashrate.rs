@@ -94,13 +94,20 @@ pub fn hex(b: &[u8; 32]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// The time-sync sidecar's BFT clock, extrapolated between file reads with
-/// the monotonic wall clock so grinding loops see a smooth consensus time
-/// (the file itself refreshes once per sync round).
+/// The time-sync sidecar's BFT clock. Steady state re-reads the ~150-byte
+/// clock file on every `now()` (callers poll at most every few ms and the
+/// file refreshes once per sync round), so the monotonic extrapolation is
+/// the FAILED-READ fallback: a torn, non-atomic rewrite or a missing file
+/// must not freeze consensus time. The fallback advances the last good read
+/// at the sidecar's recorded slew rate, not wall rate — while the mesh
+/// clock is slewing toward a new offset its logical seconds are longer or
+/// shorter than wall seconds, and grinding window edges plus verifier
+/// arrival bounds must follow consensus time.
 pub struct ConsensusClock {
     file: PathBuf,
     logical_at_read: f64,
     read_at: Instant,
+    slew_rate: f64,
 }
 
 impl ConsensusClock {
@@ -109,21 +116,32 @@ impl ConsensusClock {
             file,
             logical_at_read: 0.0,
             read_at: Instant::now(),
+            slew_rate: 1.0,
         }
     }
 
     /// Current consensus (logical) time. Re-reads the clock file on every
-    /// call; it is ~150 bytes and callers poll at most every few ms.
+    /// call; it is ~150 bytes and callers poll at most every few ms. When
+    /// the file is missing or unparseable the last good read is
+    /// extrapolated at its recorded slew rather than silently freezing.
     pub fn now(&mut self) -> f64 {
         if let Ok(text) = std::fs::read_to_string(&self.file) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
                 if let Some(ts) = v["logical_ts"].as_f64() {
                     self.logical_at_read = ts;
                     self.read_at = Instant::now();
+                    if let Some(sr) = v["slew_rate"].as_f64() {
+                        // Only sane rates are usable; garbage falls back
+                        // to wall-rate extrapolation.
+                        if (0.5..=2.0).contains(&sr) {
+                            self.slew_rate = sr;
+                        }
+                    }
                 }
             }
         }
-        self.logical_at_read + self.read_at.elapsed().as_secs_f64()
+        self.logical_at_read
+            + self.read_at.elapsed().as_secs_f64() * self.slew_rate
     }
 }
 
@@ -748,5 +766,107 @@ mod tests {
         assert!((window_score(4, 8, 8.0) - 128.0).abs() < f64::EPSILON);
         assert!((window_score(4, 9, 4.0) - 512.0).abs() < f64::EPSILON);
         assert_eq!(window_score(0, 8, 4.0), 0.0);
+    }
+
+    fn temp_clock_json(tag: &str, body: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "hashrate-clock-test-{}-{}.json",
+            std::process::id(),
+            tag
+        ));
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn consensus_clock_extrapolates_at_slew_rate() {
+        // Steady state re-reads the file every call, so extrapolation only
+        // runs while reads FAIL (torn non-atomic rewrite, missing file).
+        // Exercise exactly that: prime the last good read, remove the file,
+        // then measure the fallback advance. Slew 0.5 (outside production
+        // range) exaggerates the drift so the test is not a timing flake.
+        let base = 1_700_000_000.0;
+        let path = temp_clock_json(
+            "slew",
+            &format!(
+                "{{\"offset_ms\":0,\"slew_rate\":0.5,\"status\":\"slewing\",\
+                 \"logical_ts\":{base},\"samples\":3}}"
+            ),
+        );
+        let mut clock = ConsensusClock::new(path.clone());
+        let t0 = clock.now();
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let advanced = clock.now() - t0;
+        assert!(
+            advanced < 0.25,
+            "slew 0.5 must advance logical time at half wall rate \
+             (advanced {advanced}s over 0.3s wall)"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn consensus_clock_wall_rate_when_slew_1() {
+        let base = 1_700_000_000.0;
+        let path = temp_clock_json(
+            "synced",
+            &format!(
+                "{{\"offset_ms\":0,\"slew_rate\":1.0,\"status\":\"synced\",\
+                 \"logical_ts\":{base},\"samples\":3}}"
+            ),
+        );
+        let mut clock = ConsensusClock::new(path.clone());
+        let t0 = clock.now();
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let advanced = clock.now() - t0;
+        assert!(
+            (0.2..=0.6).contains(&advanced),
+            "slewing at 1.0 tracks wall (advanced {advanced}s)"
+        );
+    }
+
+    #[test]
+    fn consensus_clock_garbage_slew_falls_back_to_wall() {
+        // An out-of-range slew rate must not corrupt the extrapolation.
+        let base = 1_700_000_000.0;
+        let path = temp_clock_json(
+            "garbage",
+            &format!(
+                "{{\"offset_ms\":0,\"slew_rate\":99.0,\"status\":\"slewing\",\
+                 \"logical_ts\":{base},\"samples\":3}}"
+            ),
+        );
+        let mut clock = ConsensusClock::new(path.clone());
+        let t0 = clock.now();
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let advanced = clock.now() - t0;
+        assert!(
+            (0.2..=0.6).contains(&advanced),
+            "garbage slew falls back to wall rate (advanced {advanced}s)"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn consensus_clock_missing_file_uses_last_read() {
+        let base = 1_700_000_000.0;
+        let path = temp_clock_json(
+            "missing",
+            &format!(
+                "{{\"offset_ms\":0,\"slew_rate\":1.0,\"status\":\"synced\",\
+                 \"logical_ts\":{base},\"samples\":3}}"
+            ),
+        );
+        let mut clock = ConsensusClock::new(path.clone());
+        clock.now();
+        std::fs::remove_file(&path).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // File gone: extrapolate the last good read rather than panic or
+        // return 0 — the mesh may be between sync rounds.
+        let t = clock.now();
+        assert!(t > base, "missing file still extrapolates (t {t})");
     }
 }
