@@ -427,6 +427,16 @@ pub fn legacy_sigop_count(tx: &Transaction) -> u64 {
     n
 }
 
+/// Core `GetSerializeSize(TX_NO_WITNESS(tx))`: the witness-stripped
+/// serialized size, the number BIP54 compares against 64.
+pub fn stripped_size(tx: &Transaction) -> usize {
+    let mut bare = tx.clone();
+    for input in bare.input.iter_mut() {
+        input.witness.clear();
+    }
+    bitcoin::consensus::serialize(&bare).len()
+}
+
 pub use rbitcoin_primitives::script_sigop_count;
 
 /// Last push in a script for P2SH/BIP141 sigops.
@@ -557,6 +567,33 @@ pub fn prevout_spk_sigops(inp: &bitcoin::TxIn, spk: &[u8], bip16: bool, witness:
     }
     if witness {
         n = n.saturating_add(witness_sigops_one(inp, spk));
+    }
+    n
+}
+
+/// Core `MAX_TX_BIP54_SIGOPS` (src/consensus/consensus.h): the per-tx
+/// legacy sigop limit that BIP54 makes consensus.
+pub const MAX_TX_BIP54_SIGOPS: u64 = 2_500;
+
+/// Core `Consensus::CheckSigopsBIP54` per-input count: legacy sigops only —
+/// the scriptSig with accurate CHECKMULTISIG counting plus the spent
+/// scriptPubKey (P2SH counts the pushed redeem). Witness programs contribute
+/// nothing.
+pub fn bip54_input_sigops(inp: &bitcoin::TxIn, prev_spk: &[u8]) -> u64 {
+    script_sigop_count(inp.script_sig.as_bytes(), true)
+        .saturating_add(if Script::from_bytes(prev_spk).is_p2sh() {
+            p2sh_sigops_one(inp, prev_spk)
+        } else {
+            script_sigop_count(prev_spk, false)
+        })
+}
+
+/// Sum of [`bip54_input_sigops`] over the inputs and their prevout scripts
+/// (same length, as in Core's `CheckTxInputs`).
+pub fn bip54_tx_sigops(tx: &Transaction, prev_spks: &[&[u8]]) -> u64 {
+    let mut n = 0u64;
+    for (inp, spk) in tx.input.iter().zip(prev_spks.iter()) {
+        n = n.saturating_add(bip54_input_sigops(inp, spk));
     }
     n
 }
@@ -1494,16 +1531,17 @@ pub fn is_anyone_can_spend(script: &Script) -> bool {
 #[doc(hidden)]
 pub mod facts;
 pub use facts::{
-    add_fee, add_sigops, add_value_in, fee_from_values, fee_sat, fee_with_waived_coinbase,
-    header_gap_on_chain, median_or_bad_header, reject_assemble_block_shape, reject_batch_starts_at,
+    add_fee, add_sigops, add_value_in, check_coinbase_timelock, fee_from_values, fee_sat,
+    fee_with_waived_coinbase, header_gap_on_chain, median_or_bad_header,
+    reject_assemble_block_shape, reject_batch_starts_at,
     reject_bits, reject_carried_header_hash, reject_confirm_batch, reject_csv_create_height,
     reject_duplicate_input, reject_empty_confirm_batch, reject_genesis_coinbase_spend,
     reject_non_final, reject_prev_link, reject_prevout_spent, reject_same_block_create,
-    reject_sequence_locks, reject_spend_cursor, reject_tx_without_inputs,
+    reject_sequence_locks, reject_spend_cursor, reject_tx_size_64, reject_tx_without_inputs,
     reject_tx_without_outputs, reject_txid_count, reject_unresolved_spend,
     reject_unspendable_prevout, reject_vout_past_n_out, reject_witness_before_segwit,
     require_linked_parent, require_next_work, require_retarget_first, require_same_block_output,
-    unresolved_parent_create, waived_output_residue,
+    unresolved_parent_create, waived_output_residue, reject_bip54_sigops,
 };
 
 pub use crate::TxPrecompute;

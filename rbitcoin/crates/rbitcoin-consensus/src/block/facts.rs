@@ -3,7 +3,9 @@
 //! Query loads rows and then calls these. A missing store row stays a store
 //! error in the caller. The `if` that chooses the reject lives here.
 
-use super::{exceeds_sigops_limit, is_final_tx, sequence_locks_satisfied};
+use super::{
+    exceeds_sigops_limit, is_final_tx, sequence_locks_satisfied, MAX_TX_BIP54_SIGOPS,
+};
 use crate::ConsensusError;
 use bitcoin::block::Header;
 use bitcoin::Transaction;
@@ -18,6 +20,44 @@ pub fn reject_non_final(
     } else {
         crate::trust::soften(ConsensusError::BadTx("bad-txns-nonfinal"))
     }
+}
+
+/// BIP54: on consensus-cleanup chains a transaction whose witness-stripped
+/// serialized size is exactly 64 bytes is consensus-invalid
+/// (`bad-txns-size`, the CVE-2017-12842 fix made consensus). Every other
+/// size keeps the historical rules.
+pub fn reject_tx_size_64(
+    cleanup_active: bool,
+    stripped_size: usize,
+) -> Result<(), ConsensusError> {
+    if cleanup_active && stripped_size == 64 {
+        return crate::trust::soften(ConsensusError::BadTx("bad-txns-size"));
+    }
+    Ok(())
+}
+
+/// BIP54 coinbase timelock, checked at every height above genesis on
+/// cleanup chains: the coinbase must set `nLockTime` to the previous
+/// block's height and must not disable locktime (`bad-cb-locktime`,
+/// `bad-cb-sequence`). The caller gates on `params.consensus_cleanup`.
+pub fn check_coinbase_timelock(tx: &Transaction, height: u32) -> Result<(), ConsensusError> {
+    if tx.lock_time.to_consensus_u32() != height - 1 {
+        return crate::trust::soften(ConsensusError::BadTx("bad-cb-locktime"));
+    }
+    if tx.input[0].sequence.is_final() {
+        return crate::trust::soften(ConsensusError::BadTx("bad-cb-sequence"));
+    }
+    Ok(())
+}
+
+/// BIP54: on consensus-cleanup chains a transaction whose legacy sigop
+/// count exceeds `MAX_TX_BIP54_SIGOPS` is consensus-invalid
+/// (`bad-txns-legacy-sigops`). Coinbases do not run this rule.
+pub fn reject_bip54_sigops(cleanup_active: bool, sigops: u64) -> Result<(), ConsensusError> {
+    if cleanup_active && sigops > MAX_TX_BIP54_SIGOPS {
+        return crate::trust::soften(ConsensusError::BadTx("bad-txns-legacy-sigops"));
+    }
+    Ok(())
 }
 
 pub fn reject_tx_without_outputs(tx: &Transaction) -> Result<(), ConsensusError> {

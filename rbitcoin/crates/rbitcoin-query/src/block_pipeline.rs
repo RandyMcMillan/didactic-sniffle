@@ -207,6 +207,13 @@ pub fn assemble_block_prevouts(
         let txid = create_txids[ti];
 
         rbitcoin_consensus::block::reject_non_final(tx, ctx.height.0, lock_time_cutoff)?;
+        let stripped_size = pres
+            .map(|p| p[ti].base_size)
+            .unwrap_or_else(|| rbitcoin_consensus::block::stripped_size(tx));
+        rbitcoin_consensus::block::reject_tx_size_64(ctx.params.consensus_cleanup, stripped_size)?;
+        if ti == 0 && ctx.params.consensus_cleanup && ctx.height.0 > 0 {
+            rbitcoin_consensus::block::check_coinbase_timelock(tx, ctx.height.0)?;
+        }
         rbitcoin_consensus::block::reject_tx_without_outputs(tx)?;
         if ti > 0 {
             tx_fees[ti] = assemble_non_cb_tx(
@@ -314,7 +321,7 @@ pub fn assemble_non_cb_tx(
     preverified: &std::collections::HashSet<[u8; 32]>,
 ) -> Result<u64, ConfirmError> {
     rbitcoin_consensus::block::reject_tx_without_inputs(tx)?;
-    let (value_in, waived_cb, prevouts, tx_in_sigops) = assemble_non_cb_inputs(
+    let (value_in, waived_cb, prevouts, tx_in_sigops, tx_bip54_sigops) = assemble_non_cb_inputs(
         params,
         block,
         tx,
@@ -340,6 +347,7 @@ pub fn assemble_non_cb_tx(
     };
     *block_sigops_cost =
         rbitcoin_consensus::block::add_sigops(*block_sigops_cost, tx_legacy_sigops, tx_in_sigops)?;
+    rbitcoin_consensus::block::reject_bip54_sigops(params.consensus_cleanup, tx_bip54_sigops)?;
     let value_out = rbitcoin_consensus::block::assemble_tx_value_out(tx, ti, pres)?;
     let fee = rbitcoin_consensus::block::fee_with_waived_coinbase(value_in, waived_cb, value_out)?;
     if waived_cb > 0 {
@@ -420,7 +428,7 @@ pub fn assemble_non_cb_inputs(
     )>,
     build_script_jobs: bool,
     waived_out: &Option<WaivedOut>,
-) -> Result<(i64, i64, JobPrevouts, u64), ConfirmError> {
+) -> Result<(i64, i64, JobPrevouts, u64, u64), ConfirmError> {
     let mut value_in = 0i64;
     let mut waived_cb = 0i64;
     let mut prevouts =
@@ -433,6 +441,7 @@ pub fn assemble_non_cb_inputs(
         };
     let edges = spend_fk.and_then(|fk| fk.get().and_then(|id| spend_edges.get(&id)));
     let mut tx_in_sigops = 0u64;
+    let mut tx_bip54_sigops = 0u64;
     for (ii, input) in tx.input.iter().enumerate() {
         let op = input.previous_output;
         let key = (op.txid.to_byte_array(), op.vout);
@@ -477,6 +486,7 @@ pub fn assemble_non_cb_inputs(
         )?;
         let create_fk = prev_out.create_fk;
         tx_in_sigops = tx_in_sigops.saturating_add(prev_out.input_sigops);
+        tx_bip54_sigops = tx_bip54_sigops.saturating_add(prev_out.bip54_sigops);
         spends.push((
             key.0,
             key.1,
@@ -505,7 +515,13 @@ pub fn assemble_non_cb_inputs(
             }
         }
     }
-    Ok((value_in, waived_cb, prevouts, tx_in_sigops))
+    Ok((
+        value_in,
+        waived_cb,
+        prevouts,
+        tx_in_sigops,
+        tx_bip54_sigops,
+    ))
 }
 
 type WaivedOut = std::collections::HashMap<([u8; 32], u32), u64>;
@@ -1500,6 +1516,11 @@ pub struct ResolvedPrevout {
     pub shared: Option<rbitcoin_consensus::block::SharedPrevout>,
     /// P2SH+witness sigop cost for this input's prevout script (not legacy).
     pub input_sigops: u64,
+    /// BIP54 legacy sigops for this input (scriptSig accurate + spent
+    /// scriptPubKey, P2SH via the pushed redeem). Zero-cost when the chain
+    /// has no consensus-cleanup deployment, but computed unconditionally so
+    /// the count stays one walk.
+    pub bip54_sigops: u64,
     /// Class A create fk for this prevout (or `NULL` for same-block). Load pin
     /// denserels must carry identity matching wire `prev_txid` for this fk.
     pub create_fk: rbitcoin_primitives::Fk,
@@ -1556,6 +1577,10 @@ pub fn resolve_prevout(
                 bip16,
                 witness,
             ),
+            bip54_sigops: rbitcoin_consensus::block::bip54_input_sigops(
+                inp,
+                o.script_pubkey.as_bytes(),
+            ),
             create_fk: rbitcoin_primitives::Fk::NULL,
         });
     }
@@ -1586,6 +1611,7 @@ pub fn resolve_prevout(
             )?;
             let input_sigops =
                 rbitcoin_consensus::block::prevout_spk_sigops(inp, script, bip16, witness);
+            let bip54_sigops = rbitcoin_consensus::block::bip54_input_sigops(inp, script);
             acc.in_n = acc.in_n.saturating_add(1);
             acc.batch_n = acc.batch_n.saturating_add(1);
             #[cfg(debug_assertions)]
@@ -1597,6 +1623,7 @@ pub fn resolve_prevout(
                 },
                 shared: need_script_buf.then(|| pinned.into_shared_prevout()),
                 input_sigops,
+                bip54_sigops,
                 create_fk: prev_fk,
             });
         } else if batch_parents.contains(prev_fk) {
