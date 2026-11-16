@@ -52,13 +52,9 @@ pub fn require_regtest_miner<'a>(
 }
 
 pub fn rpc_btc_network(n: Network) -> BtcNetwork {
-    match n {
-        Network::Mainnet => BtcNetwork::Bitcoin,
-        Network::Testnet => BtcNetwork::Testnet,
-        Network::Signet => BtcNetwork::Signet,
-        Network::Testnet4 => BtcNetwork::Testnet4,
-        Network::Regtest => BtcNetwork::Regtest,
-    }
+    // One conversion owner: consensus' `btc_network` maps testnet5 to the
+    // Testnet4 donor, which carries the same address encoding (bech32 `tb`).
+    rbitcoin_consensus::params::btc_network(n)
 }
 
 /// Core `ScriptToUniv` with `hex`.

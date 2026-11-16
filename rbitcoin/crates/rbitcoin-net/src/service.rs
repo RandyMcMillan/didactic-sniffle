@@ -839,8 +839,12 @@ pub async fn run_outbound_session_with_abort(
 
 /// Resolve P2P message magic, including BIP325 custom-Signet derivation.
 pub fn magic_for_params(params: &ChainParams) -> Magic {
-    match params.signet_challenge.as_ref() {
-        Some(challenge) => Magic::from_bytes(signet_magic(challenge.as_script())),
-        None => Magic::from(params.network),
+    if let Some(challenge) = params.signet_challenge.as_ref() {
+        return Magic::from_bytes(signet_magic(challenge.as_script()));
     }
+    if params.network == rbitcoin_primitives::Network::Testnet5 {
+        // Core CTestNet5Params pchMessageStart "FIVE".
+        return Magic::from_bytes([0x46, 0x49, 0x56, 0x45]);
+    }
+    Magic::from(rbitcoin_consensus::params::btc_network(params.network))
 }

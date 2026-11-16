@@ -255,6 +255,7 @@ fn operator_conf_and_argv() {
         ("signet", Network::Signet),
         ("testnet", Network::Testnet),
         ("testnet4", Network::Testnet4),
+        ("testnet5", Network::Testnet5),
     ] {
         let conf = dir.join(format!("{bare}.conf"));
         std::fs::write(&conf, format!("{bare}\n; also a comment\n\nno_seeds=1\n")).unwrap();

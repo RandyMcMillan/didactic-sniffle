@@ -1235,6 +1235,7 @@ pub fn chain_name(n: Network) -> &'static str {
         Network::Testnet => "test",
         Network::Signet => "signet",
         Network::Testnet4 => "testnet4",
+        Network::Testnet5 => "testnet5",
         Network::Regtest => "regtest",
     }
 }

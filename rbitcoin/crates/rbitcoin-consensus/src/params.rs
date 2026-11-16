@@ -4,7 +4,8 @@ use bitcoin::blockdata::constants;
 use bitcoin::consensus::Params as BtcParams;
 use bitcoin::hashes::Hash;
 use bitcoin::script::ScriptBuf;
-use bitcoin::{BlockHash, CompactTarget, Network, Target};
+use bitcoin::{BlockHash, CompactTarget, Target};
+use rbitcoin_primitives::Network;
 /// Height from which BIP34's ancestry no longer turns BIP30 off (Core).
 pub const BIP34_IMPLIES_BIP30_LIMIT: u32 = 1_983_702;
 
@@ -55,6 +56,12 @@ pub struct ChainParams {
     /// Core `enforce_BIP94`: a retarget multiplies the period's first `nBits`,
     /// and a period's first header is at most 600 seconds before its parent.
     pub enforce_bip94: bool,
+    /// Core `DEPLOYMENT_CONSENSUSCLEANUP` (BIP54) active: the 2h timewarp
+    /// grace replaces the BIP94 one, retarget intervals must not be
+    /// negative, 64-byte transactions are invalid, coinbases must be
+    /// timelocked to the block height, and the legacy sigops limit is
+    /// consensus. Testnet5 (BIP95) activates it from the genesis block.
+    pub consensus_cleanup: bool,
 }
 
 impl ChainParams {
@@ -64,13 +71,14 @@ impl ChainParams {
             rbitcoin_primitives::Network::Testnet => Self::testnet(),
             rbitcoin_primitives::Network::Signet => Self::signet(),
             rbitcoin_primitives::Network::Testnet4 => Self::testnet4(),
+            rbitcoin_primitives::Network::Testnet5 => Self::testnet5(),
             rbitcoin_primitives::Network::Regtest => Self::regtest(),
         }
     }
 
     pub fn regtest() -> Self {
-        let genesis = constants::genesis_block(Network::Regtest);
-        let mut btc = BtcParams::new(Network::Regtest);
+        let genesis = constants::genesis_block(btc_network(Network::Regtest));
+        let mut btc = BtcParams::new(btc_network(Network::Regtest));
         // rust-bitcoin still carries Core's historical regtest heights
         // (BIP34=100_000_000, BIP65=1351, BIP66=1251). Core `CRegTestParams`
         // sets all three to 1.
@@ -95,17 +103,18 @@ impl ChainParams {
                 threshold: 108,
             }),
             enforce_bip94: false,
+            consensus_cleanup: false,
         }
     }
 
     pub fn mainnet() -> Self {
-        let genesis = constants::genesis_block(Network::Bitcoin);
+        let genesis = constants::genesis_block(btc_network(Network::Mainnet));
         Self {
-            network: Network::Bitcoin,
+            network: Network::Mainnet,
             genesis_hash: genesis.block_hash(),
             genesis_coinbase_txid: genesis.txdata[0].compute_txid().to_byte_array(),
             pow_limit: Target::MAX_ATTAINABLE_MAINNET,
-            btc: BtcParams::new(Network::Bitcoin),
+            btc: BtcParams::new(btc_network(Network::Mainnet)),
             signet_challenge: None,
             csv_height_overlay: None,
             segwit_height_overlay: None,
@@ -117,17 +126,18 @@ impl ChainParams {
             )),
             testdummy: None,
             enforce_bip94: false,
+            consensus_cleanup: false,
         }
     }
 
     pub fn testnet() -> Self {
-        let genesis = constants::genesis_block(Network::Testnet);
+        let genesis = constants::genesis_block(btc_network(Network::Testnet));
         Self {
             network: Network::Testnet,
             genesis_hash: genesis.block_hash(),
             genesis_coinbase_txid: genesis.txdata[0].compute_txid().to_byte_array(),
             pow_limit: Target::MAX_ATTAINABLE_TESTNET,
-            btc: BtcParams::new(Network::Testnet),
+            btc: BtcParams::new(btc_network(Network::Testnet)),
             signet_challenge: None,
             csv_height_overlay: None,
             segwit_height_overlay: None,
@@ -138,19 +148,20 @@ impl ChainParams {
             )),
             testdummy: None,
             enforce_bip94: false,
+            consensus_cleanup: false,
         }
     }
 
     /// Core `CTestNet4Params`. BIP34's hash is null there, so BIP30 stays on
     /// at every height, as on signet.
     pub fn testnet4() -> Self {
-        let genesis = constants::genesis_block(Network::Testnet4);
+        let genesis = constants::genesis_block(btc_network(Network::Testnet4));
         Self {
             network: Network::Testnet4,
             genesis_hash: genesis.block_hash(),
             genesis_coinbase_txid: genesis.txdata[0].compute_txid().to_byte_array(),
             pow_limit: Target::MAX_ATTAINABLE_TESTNET,
-            btc: BtcParams::new(Network::Testnet4),
+            btc: BtcParams::new(btc_network(Network::Testnet4)),
             signet_challenge: None,
             csv_height_overlay: None,
             segwit_height_overlay: None,
@@ -159,6 +170,37 @@ impl ChainParams {
             bip34_hash: None,
             testdummy: None,
             enforce_bip94: true,
+            consensus_cleanup: false,
+        }
+    }
+
+    /// Core `CTestNet5Params` (BIP95 draft): no min-difficulty exception, no
+    /// BIP94, and the consensus-cleanup deployment (BIP54) always active.
+    pub fn testnet5() -> Self {
+        let genesis = testnet5_genesis_block();
+        // rust-bitcoin has no testnet5 consensus params: donor Testnet4
+        // (same buried heights, rule-change window, spacing and timespan) and
+        // turn off the min-difficulty exception, which BIP95 removed.
+        let mut btc = BtcParams::new(btc_network(Network::Testnet4));
+        btc.allow_min_difficulty_blocks = false;
+        Self {
+            network: Network::Testnet5,
+            genesis_hash: genesis.block_hash(),
+            genesis_coinbase_txid: genesis.txdata[0].compute_txid().to_byte_array(),
+            // Core powLimit 0000000000000fffff0000…00 is exactly the target
+            // of compact 0x1a0fffff (the genesis bits), so the attainable
+            // form is identical to Core's.
+            pow_limit: Target::from_compact(CompactTarget::from_consensus(0x1a0fffff)),
+            btc,
+            signet_challenge: None,
+            csv_height_overlay: None,
+            segwit_height_overlay: None,
+            subsidy_halving_overlay: None,
+            regtest_pow_bits_overlay: None,
+            bip34_hash: None,
+            testdummy: None,
+            enforce_bip94: false,
+            consensus_cleanup: true,
         }
     }
 
@@ -175,8 +217,8 @@ impl ChainParams {
         if block_time == 0 {
             return Err("signet block time must be greater than zero");
         }
-        let genesis = constants::genesis_block(Network::Signet);
-        let mut btc = BtcParams::new(Network::Signet);
+        let genesis = constants::genesis_block(btc_network(Network::Signet));
+        let mut btc = BtcParams::new(btc_network(Network::Signet));
         btc.pow_target_spacing = block_time;
         Ok(Self {
             network: Network::Signet,
@@ -192,6 +234,7 @@ impl ChainParams {
             bip34_hash: None,
             testdummy: None,
             enforce_bip94: false,
+            consensus_cleanup: false,
         })
     }
 
@@ -265,7 +308,7 @@ impl ChainParams {
     /// Every other height can skip hashing the header.
     #[inline]
     pub fn bip30_exception_height(&self, height: u32) -> bool {
-        self.network == Network::Bitcoin && matches!(height, 91_842 | 91_880)
+        self.network == Network::Mainnet && matches!(height, 91_842 | 91_880)
     }
 
     /// Core `IsBIP30Repeat`: the two mainnet blocks that overwrite an earlier
@@ -324,9 +367,9 @@ impl ChainParams {
             return h;
         }
         match self.network {
-            Network::Bitcoin => 419_328,
+            Network::Mainnet => 419_328,
             Network::Testnet => 770_112,
-            Network::Signet | Network::Testnet4 => 1,
+            Network::Signet | Network::Testnet4 | Network::Testnet5 => 1,
             // Core regtest historically 432; we use 1 (always-on for local mining).
             Network::Regtest => 1,
         }
@@ -347,9 +390,9 @@ impl ChainParams {
             return h;
         }
         match self.network {
-            Network::Bitcoin => 481_824,
+            Network::Mainnet => 481_824,
             Network::Testnet => 834_624,
-            Network::Signet | Network::Testnet4 => 1,
+            Network::Signet | Network::Testnet4 | Network::Testnet5 => 1,
             Network::Regtest => 0,
         }
     }
@@ -444,9 +487,9 @@ impl ChainParams {
 
     pub fn taproot_height(&self) -> u32 {
         match self.network {
-            Network::Bitcoin => 709_632,
+            Network::Mainnet => 709_632,
             Network::Testnet => 2_011_968,
-            Network::Signet | Network::Testnet4 => 1,
+            Network::Signet | Network::Testnet4 | Network::Testnet5 => 1,
             Network::Regtest => 0,
         }
     }
@@ -493,6 +536,7 @@ pub fn default_milestone_height(network: rbitcoin_primitives::Network) -> u32 {
         rbitcoin_primitives::Network::Testnet => 2_500_000,
         rbitcoin_primitives::Network::Signet
         | rbitcoin_primitives::Network::Testnet4
+        | rbitcoin_primitives::Network::Testnet5
         | rbitcoin_primitives::Network::Regtest => 0,
     }
 }
@@ -507,6 +551,7 @@ pub fn default_milestone_anchor(
         rbitcoin_primitives::Network::Testnet => TESTNET_MILESTONE_HASH,
         rbitcoin_primitives::Network::Signet
         | rbitcoin_primitives::Network::Testnet4
+        | rbitcoin_primitives::Network::Testnet5
         | rbitcoin_primitives::Network::Regtest => return None,
     };
     Some(crate::milestone::MilestoneAnchor {
@@ -527,7 +572,9 @@ pub fn default_min_chain_work_be(network: rbitcoin_primitives::Network) -> Optio
         rbitcoin_primitives::Network::Testnet4 => {
             Some(min_work_from_display_hex(TESTNET4_MIN_CHAIN_WORK))
         }
-        rbitcoin_primitives::Network::Signet | rbitcoin_primitives::Network::Regtest => None,
+        rbitcoin_primitives::Network::Signet
+        | rbitcoin_primitives::Network::Testnet5
+        | rbitcoin_primitives::Network::Regtest => None,
     }
 }
 
@@ -545,5 +592,78 @@ pub fn check_genesis_hash(params: &ChainParams, hash: BlockHash) -> bool {
 }
 
 pub fn genesis_block(params: &ChainParams) -> bitcoin::block::Block {
-    constants::genesis_block(params.network)
+    if params.network == Network::Testnet5 {
+        return testnet5_genesis_block();
+    }
+    constants::genesis_block(btc_network(params.network))
+}
+
+/// rust-bitcoin's `Network` for the chains it ships; testnet5 has none there.
+pub fn btc_network(network: Network) -> bitcoin::Network {
+    match network {
+        Network::Mainnet => bitcoin::Network::Bitcoin,
+        Network::Testnet => bitcoin::Network::Testnet,
+        Network::Signet => bitcoin::Network::Signet,
+        Network::Testnet4 => bitcoin::Network::Testnet4,
+        Network::Testnet5 => bitcoin::Network::Testnet4,
+        Network::Regtest => bitcoin::Network::Regtest,
+    }
+}
+
+/// Core `CTestNet5Params` genesis (BIP95 draft), built by hand: rust-bitcoin's
+/// `constants::genesis_block` only knows Core's shipped networks. Every value
+/// is a Core constant; Core itself asserts the resulting hash and merkle root.
+pub fn testnet5_genesis_block() -> bitcoin::block::Block {
+    use bitcoin::block::{Block, Header, TxMerkleNode, Version};
+    use bitcoin::blockdata::opcodes::all::OP_RETURN;
+    use bitcoin::blockdata::script::Builder;
+    use bitcoin::blockdata::transaction::{OutPoint, Transaction, TxIn, TxOut};
+    use bitcoin::hashes::Hash;
+    use bitcoin::locktime::absolute::LockTime;
+    use bitcoin::script::PushBytes;
+    use bitcoin::{Amount, Sequence, Witness};
+
+    // pszTimestamp (scriptSig push) and the OP_RETURN output script from
+    // Core's CTestNet5Params.
+    const MSG: &[u8; 82] = b"2026-11-14 975744 0000000000000000000123e2681e2f82acdcb9430a15eec24cc85b400691d479";
+    const OPRET: &[u8; 8] = &[0x95, 0xeb, 0xf7, 0x6a, 0x02, 0x00, 0x00, 0x00];
+    let msg_push: &PushBytes = MSG.as_slice().try_into().expect("timestamp push");
+    let opret_push: &PushBytes = OPRET.as_slice().try_into().expect("opreturn push");
+    let script_sig = Builder::new()
+        .push_int(486_604_799)
+        // Core `<< CScriptNum(4)` pushes the raw scriptnum byte, not OP_4.
+        .push_slice([4u8])
+        .push_slice(msg_push)
+        .into_script();
+    let script_pubkey = Builder::new()
+        .push_opcode(OP_RETURN)
+        .push_slice(opret_push)
+        .into_script();
+    let tx = Transaction {
+        version: bitcoin::blockdata::transaction::Version::ONE,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint::null(),
+            script_sig,
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(50 * 100_000_000),
+            script_pubkey,
+        }],
+    };
+    let mut block = Block {
+        header: Header {
+            version: Version::from_consensus(0x2230c000),
+            prev_blockhash: BlockHash::all_zeros(),
+            merkle_root: TxMerkleNode::all_zeros(),
+            time: 1_794_632_593,
+            bits: CompactTarget::from_consensus(0x1a0fffff),
+            nonce: 0x653d9131,
+        },
+        txdata: vec![tx],
+    };
+    block.header.merkle_root = block.compute_merkle_root().expect("one genesis tx");
+    block
 }

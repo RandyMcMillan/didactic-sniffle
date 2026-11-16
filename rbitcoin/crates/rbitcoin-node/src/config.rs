@@ -1200,6 +1200,10 @@ impl NodeConfig {
                         self.network = Network::Testnet4;
                         continue;
                     }
+                    if line.eq_ignore_ascii_case("testnet5") {
+                        self.network = Network::Testnet5;
+                        continue;
+                    }
                     return Err(NodeError::Config(format!(
                         "conf {}:{}: expected key=value",
                         path.display(),
@@ -1889,6 +1893,7 @@ impl NodeConfig {
             "signet" if is_conf_true(val) => self.network = Network::Signet,
             "testnet" if is_conf_true(val) => self.network = Network::Testnet,
             "testnet4" if is_conf_true(val) => self.network = Network::Testnet4,
+            "testnet5" if is_conf_true(val) => self.network = Network::Testnet5,
             _ => return Ok(ConfApply::Unknown(key.to_string())),
         }
         Ok(ConfApply::Applied)

@@ -574,3 +574,13 @@ fn witness_tx_cmpctblock_and_blocktxn_still_decode() {
         other => panic!("expected block, got {other:?}"),
     }
 }
+
+#[test]
+fn testnet5_magic_matches_bip95() {
+    // Core CTestNet5Params pchMessageStart = "FIVE".
+    let params = rbitcoin_consensus::ChainParams::testnet5();
+    assert_eq!(
+        rbitcoin_net::service::magic_for_params(&params).to_bytes(),
+        [0x46, 0x49, 0x56, 0x45],
+    );
+}

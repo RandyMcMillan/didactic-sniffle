@@ -1283,7 +1283,11 @@ where
     W: AsyncWrite + Unpin,
 {
     let tip = query.tip_height().map(|h| h.0);
-    let sub = match crate::silent_scan::parse_sub(params_v, chain.network, tip) {
+    let sub = match crate::silent_scan::parse_sub(
+        params_v,
+        rbitcoin_consensus::params::btc_network(chain.network),
+        tip,
+    ) {
         Ok(s) => s,
         Err(e) => {
             writer
@@ -1339,7 +1343,11 @@ pub fn silentpayments_unsubscribe(
     params: &Value,
 ) -> Result<Value, String> {
     let tip = query.tip_height().map(|h| h.0);
-    let sub = crate::silent_scan::parse_sub(params, chain.network, tip)?;
+    let sub = crate::silent_scan::parse_sub(
+        params,
+        rbitcoin_consensus::params::btc_network(chain.network),
+        tip,
+    )?;
     if conn
         .sp_sub
         .as_ref()
@@ -2737,7 +2745,13 @@ pub fn dispatch_pinned(
                         }
                     })?;
                     if verbose {
-                        return Ok(verbose_tx_json(query, &raw, &txid, Some(fk), chain.network));
+                        return Ok(verbose_tx_json(
+                            query,
+                            &raw,
+                            &txid,
+                            Some(fk),
+                            rbitcoin_consensus::params::btc_network(chain.network),
+                        ));
                     }
                     return Ok(json!(rbitcoin_primitives::hex_encode(&raw)));
                 }
@@ -2749,7 +2763,13 @@ pub fn dispatch_pinned(
                     if let Some(tx) = mp.get_tx(&tid) {
                         let raw = bitcoin::consensus::serialize(&tx);
                         if verbose {
-                            return Ok(verbose_tx_json(query, &raw, &txid, None, chain.network));
+                            return Ok(verbose_tx_json(
+                                query,
+                                &raw,
+                                &txid,
+                                None,
+                                rbitcoin_consensus::params::btc_network(chain.network),
+                            ));
                         }
                         return Ok(json!(rbitcoin_primitives::hex_encode(&raw)));
                     }
@@ -2810,7 +2830,11 @@ pub fn dispatch_pinned(
         }
         "blockchain.silentpayments.subscribe" => {
             let tip = query.tip_height().map(|h| h.0);
-            let sub = crate::silent_scan::parse_sub(params, chain.network, tip)?;
+            let sub = crate::silent_scan::parse_sub(
+        params,
+        rbitcoin_consensus::params::btc_network(chain.network),
+        tip,
+    )?;
             Ok(crate::silent_scan::subscribe_result(&sub))
         }
         "blockchain.silentpayments.unsubscribe" => {

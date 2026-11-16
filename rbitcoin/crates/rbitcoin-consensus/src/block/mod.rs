@@ -686,7 +686,9 @@ pub fn bip16_active_from_prev_mtp(
     if *block_hash == BIP16_EXCEPTION_MAINNET {
         return false;
     }
-    if params.network == bitcoin::Network::Testnet && *block_hash == BIP16_EXCEPTION_TESTNET3 {
+    if params.network == rbitcoin_primitives::Network::Testnet
+        && *block_hash == BIP16_EXCEPTION_TESTNET3
+    {
         return false;
     }
     if height == 0 {

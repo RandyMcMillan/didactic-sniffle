@@ -312,7 +312,7 @@ pub fn apply_regtest_pow_overlay(
     let Some(overlay) = params.regtest_pow_bits_overlay else {
         return bits;
     };
-    if params.network != bitcoin::Network::Regtest {
+    if params.network != rbitcoin_primitives::Network::Regtest {
         return bits;
     }
     if height == 0 || bits != params.pow_limit.to_compact_lossy() {

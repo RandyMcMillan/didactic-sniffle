@@ -116,19 +116,29 @@ fn for_network_and_helpers() {
     use rbitcoin_primitives::Network;
     assert_eq!(
         ChainParams::for_network(Network::Mainnet).network,
-        bitcoin::Network::Bitcoin
+        Network::Mainnet
     );
     assert_eq!(
         ChainParams::for_network(Network::Testnet).network,
-        bitcoin::Network::Testnet
+        Network::Testnet
     );
     assert_eq!(
         ChainParams::for_network(Network::Signet).network,
-        bitcoin::Network::Signet
+        Network::Signet
+    );
+    assert_eq!(
+        ChainParams::for_network(Network::Testnet5).network,
+        Network::Testnet5
     );
     assert_eq!(
         ChainParams::for_network(Network::Regtest).network,
-        bitcoin::Network::Regtest
+        Network::Regtest
+    );
+    // rust-bitcoin donor for the chains it must interoperate with; testnet5
+    // maps to the Testnet4 donor (same address encoding and retarget shape).
+    assert_eq!(
+        btc_network(Network::Testnet5),
+        bitcoin::Network::Testnet4
     );
 
     let tn = ChainParams::testnet();
@@ -224,7 +234,7 @@ fn regtest_pow_bits_overlay_is_regtest_only_and_bounded() {
 #[test]
 fn testnet4_matches_core_chainparams() {
     let p = ChainParams::for_network(rbitcoin_primitives::Network::Testnet4);
-    assert_eq!(p.network, bitcoin::Network::Testnet4);
+    assert_eq!(p.network, rbitcoin_primitives::Network::Testnet4);
     assert_eq!(
         p.genesis_hash,
         block_hash_from_display_hex(
@@ -279,3 +289,58 @@ fn testnet4_defaults_full_scripts_with_core_min_chain_work() {
         "000000000000000000000000000000000000000000000e346a558455ade8eca9"
     );
 }
+
+/// Core `CTestNet5Params` (BIP95 draft, bitcoincore-dev/testnet5 @ ac799a1).
+/// Every value is a constant Core itself asserts or defines.
+#[test]
+fn testnet5_params_match_bip95_draft() {
+    use bitcoin::{CompactTarget, Target};
+
+    let p = ChainParams::testnet5();
+    assert_eq!(p.network, rbitcoin_primitives::Network::Testnet5);
+    // Core `assert`s in CTestNet5Params: genesis hash + merkle root.
+    assert_eq!(
+        p.genesis_hash,
+        block_hash_from_display_hex(
+            "00000000000008c1637e7d3252dc1c333d4546fd6fff6a474b200d674a91d497",
+        )
+    );
+    let g = genesis_block(&p);
+    assert_eq!(g.header.time, 1794632593);
+    assert_eq!(g.header.bits.to_consensus(), 0x1a0fffff);
+    assert_eq!(g.header.nonce, 0x653d9131);
+    assert_eq!(g.header.version.to_consensus(), 0x2230c000);
+    assert_eq!(
+        g.compute_merkle_root().expect("genesis merkle"),
+        "8c5899b65c5b0834adb17af314e22a9bf067e7ed8144c37967b5ec56b5a6e28d"
+            .parse()
+            .expect("merkle hex"),
+    );
+    // BIP95: min-difficulty exception and BIP94 are gone; BIP54 cleanup is
+    // always active (Core DEPLOYMENT_CONSENSUSCLEANUP = ALWAYS_ACTIVE).
+    assert!(p.consensus_cleanup);
+    assert!(!p.enforce_bip94);
+    assert!(!p.btc.allow_min_difficulty_blocks);
+    assert!(!p.no_pow_retargeting());
+    assert_eq!(p.difficulty_adjustment_interval(), 2016);
+    // Core powLimit display hex 0000000000000fffff0000…00 is exactly the
+    // target of compact 0x1a0fffff, so the attainable form is identical.
+    assert_eq!(
+        p.pow_limit,
+        Target::from_compact(CompactTarget::from_consensus(0x1a0fffff)),
+    );
+    assert_eq!(p.btc.bip34_height, 1);
+    assert_eq!(p.btc.bip65_height, 1);
+    assert_eq!(p.btc.bip66_height, 1);
+    assert_eq!(p.csv_height(), 1);
+    assert_eq!(p.segwit_height(), 1);
+    assert_eq!(p.taproot_height(), 1);
+    assert!(p.bip34_hash.is_none());
+    assert_eq!(p.subsidy_halving_interval(), 210_000);
+    assert_eq!(p.coinbase_maturity(), 100);
+    // No seeds, no minimum chain work, no assume-valid, full-script IBD.
+    assert_eq!(default_milestone_height(p.network), 0);
+    assert!(default_milestone_anchor(p.network).is_none());
+    assert!(default_min_chain_work_be(p.network).is_none());
+}
+
