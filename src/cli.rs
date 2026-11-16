@@ -96,6 +96,15 @@ pub struct Args {
     #[arg(long, help_heading = "Lifecycle")]
     pub clean: bool,
 
+    /// Chain to boot the cluster on.
+    ///
+    /// "regtest" (default) or "testnet5" — the BIP95 draft whose rules
+    /// rbitcoin validates. Testnet5 ships no seeds: peer with
+    /// GNOSTR_T5_ADDNODE, and point BITCOIND_BIN at a testnet5-capable
+    /// build for the wallet sidecar.
+    #[arg(long, help_heading = "Chain", default_value = "regtest")]
+    pub chain: String,
+
     /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
     ///
     /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
@@ -182,6 +191,14 @@ pub fn init_logging(level: log::LevelFilter) {
 /// Exits with a message on invalid input — that is the CLI contract, shared
 /// by both modes. Returns `(gaps_toml, delay_ms)`, the parsed forms handed
 /// to the mining stack (None when the flag was not given).
+impl Args {
+    /// The validated [`crate::chain::ChainNet`] for `--chain`.
+    pub fn net(&self) -> crate::chain::ChainNet {
+        crate::chain::ChainNet::parse(&self.chain)
+            .expect("--chain validated in validate_and_derive")
+    }
+}
+
 pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
     if args.miners < 1 {
         eprintln!("--miners must be a positive integer");
@@ -189,6 +206,13 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
     }
     if args.mixed && args.miners < 2 {
         eprintln!("--mixed requires --miners 2 or more");
+        std::process::exit(1);
+    }
+    if crate::chain::ChainNet::parse(&args.chain).is_none() {
+        eprintln!(
+            "--chain must be 'regtest' or 'testnet5' (got '{}')",
+            args.chain
+        );
         std::process::exit(1);
     }
     // --mixed (cluster mode) splits the run's miners into two classes: even

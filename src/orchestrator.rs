@@ -80,7 +80,12 @@ pub fn connect_only(
     let ident = util::node_ident(&node.name, &home_fp);
     // This node's reward-account wallet for the coinbase split, named by
     // its mesh identity so the GUI shows which pool it belongs to.
-    chain::ensure_reward_accounts(&[ident.clone()], args.gui, &paths::ipfs_home());
+    chain::ensure_reward_accounts(
+        &[ident.clone()],
+        args.gui,
+        &paths::ipfs_home(),
+        args.net(),
+    );
     if swarm::connect_node(node.api, &target) {
         println!("connected via {target}");
     }
@@ -212,6 +217,7 @@ pub fn cluster_mesh(
         &miner_nodes.iter().map(|n| ident_of(n)).collect::<Vec<_>>(),
         args.gui,
         &paths::ipfs_home(),
+        args.net(),
     );
 
     // Full-mesh connect within the new cluster.
@@ -277,6 +283,7 @@ pub fn cluster_mesh(
         pool_idents.clone(),
         paths::ipfs_home(),
         paths::debug_quorum(),
+        args.net(),
     );
     sidecars::start_mempool_feed(nodes[0].handle.clone(), btc);
     sidecars::start_template_feed(nodes[0].handle.clone(), btc);
@@ -433,11 +440,26 @@ pub fn run() {
         chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
     }
 
-    let btc_node = chain::ensure_chain_node(&paths::datadir());
-    let _wallet_ok = chain::start_wallet_sidecar(&btc_node.chain);
-    chain::start_tx_spam(args.tx_spam, &btc_node.chain);
+    let net = args.net();
+    let btc_node = chain::ensure_chain_node(&paths::datadir(), net);
+    let _wallet_ok = chain::start_wallet_sidecar(net);
+    if net.bootstrap() {
+        chain::start_tx_spam(args.tx_spam, &btc_node.chain);
+    } else if args.tx_spam > 0.0 {
+        eprintln!(
+            "note: --tx-spam is regtest-only; ignored on {}",
+            net.as_str()
+        );
+    }
     if args.gui {
-        chain::start_gui();
+        if net.bootstrap() {
+            chain::start_gui();
+        } else {
+            eprintln!(
+                "note: --gui is regtest-only; ignored on {}",
+                net.as_str()
+            );
+        }
     }
 
     let _ = std::fs::create_dir_all(paths::ipfs_home());

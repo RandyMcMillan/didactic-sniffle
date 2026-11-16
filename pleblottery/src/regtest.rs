@@ -45,6 +45,16 @@ pub fn default_payout_address() -> Address {
     Address::p2wpkh(&pubkey, KnownHrp::Regtest)
 }
 
+/// Default pool payout address on the BIP95 testnet5 draft: the SAME
+/// test-vector receive key with the testnet bech32 hrp (`tb1q…`). The coins
+/// are never lost: the committed account xprv (`BIP44_ACCOUNT_XPRV`) spends
+/// them on any testnet-hrp network.
+pub fn default_payout_address_testnet5() -> Address {
+    let pubkey =
+        CompressedPublicKey::from_str(FIRST_RECEIVE_PUBKEY).expect("valid test-vector pubkey");
+    Address::p2wpkh(&pubkey, KnownHrp::Testnets)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +66,22 @@ mod tests {
         let roundtrip = Address::from_str(&addr.to_string())
             .unwrap()
             .require_network(Network::Regtest)
+            .unwrap();
+        assert_eq!(roundtrip, addr);
+    }
+
+    #[test]
+    fn default_payout_address_testnet5_is_testnet_bech32_same_key() {
+        let addr = default_payout_address_testnet5();
+        // Same test-vector key as the regtest payout, testnet hrp: the
+        // committed account xprv spends both.
+        assert_eq!(
+            addr.to_string(),
+            "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77"
+        );
+        let roundtrip = Address::from_str(&addr.to_string())
+            .unwrap()
+            .require_network(Network::Testnet)
             .unwrap();
         assert_eq!(roundtrip, addr);
     }

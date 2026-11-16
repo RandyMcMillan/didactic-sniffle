@@ -43,6 +43,64 @@ pub const SV2_TP_ADDR: &str = "127.0.0.1:8442";
 pub const REGTEST_PAYOUT_ADDR: &str =
     "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
 
+/// Pool payout address on the BIP95 testnet5 draft: the SAME committed
+/// BIP39 test-vector receive key as [`REGTEST_PAYOUT_ADDR`] with the testnet
+/// bech32 hrp (`tb1q…`), so the coins are never lost — the account xprv
+/// (`HD_ACCOUNT_XPRV`) spends both. Pinned by pleblottery's
+/// `default_payout_address_testnet5` unit test.
+pub const TESTNET5_PAYOUT_ADDR: &str =
+    "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77";
+
+/// Chain the cluster boots on: the local regtest, or the BIP95 testnet5
+/// draft whose rules rbitcoin now validates end to end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainNet {
+    Regtest,
+    Testnet5,
+}
+
+impl ChainNet {
+    /// rbitcoin-node `--network` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Regtest => "regtest",
+            Self::Testnet5 => "testnet5",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "regtest" => Some(Self::Regtest),
+            "testnet5" => Some(Self::Testnet5),
+            _ => None,
+        }
+    }
+
+    /// The network's default p2p port, which rbitcoin-node binds when no
+    /// `-port` is passed. The RPC port is an explicit local choice and stays
+    /// [`RPC_PORT`] on every network.
+    pub fn p2p_port(self) -> u16 {
+        match self {
+            Self::Regtest => P2P_PORT,
+            Self::Testnet5 => 18353,
+        }
+    }
+
+    /// Deterministic reward address for bootstrap/kick mining.
+    pub fn payout_addr(self) -> &'static str {
+        match self {
+            Self::Regtest => REGTEST_PAYOUT_ADDR,
+            Self::Testnet5 => TESTNET5_PAYOUT_ADDR,
+        }
+    }
+
+    /// Only regtest bootstraps its own chain (the maturity pad below height
+    /// 101). Testnet5 is mined for real or not at all.
+    pub fn bootstrap(self) -> bool {
+        matches!(self, Self::Regtest)
+    }
+}
+
 /// BIP39 test-vector HD account key at m/44'/1'/0' — the demo wallet that
 /// owns the regtest bootstrap coinbases. Same key material as
 /// examples/fill_mempool.rs and pleblottery; never real funds. NOTE:
@@ -356,7 +414,7 @@ fn chain_datadir(datadir: &Path) -> PathBuf {
     std::fs::canonicalize(datadir).unwrap_or_else(|_| datadir.to_path_buf())
 }
 
-pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
+pub fn ensure_chain_node(datadir: &Path, net: ChainNet) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
             eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
@@ -380,28 +438,38 @@ pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
         // Network, datadir and listeners explicit on the command line (no
         // conf file) so the node can never boot onto the wrong chain.
         // rbitcoin has no -daemon; it stays our child and dies with us.
+        let mut argv: Vec<String> = vec![
+            "--network".into(),
+            net.as_str().into(),
+            "--datadir".into(),
+            data.to_string_lossy().into_owned(),
+            "--rpc-listen".into(),
+            format!("127.0.0.1:{RPC_PORT}"),
+            "--rpc-cookie-file".into(),
+            data.join("rpc.cookie").to_string_lossy().into_owned(),
+            "--sv2-tp-listen".into(),
+            SV2_TP_ADDR.into(),
+            "--sv2-tp-authority-sec-file".into(),
+            key_path.to_string_lossy().into_owned(),
+        ];
+        // Testnet5 ships no seeds (BIP95 draft): peer out to a known node,
+        // e.g. the in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353).
+        if let Ok(peer) = std::env::var("GNOSTR_T5_ADDNODE") {
+            if !peer.trim().is_empty() {
+                argv.push(format!("--addnode={peer}"));
+            }
+        }
         let child = Command::new(&bin)
-            .args([
-                "--network",
-                "regtest",
-                "--datadir",
-                &data.to_string_lossy(),
-                "--rpc-listen",
-                &format!("127.0.0.1:{RPC_PORT}"),
-                "--rpc-cookie-file",
-                &data.join("rpc.cookie").to_string_lossy(),
-                "--sv2-tp-listen",
-                SV2_TP_ADDR,
-                "--sv2-tp-authority-sec-file",
-                &key_path.to_string_lossy(),
-            ])
+            .args(&argv)
             .stdout(logf.try_clone().expect("clone log fd"))
             .stderr(logf)
             .spawn();
         println!(
-            "rbitcoin-node launching: --network regtest --datadir {} \
-             (rpc 127.0.0.1:{RPC_PORT}, sv2-tp {SV2_TP_ADDR}, p2p {P2P_PORT})",
+            "rbitcoin-node launching: --network {} --datadir {} \
+             (rpc 127.0.0.1:{RPC_PORT}, sv2-tp {SV2_TP_ADDR}, p2p {})",
+            net.as_str(),
             data.display(),
+            net.p2p_port(),
         );
         match child {
             Ok(c) => {
@@ -424,9 +492,18 @@ pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
         serde_json::from_str(&btc(&["getblockchaininfo"]).unwrap_or_default())
             .unwrap_or(serde_json::Value::Null);
     let chain = info["chain"].as_str().unwrap_or("unknown").to_string();
+    if chain != net.as_str() {
+        eprintln!(
+            "error: the chain node on rpc {RPC_PORT} is '{chain}', \
+             but --chain {} was requested.\n\x20       Refusing to run \
+             against the wrong network.",
+            net.as_str(),
+        );
+        std::process::exit(1);
+    }
     println!("Bitcoin node chain: {chain}");
 
-    if chain == "regtest" {
+    if net.bootstrap() {
         // No wallet RPC (rbitcoin has none by design): maturity bootstrap
         // mines to the deterministic test-vector address, whose key the
         // demo signer (and --gui wallet) already controls.
@@ -437,7 +514,7 @@ pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
             let _ = btc(&[
                 "generatetoaddress",
                 &(101 - height).to_string(),
-                REGTEST_PAYOUT_ADDR,
+                net.payout_addr(),
             ]);
         }
         if height > LAST_SUBSIDY_HEIGHT {
@@ -448,10 +525,20 @@ pub fn ensure_chain_node(datadir: &Path) -> BtcNode {
                  visible rewards, reset the chain with --clean."
             );
         }
+    } else {
+        let height: u64 = btc(&["getblockcount"])
+            .and_then(|h| h.parse().ok())
+            .unwrap_or(0);
+        println!(
+            "{}: height {height} — no bootstrap on this network; \
+             rewards pay {} (deterministic test-vector key).",
+            net.as_str(),
+            net.payout_addr(),
+        );
     }
     BtcNode {
         chain,
-        p2p_port: P2P_PORT,
+        p2p_port: net.p2p_port(),
     }
 }
 
@@ -498,11 +585,12 @@ fn core_bin(name: &str) -> Option<String> {
 /// Start (or attach to) the wallet sidecar and make sure the demo HD wallet
 /// `miner-hd` exists with the test-vector descriptors imported, so it owns
 /// the bootstrap and pool coinbases. Returns true when the wallet RPC is
-/// usable. No-op (false) on non-regtest chains.
-pub fn start_wallet_sidecar(chain: &str) -> bool {
-    if chain != "regtest" {
-        return false;
-    }
+/// usable. No-op (false) when no Core binary is available.
+///
+/// On testnet5 the binary must know the chain: point BITCOIND_BIN at a
+/// testnet5-capable build (e.g. the in-tree ./testnet5 build); stock Core
+/// v32 answers "Unknown chain testnet5" and dies.
+pub fn start_wallet_sidecar(net: ChainNet) -> bool {
     if wbtc(None, &["getblockchaininfo"]).is_none() {
         let Some(bin) = core_bin("bitcoind") else {
             eprintln!(
@@ -530,7 +618,7 @@ pub fn start_wallet_sidecar(chain: &str) -> bool {
         // It only ever peers with the chain node (addnode) and never mines.
         let child = Command::new(&bin)
             .args([
-                "-regtest",
+                &format!("-chain={}", net.as_str()),
                 "-server=1",
                 "-listen=0",
                 &format!("-datadir={}", data.display()),
@@ -539,7 +627,7 @@ pub fn start_wallet_sidecar(chain: &str) -> bool {
                 &format!("-fallbackfee={FALLBACK_FEE}"),
                 &format!("-port={WALLET_P2P_PORT}"),
                 &format!("-rpcport={WALLET_RPC_PORT}"),
-                &format!("-addnode=127.0.0.1:{P2P_PORT}"),
+                &format!("-addnode=127.0.0.1:{}", net.p2p_port()),
             ])
             .stdout(logf.try_clone().expect("clone log fd"))
             .stderr(logf)
@@ -548,9 +636,11 @@ pub fn start_wallet_sidecar(chain: &str) -> bool {
             Ok(c) => {
                 track(&c);
                 println!(
-                    "wallet sidecar launching: {bin}\n  datadir: {} (rpc \
-                     127.0.0.1:{WALLET_RPC_PORT}, peered to the chain node)",
-                    data.display()
+                    "wallet sidecar launching: {bin}\n  datadir: {} (chain \
+                     {}, rpc 127.0.0.1:{WALLET_RPC_PORT}, peered to the \
+                     chain node)",
+                    data.display(),
+                    net.as_str(),
                 );
             }
             Err(e) => {
@@ -569,10 +659,16 @@ pub fn start_wallet_sidecar(chain: &str) -> bool {
         eprintln!(
             "warning: wallet sidecar RPC did not come up on :{WALLET_RPC_PORT}"
         );
+        if net == ChainNet::Testnet5 {
+            eprintln!(
+                "note: testnet5 needs a testnet5-capable bitcoind, e.g. \
+                 BITCOIND_BIN=$PWD/testnet5/build/bin/bitcoind.",
+            );
+        }
         return false;
     }
     // Attached or freshly started: make sure it peers with the chain node.
-    let _ = wbtc(None, &["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
+    let _ = wbtc(None, &["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"]);
     ensure_hd_wallet()
 }
 
@@ -901,6 +997,7 @@ pub fn ensure_reward_accounts(
     miner_names: &[String],
     on_qt: bool,
     ipfs_home: &Path,
+    net: ChainNet,
 ) {
     if miner_names.is_empty() {
         return;
@@ -918,13 +1015,24 @@ pub fn ensure_reward_accounts(
         return;
     }
     let mut accounts = serde_json::Map::new();
-    for name in miner_names {
+    for (i, name) in miner_names.iter().enumerate() {
         // createwallet errors when the wallet already exists (a previous
         // run persisted it in the datadir) — load it instead.
         if call(None, &["createwallet", name]).is_none() {
             let _ = call(None, &["loadwallet", name]);
         }
-        match call(Some(name), &["getnewaddress"]) {
+        // Regtest keeps the historical getnewaddress behavior. Testnet5
+        // derives each miner's reward address from the committed test-vector
+        // account at m/44'/1'/0'/0/<i> (descriptor `wpkh(<acct>/0/<i>)`), so
+        // the coins are never lost: the account xprv in this file spends
+        // them, and re-running derives the same addresses again.
+        let addr = match net {
+            ChainNet::Regtest => call(Some(name), &["getnewaddress"]),
+            ChainNet::Testnet5 => {
+                deterministic_reward_address(&call, name, i)
+            }
+        };
+        match addr {
             Some(addr) => {
                 println!("reward account {name}: {addr} ({node})");
                 accounts.insert(name.clone(), addr.into());
@@ -944,6 +1052,38 @@ pub fn ensure_reward_accounts(
             eprintln!("warning: could not write {}: {e}", path.display());
         }
     }
+}
+
+/// Derive miner `i`'s deterministic testnet5 reward address from the
+/// committed test-vector account (`m/44'/1'/0'/0/<i>`, descriptor
+/// `wpkh(<acct>/0/<i>)`) and import the key into the miner wallet:
+/// `getdescriptorinfo` checksums the descriptor, `importdescriptors` makes
+/// the wallet spend it, `deriveaddresses` returns the tb1q address. The
+/// committed account xprv is the recovery path — the wallet is convenience.
+fn deterministic_reward_address(
+    call: &impl Fn(Option<&str>, &[&str]) -> Option<String>,
+    wallet: &str,
+    index: usize,
+) -> Option<String> {
+    let probe = format!("wpkh({HD_ACCOUNT_XPRV}/0/{index})");
+    let info = call(None, &["getdescriptorinfo", &probe])?;
+    let desc = serde_json::from_str::<serde_json::Value>(&info).ok()?["descriptor"]
+        .as_str()?
+        .to_string();
+    let imports = serde_json::json!([{
+        "desc": desc,
+        "timestamp": "now",
+        "label": "testnet5 deterministic reward",
+    }])
+    .to_string();
+    let _ = call(Some(wallet), &["importdescriptors", &imports]);
+    let derived = call(None, &["deriveaddresses", &desc])?;
+    serde_json::from_str::<serde_json::Value>(&derived)
+        .ok()?
+        .as_array()?
+        .first()?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Aggregate the pools' verified hashrate-scores (their `<pool>.scores`
@@ -1013,12 +1153,15 @@ pub fn start_reward_split(
     pool_names: Vec<String>,
     ipfs_home: PathBuf,
     debug: bool,
+    net: ChainNet,
 ) {
     if pool_names.is_empty() {
         return;
     }
     let stale_after = if debug { 60.0 } else { 180.0 };
     let interval = if debug { 2 } else { 10 };
+    let kick_addr = net.payout_addr().to_string();
+    let kick = net.bootstrap();
     std::thread::spawn(move || {
         let mut last_summary = String::new();
         let mut first_score_at: Option<f64> = None;
@@ -1096,14 +1239,17 @@ pub fn start_reward_split(
                     // The Template Provider only emits SetNewPrevHash on tip
                     // changes; during the hold nobody mined, so the tip is
                     // frozen and the pool's channels would sit in
-                    // ChainTipNotSet forever. Mine ONE kick block so the TP
-                    // emits a fresh activation and mining can start.
+                    // ChainTipNotSet forever. On regtest mine ONE kick
+                    // block so the TP emits a fresh activation and mining
+                    // can start. Testnet5 cannot be kick-mined (the real
+                    // difficulty forbids it): the first real block resumes
+                    // templates.
                     let first_split = std::fs::metadata(&path).is_err();
-                    if std::fs::write(&path, text).is_ok() && first_split {
+                    if kick && std::fs::write(&path, text).is_ok() && first_split {
                         let _ = btc(&[
                             "generatetoaddress",
                             "1",
-                            REGTEST_PAYOUT_ADDR,
+                            &kick_addr,
                         ]);
                         println!("quorum verified: kick block mined, templates resume");
                     }
@@ -1141,6 +1287,33 @@ pub fn coinbase_outputs_path(ipfs_home: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ChainNet: parse/spell/ports/payout/bootstrap per network.
+    #[test]
+    fn chain_net_maps_the_supported_networks() {
+        assert_eq!(ChainNet::parse("regtest"), Some(ChainNet::Regtest));
+        assert_eq!(ChainNet::parse("TESTNET5"), Some(ChainNet::Testnet5));
+        assert_eq!(ChainNet::parse("testnet4"), None);
+        assert_eq!(ChainNet::parse("mainnet"), None);
+        assert_eq!(ChainNet::parse(""), None);
+
+        assert_eq!(ChainNet::Regtest.as_str(), "regtest");
+        assert_eq!(ChainNet::Testnet5.as_str(), "testnet5");
+
+        // p2p: rbitcoin's network default; regtest keeps the historical
+        // constant, testnet5 is Core's CTestNet5Params port.
+        assert_eq!(ChainNet::Regtest.p2p_port(), P2P_PORT);
+        assert_eq!(ChainNet::Testnet5.p2p_port(), 18353);
+
+        // Payout: same test-vector key, different hrp. Never lose the coins.
+        assert_eq!(ChainNet::Regtest.payout_addr(), REGTEST_PAYOUT_ADDR);
+        assert!(ChainNet::Testnet5.payout_addr().starts_with("tb1q"));
+        assert!(REGTEST_PAYOUT_ADDR.starts_with("bcrt1q"));
+
+        // Only regtest bootstraps/kick-mines its own chain.
+        assert!(ChainNet::Regtest.bootstrap());
+        assert!(!ChainNet::Testnet5.bootstrap());
+    }
 
     /// A pool scores file: miner ident -> {hashrate, ts}.
     fn scores(entries: &[(&str, f64, f64)]) -> String {
