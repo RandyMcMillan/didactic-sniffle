@@ -603,6 +603,11 @@ pub struct ActiveMempool {
     /// A flag-off open removes those transactions and their descendants. A
     /// removal that does not finish leaves the mark.
     pub trust_kept: HashSet<Txid>,
+    /// `--mempool-local-only`: admit only locally-submitted transactions
+    /// (RPC — what the protocol bridge feeds). P2P-relayed txs are refused
+    /// at admission and local txs are not announced to peers, so a private
+    /// protocol pool mines ONLY transactions that arrived on its channel.
+    pub local_only: std::sync::atomic::AtomicBool,
 }
 
 /// A parked package member, taken out before admit.
@@ -617,6 +622,21 @@ pub struct LiftedOrphan {
 }
 
 impl ActiveMempool {
+    /// `--mempool-local-only`: admit only locally-submitted transactions
+    /// (RPC — what the protocol bridge feeds). P2P-relayed txs are refused
+    /// and local txs are not announced to peers, so a private protocol pool
+    /// mines ONLY transactions that arrived on its channel.
+    pub fn set_local_only(&self, on: bool) {
+        self.local_only
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// True when only locally-submitted txs are admitted ([`Self::set_local_only`]).
+    pub fn local_only(&self) -> bool {
+        self.local_only
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Share the hub's mock clock so stamped accept times follow `setmocktime`.
     pub fn set_node_clock(&mut self, clock: Arc<AtomicU64>) {
         self.node_clock = clock;
@@ -762,6 +782,7 @@ impl ActiveMempool {
             node_clock: Arc::new(AtomicU64::new(0)),
             loaded_accept: ingested.accept_secs,
             trust_kept: ingested.trust_kept,
+            local_only: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

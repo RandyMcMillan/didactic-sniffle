@@ -84,10 +84,16 @@ mod tests {
         assert_eq!(d.proto_id, env!("GNOSTR_POOL_PROTO_ID"));
         assert_eq!(d.control, env!("GNOSTR_POOL_TOPIC_CONTROL"));
 
-        // The child-process form (key only) reproduces the same topics.
-        let from_key = MeshTopics::from_key(&a1.key.unwrap());
+        // The child-process form (key only) reproduces the same topics,
+        // including the private transaction channel.
+        let from_key = MeshTopics::from_key(&a1.key.clone().unwrap());
         assert_eq!(from_key.control, a1.control);
         assert_eq!(from_key.proto_id, a1.proto_id);
+        assert_eq!(
+            from_key.transactions.as_deref(),
+            Some(format!("gnostr-pool/transactions/{}", a1.key.unwrap()).as_str())
+        );
+        assert!(d.transactions.is_none(), "no public transaction topic");
     }
 
     #[test]
@@ -136,6 +142,11 @@ pub struct MeshTopics {
     /// of the private string.
     pub key: Option<String>,
     pub proto_id: String,
+    /// Private transaction channel (`Some` only with a custom protocol):
+    /// raw-tx payloads a wallet publishes; the coordinator's tx bridge
+    /// forwards them into rbitcoin. No default public form — the default
+    /// mesh has no transaction topic.
+    pub transactions: Option<String>,
     pub shares: String,
     pub templates: String,
     pub blocks: String,
@@ -149,6 +160,7 @@ impl MeshTopics {
         let default = || Self {
             key: None,
             proto_id: env!("GNOSTR_POOL_PROTO_ID").into(),
+            transactions: None,
             shares: env!("GNOSTR_POOL_TOPIC_SHARES").into(),
             templates: env!("GNOSTR_POOL_TOPIC_TEMPLATES").into(),
             blocks: env!("GNOSTR_POOL_TOPIC_BLOCKS").into(),
@@ -176,6 +188,7 @@ impl MeshTopics {
         Self {
             key: Some(key.to_string()),
             proto_id: format!("gnostr-pool/{key}"),
+            transactions: Some(format!("gnostr-pool/transactions/{key}")),
             shares: topic("shares"),
             templates: topic("templates"),
             blocks: topic("blocks"),

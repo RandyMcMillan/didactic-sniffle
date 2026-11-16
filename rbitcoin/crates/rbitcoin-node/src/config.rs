@@ -524,6 +524,11 @@ pub struct NodeConfig {
     pub block_min_tx_fee_btc: Option<String>,
     /// BIP152 extra compact-block prefill (default **on**; `--prefill-compact=0` disables).
     pub prefill_compact: bool,
+    /// `--mempool-local-only`: admit only locally-submitted transactions
+    /// (RPC — e.g. a private-protocol bridge); refuse p2p-relayed txs and
+    /// do not announce local txs to peers. Private protocol pools mine
+    /// ONLY transactions that arrived on their channel.
+    pub mempool_local_only: bool,
     /// `--check-blocks` window. `None` = store default (6). `<= 0` means the whole chain.
     pub check_blocks: Option<i64>,
     /// How often a down `--connect` / `addnode` target is tried again.
@@ -628,6 +633,7 @@ impl Default for NodeConfig {
             block_version: None,
             block_min_tx_fee_btc: None,
             prefill_compact: true,
+            mempool_local_only: false,
             check_blocks: None,
             connect_redial: rbitcoin_net::REDIAL_INTERVAL,
             stale_tip: Duration::from_secs(600),
@@ -1889,6 +1895,9 @@ impl NodeConfig {
                 }
             }
             "no_seeds" => self.listen.use_seeds = !is_conf_true(val),
+            "mempool_local_only" => {
+                self.mempool_local_only = is_conf_true(val)
+            }
             "regtest" if is_conf_true(val) => self.network = Network::Regtest,
             "signet" if is_conf_true(val) => self.network = Network::Signet,
             "testnet" if is_conf_true(val) => self.network = Network::Testnet,

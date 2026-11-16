@@ -6419,3 +6419,47 @@ fn bip94_off_tip_retarget_scales_the_period_first_bits() {
     assert_eq!(expected(true), 0x1c0f_fff0);
     assert_eq!(expected(false), 0x1c3f_ffc0);
 }
+
+/// `--mempool-local-only` (private protocol pools): relayed (p2p) txs are
+/// refused at admission, txs submitted locally (RPC — the protocol bridge
+/// feeds sendrawtransaction) are admitted. The pool then mines ONLY the
+/// transactions that arrived on the private channel.
+#[test]
+fn local_only_mempool_refuses_relayed_txs_and_accepts_local() {
+    let (dir, hub) = tmp_hub();
+    hub.ensure_genesis().unwrap();
+    let mp = attach_mp(dir.path(), &hub);
+    hub.generate_to_script(101, ScriptBuf::from_bytes(vec![0x51]), vec![])
+        .unwrap();
+    let cb = hub
+        .query
+        .reconstruct_block_at_height(Height(1))
+        .unwrap()
+        .txdata[0]
+        .compute_txid();
+    let spend = Transaction {
+        version: TxVersion::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint { txid: cb, vout: 0 },
+            script_sig: ScriptBuf::new(),
+            sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(49_9999_0000),
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
+        }],
+    };
+    mp.set_local_only(true);
+    let err = mp
+        .accept_tx_from(&spend, rbitcoin_net::TxOrigin::Relay(Some(7)))
+        .expect_err("p2p tx refused in local-only mode");
+    assert!(
+        matches!(err, rbitcoin_mempool::AcceptError::Policy(_)),
+        "relay refusal is a policy reject: {err:?}"
+    );
+    mp.accept_tx_from(&spend, rbitcoin_net::TxOrigin::Local)
+        .expect("local RPC tx admitted in local-only mode");
+    assert!(mp.contains(&spend.compute_txid()));
+}

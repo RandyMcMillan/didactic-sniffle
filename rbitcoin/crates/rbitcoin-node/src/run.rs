@@ -510,7 +510,8 @@ pub async fn run_p2p(config: NodeConfig) -> Result<(), NodeError> {
         if let Some(h) = expiry_hours {
             mp.set_expiry_hours(h);
         }
-        hub.attach_mempool(mp.clone())
+        mp.set_local_only(config.mempool_local_only);
+    hub.attach_mempool(mp.clone())
             .map_err(|_| "mempool already attached".to_string())?;
         let gen = mp.generation();
         let live = mp.live_count();

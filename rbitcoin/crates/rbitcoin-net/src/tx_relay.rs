@@ -2233,13 +2233,17 @@ impl MempoolHub {
 
     #[doc(hidden)]
     pub fn publish_announce(&self, r: &AcceptResult, scripthashes: Vec<[u8; 32]>) {
-        let _ = self.announce.send(MempoolAnnounce {
-            txid: r.txid,
-            replaced: r.replaced.clone(),
-            replaced_scripthashes: r.replaced_scripthashes.clone(),
-            scripthashes,
-        });
-        self.meter_announce.fetch_add(1, Ordering::Relaxed);
+        if !self.local_only() {
+            // --mempool-local-only: a private pool does not announce its
+            // (channel-only) transactions to p2p peers either.
+            let _ = self.announce.send(MempoolAnnounce {
+                txid: r.txid,
+                replaced: r.replaced.clone(),
+                replaced_scripthashes: r.replaced_scripthashes.clone(),
+                scripthashes,
+            });
+            self.meter_announce.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn live_count(&self) -> usize {
@@ -2478,6 +2482,20 @@ impl MempoolHub {
             .store(id.unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
+    /// Forward of [`ActiveMempool::set_local_only`] — private protocol
+    /// pools admit only locally-submitted (RPC/bridge) transactions.
+    pub fn set_local_only(&self, on: bool) {
+        self.inner
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_local_only(on);
+    }
+
+    /// Forward of [`ActiveMempool::local_only`].
+    pub fn local_only(&self) -> bool {
+        self.inner.read().unwrap_or_else(|e| e.into_inner()).local_only()
+    }
+
     fn tx_from_trusted(&self, from: Option<u64>) -> bool {
         let Some(id) = from else {
             return false;
@@ -2497,6 +2515,14 @@ impl MempoolHub {
         origin: TxOrigin,
     ) -> Result<AcceptResult, AcceptError> {
         crate::reactor::assert_not_reactor("mempool accept");
+        if self.local_only() && matches!(origin, TxOrigin::Relay(_)) {
+            // --mempool-local-only (private protocol pools): the mempool
+            // takes transactions only from local submitters (RPC — the
+            // protocol bridge), never from p2p relay.
+            return Err(AcceptError::Policy(
+                "p2p tx admission disabled (mempool-local-only)",
+            ));
+        }
         let result = self.accept_with_utxo(tx, &self.utxo_provider(), origin, false, &[]);
         if let (TxOrigin::Local, Ok(r)) = (origin, &result) {
             self.kick_isolated_if_live(&[r.txid]);
