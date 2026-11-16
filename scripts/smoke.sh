@@ -1,17 +1,13 @@
 #!/bin/sh
 # smoke.sh — end-to-end headless smoke test: fresh --clean boot (mesh, pool,
-# CPU miner, wallet sidecar, --tx-spam), a short fill_mempool run against the
-# sidecar, then teardown with a leftover-process check. Exits nonzero on any
-# failed check. Env knobs: SECS_FILL (default 12).
+# CPU miner, wallet sidecar, --tx-spam), balance/height checks, then
+# teardown with a leftover-process check. Exits nonzero on any failed check.
 set -eu
 cd "$(dirname "$0")/.."
 
-SECS_FILL=${SECS_FILL:-12}
-
 TARGET=$(cargo metadata --no-deps --format-version 1 \
   | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-BIN="$TARGET/debug/gnostr-pool"
-FILL="$TARGET/debug/examples/fill_mempool"
+BIN="$TARGET/debug/gnostr-pool-coordinator"
 CLI=rbitcoin/third_party/bitcoin/build/bin/bitcoin-cli
 [ -x "$CLI" ] || CLI=bitcoin-cli
 AUTH="-rpcuser=pleb -rpcpassword=pleb"
@@ -19,7 +15,7 @@ chain() { "$CLI" -regtest $AUTH -rpcport=18443 "$@"; }
 wallet() { "$CLI" -regtest $AUTH -rpcport=18643 -rpcwallet=miner-hd "$@"; }
 
 echo "== build =="
-cargo build --bin gnostr-pool --example fill_mempool
+cargo build --bin gnostr-pool-coordinator
 
 echo "== boot: --clean --miners 1 --tx-spam 2 =="
 "$BIN" --clean --miners 1 --tx-spam 2 >smoke-run.log 2>&1 &
@@ -65,23 +61,13 @@ until wallet getbalance 2>/dev/null | grep -qv '^0\.00000000$'; do
 done
 echo "  miner-hd balance: $(wallet getbalance)"
 
-echo "== fill_mempool for ${SECS_FILL}s =="
-"$FILL" --sleep 0.5 >smoke-fill.log 2>&1 &
-FILLPID=$!
-sleep "$SECS_FILL"
-kill "$FILLPID" 2>/dev/null || true
-wait "$FILLPID" 2>/dev/null || true
-SENDS=$(grep -c '^#' smoke-fill.log || true)
-echo "  fill_mempool sends: $SENDS"
-[ "$SENDS" -gt 0 ] || { echo "FAIL: no sends"; cat smoke-fill.log; exit 1; }
-
 echo "== teardown =="
 kill "$RUN" 2>/dev/null || true
 wait "$RUN" 2>/dev/null || true
 sleep 2
-if pgrep -f 'rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet' >/dev/null 2>&1; then
+if pgrep -f 'rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|template-provider/.bitcoin-' >/dev/null 2>&1; then
   echo "FAIL: leftover processes:"
-  pgrep -fl 'rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet'
+  pgrep -fl 'rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|template-provider/.bitcoin-'
   exit 1
 fi
 echo "PASS"

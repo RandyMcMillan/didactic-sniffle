@@ -78,8 +78,10 @@ pub fn dns_seeds(network: Network) -> &'static [&'static str] {
             "seed.testnet4.bitcoin.sprovoost.nl.",
             "seed.testnet4.wiz.biz.",
         ],
-        // Core CTestNet5Params ships no DNS or fixed seeds yet.
-        Network::Testnet5 => &[],
+        // Core CTestNet5Params ships no DNS or fixed seeds yet; the BIP95
+        // community runs a bootstrap node at tn5.21m.dev (see the in-tree
+        // testnet5 repo's bitcoin.example-testnet5.conf).
+        Network::Testnet5 => &["tn5.21m.dev."],
         Network::Regtest => &[],
     }
 }

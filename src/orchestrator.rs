@@ -10,6 +10,7 @@
 
 use crate::chain::{self, btc, BtcNode};
 use crate::cli::Args;
+use std::process::Command;
 use crate::child_reaper;
 use crate::cli;
 use crate::cpu_miner;
@@ -432,12 +433,31 @@ pub fn run() {
     ctrlc::set_handler(move || {
         let pids = child_reaper::tracked();
         child_reaper::kill_all(&pids);
+        // The pool server spawns its own Template Provider bitcoind
+        // (pleblottery/template-provider/.bitcoin-<port>) as a grandchild;
+        // it is not in the tracked set and survives kill_all without this.
+        let _ = Command::new("pkill")
+            .args(["-f", "template-provider/.bitcoin-"])
+            .status();
         std::process::exit(130);
     })
     .expect("failed to install signal handler");
 
     if args.clean {
-        chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
+        if args.net() == chain::ChainNet::Regtest {
+            chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
+        } else {
+            // --clean wipes the chain datadir, the wallet sidecar, the Qt
+            // datadir, and the mesh state. Testnet5 rewards live in those
+            // trees (deterministic keys make them recoverable, never
+            // deletable), so the full reset stays regtest-only.
+            eprintln!(
+                "error: --clean is regtest-only; refusing to wipe a {} \
+                 datadir and its wallets.",
+                args.net().as_str()
+            );
+            std::process::exit(1);
+        }
     }
 
     let net = args.net();
@@ -452,14 +472,7 @@ pub fn run() {
         );
     }
     if args.gui {
-        if net.bootstrap() {
-            chain::start_gui();
-        } else {
-            eprintln!(
-                "note: --gui is regtest-only; ignored on {}",
-                net.as_str()
-            );
-        }
+        chain::start_gui(net);
     }
 
     let _ = std::fs::create_dir_all(paths::ipfs_home());

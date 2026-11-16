@@ -452,11 +452,12 @@ pub fn ensure_chain_node(datadir: &Path, net: ChainNet) -> BtcNode {
             "--sv2-tp-authority-sec-file".into(),
             key_path.to_string_lossy().into_owned(),
         ];
-        // Testnet5 ships no seeds (BIP95 draft): peer out to a known node,
-        // e.g. the in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353).
+        // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
+        // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
+        // conf key is `connect` (repeatable outbound dial target).
         if let Ok(peer) = std::env::var("GNOSTR_T5_ADDNODE") {
             if !peer.trim().is_empty() {
-                argv.push(format!("--addnode={peer}"));
+                argv.push(format!("--connect={peer}"));
             }
         }
         let child = Command::new(&bin)
@@ -546,6 +547,16 @@ pub fn ensure_chain_node(datadir: &Path, net: ChainNet) -> BtcNode {
 // Wallet sidecar: in-tree Core bitcoind holding the test-vector HD wallet
 // ---------------------------------------------------------------------------
 
+/// The in-tree testnet5 repo ships a reference conf (community bootstrap
+/// peer tn5.21m.dev, network section). On testnet5 the GUI and the wallet
+/// sidecar load it; explicit argv passed after `-conf` still wins on every
+/// duplicate key (rpcuser, rpcport, datadir, port), so the coordinator's
+/// ports and credentials are unaffected.
+fn testnet5_example_conf() -> Option<String> {
+    let conf = root().join("testnet5/bitcoin.example-testnet5.conf");
+    conf.exists().then(|| format!("-conf={}", conf.display()))
+}
+
 /// The sidecar's datadir (its own, so it can run next to the chain node and
 /// a --gui Qt). Local to the checkout by default, like ./data.
 fn wallet_datadir() -> String {
@@ -616,19 +627,26 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
         };
         // Like rbitcoin-node, the sidecar stays our child and dies with us.
         // It only ever peers with the chain node (addnode) and never mines.
+        let mut argv: Vec<String> = Vec::new();
+        if net == ChainNet::Testnet5 {
+            if let Some(conf) = testnet5_example_conf() {
+                argv.push(conf);
+            }
+        }
+        argv.extend([
+            format!("-chain={}", net.as_str()),
+            "-server=1".into(),
+            "-listen=0".into(),
+            format!("-datadir={}", data.display()),
+            format!("-rpcuser={RPC_USER}"),
+            format!("-rpcpassword={RPC_PASSWORD}"),
+            format!("-fallbackfee={FALLBACK_FEE}"),
+            format!("-port={WALLET_P2P_PORT}"),
+            format!("-rpcport={WALLET_RPC_PORT}"),
+            format!("-addnode=127.0.0.1:{}", net.p2p_port()),
+        ]);
         let child = Command::new(&bin)
-            .args([
-                &format!("-chain={}", net.as_str()),
-                "-server=1",
-                "-listen=0",
-                &format!("-datadir={}", data.display()),
-                &format!("-rpcuser={RPC_USER}"),
-                &format!("-rpcpassword={RPC_PASSWORD}"),
-                &format!("-fallbackfee={FALLBACK_FEE}"),
-                &format!("-port={WALLET_P2P_PORT}"),
-                &format!("-rpcport={WALLET_RPC_PORT}"),
-                &format!("-addnode=127.0.0.1:{}", net.p2p_port()),
-            ])
+            .args(&argv)
             .stdout(logf.try_clone().expect("clone log fd"))
             .stderr(logf)
             .spawn();
@@ -838,12 +856,18 @@ pub fn qt_datadir() -> String {
         .unwrap_or_else(|_| "./data-qt".to_string())
 }
 
-pub fn start_gui() -> Option<String> {
-    // BITCOIN_QT_BIN wins; then the in-tree build (`make install-gui`);
-    // otherwise whatever `which` finds on PATH.
+pub fn start_gui(net: ChainNet) -> Option<String> {
+    // BITCOIN_QT_BIN wins; on testnet5 the in-tree t5 build next (stock
+    // Core answers "Unknown chain testnet5" and dies); then the in-tree
+    // bundle (`make install-gui`); otherwise whatever `which` finds.
+    let t5_gui = root().join("testnet5/build/bin/bitcoin-gui");
     let qt_bin = std::env::var("BITCOIN_QT_BIN")
         .ok()
         .filter(|p| !p.is_empty())
+        .or_else(|| {
+            (net == ChainNet::Testnet5 && t5_gui.exists())
+                .then(|| t5_gui.to_string_lossy().to_string())
+        })
         .or_else(|| {
             let local = root().join("bin/bitcoin-qt");
             local.exists().then(|| local.to_string_lossy().to_string())
@@ -867,9 +891,10 @@ pub fn start_gui() -> Option<String> {
         return None;
     }
     let cli_datadir = qt_datadir.clone();
+    let chain_arg = format!("-chain={}", net.as_str());
     let cli = move |args: &[&str]| -> Option<String> {
         let mut a: Vec<String> = vec![
-            "-regtest".to_string(),
+            chain_arg.clone(),
             format!("-datadir={cli_datadir}"),
             format!("-rpcuser={RPC_USER}"),
             format!("-rpcpassword={RPC_PASSWORD}"),
@@ -883,7 +908,11 @@ pub fn start_gui() -> Option<String> {
     // A Qt on this datadir already holds the lock: attach when its RPC
     // answers; otherwise it is stale (e.g. started without -server=1) — kill
     // it and relaunch below.
-    let qt_pat = format!("bitcoin-qt.*-datadir={qt_datadir}");
+    let bin_name = Path::new(&qt_bin)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "bitcoin-qt".into());
+    let qt_pat = format!("{bin_name}.*-datadir={qt_datadir}");
     let qt_alive =
         || util::run("pgrep", &["-f", &qt_pat]).is_some_and(|p| !p.is_empty());
     let mut attached = false;
@@ -930,18 +959,26 @@ pub fn start_gui() -> Option<String> {
         } else {
             Command::new(&qt_bin)
         };
+        let mut qt_argv: Vec<String> = Vec::new();
+        if net == ChainNet::Testnet5 {
+            if let Some(conf) = testnet5_example_conf() {
+                qt_argv.push(conf);
+            }
+        }
+        qt_argv.extend([
+            format!("-chain={}", net.as_str()),
+            "-server=1".into(),
+            "-listen=1".into(),
+            format!("-datadir={qt_datadir}"),
+            format!("-rpcuser={RPC_USER}"),
+            format!("-rpcpassword={RPC_PASSWORD}"),
+            format!("-fallbackfee={FALLBACK_FEE}"),
+            format!("-port={QT_P2P_PORT}"),
+            format!("-rpcport={QT_RPC_PORT}"),
+            format!("-addnode=127.0.0.1:{}", net.p2p_port()),
+        ]);
         match qt_cmd
-            .args([
-                "-regtest",
-                "-server=1",
-                "-listen=1",
-                &format!("-datadir={qt_datadir}"),
-                &format!("-rpcuser={RPC_USER}"),
-                &format!("-rpcpassword={RPC_PASSWORD}"),
-                &format!("-fallbackfee={FALLBACK_FEE}"),
-                &format!("-port={QT_P2P_PORT}"),
-                &format!("-rpcport={QT_RPC_PORT}"),
-            ])
+            .args(&qt_argv)
             .stdout(logf.try_clone().ok()?)
             .stderr(logf)
             .spawn()
@@ -972,7 +1009,7 @@ pub fn start_gui() -> Option<String> {
         eprintln!("warning: Qt node RPC did not come up; reward wallets unavailable in the GUI.");
     }
     // Peer the GUI node onto the main node's chain.
-    let _ = cli(&["addnode", &format!("127.0.0.1:{P2P_PORT}"), "add"]);
+    let _ = cli(&["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"]);
     // The GUI also gets the test-vector HD wallet: the bootstrap coins
     // show next to the miner-N reward wallets.
     ensure_qt_hd_wallet();
