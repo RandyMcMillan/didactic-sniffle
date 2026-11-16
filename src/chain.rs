@@ -506,9 +506,9 @@ pub fn ensure_chain_node(
     let chain = info["chain"].as_str().unwrap_or("unknown").to_string();
     if chain != net.as_str() {
         eprintln!(
-            "error: the chain node on rpc {RPC_PORT} is '{chain}', \
-             but --chain {} was requested.\n\x20       Refusing to run \
-             against the wrong network.",
+            "error: the chain node on rpc {RPC_PORT} is '{chain}', but \
+             --chain {} was requested. Refusing to run against the wrong network.\n\x20                    Stop the other coordinator (or its rbitcoin-node), or give this run its own\n\x20                    store with --datadir ./data-{}.",
+            net.as_str(),
             net.as_str(),
         );
         std::process::exit(1);

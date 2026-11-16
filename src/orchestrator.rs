@@ -427,7 +427,17 @@ pub fn run() {
     }
     cli::init_logging(args.logging);
     log::debug!("build: {BUILD_ID}");
-    paths::set_datadir(args.datadir.clone());
+    // Per-network default datadir: ./data stays the regtest home
+    // (backwards compatible); other chains get ./data-<net> so two nodes
+    // never share a store or fight over the RPC port's chain identity.
+    let datadir = if args.datadir == std::path::PathBuf::from("./data")
+        && args.net() != chain::ChainNet::Regtest
+    {
+        std::path::PathBuf::from(format!("./data-{}", args.net().as_str()))
+    } else {
+        args.datadir.clone()
+    };
+    paths::set_datadir(datadir);
     if let Err(e) = std::fs::create_dir_all(&args.datadir) {
         eprintln!(
             "error: could not create datadir {}: {e}",
@@ -483,7 +493,7 @@ pub fn run() {
     let private_pool = args.protocol.is_some();
     if private_pool {
         println!(
-            "private protocol pool: rbitcoin takes transactions ONLY from the              protocol channel (p2p tx relay refused)"
+            "private protocol pool: rbitcoin takes transactions ONLY from the protocol channel (p2p tx relay refused)"
         );
     }
     let btc_node = chain::ensure_chain_node(&paths::datadir(), net, private_pool);
