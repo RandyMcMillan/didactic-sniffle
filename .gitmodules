@@ -3,3 +3,6 @@
 	url = https://github.com/bitcoin/bitcoin.git
 	shallow = true
 	ignore = dirty
+[submodule "testnet5"]
+	path = testnet5
+	url = https://github.com/bitcoincore-dev/testnet5.git
