@@ -44,6 +44,21 @@ pub fn log_sidecar_version(name: &str, bin: &Path, version_flag: &str) {
     }
 }
 
+/// Human-readable hashrate: 950 H/s, 12.4 KH/s, 1.1 MH/s, …
+pub fn human_hashrate(hps: f64) -> String {
+    if hps >= 1e12 {
+        format!("{:.2} TH/s", hps / 1e12)
+    } else if hps >= 1e9 {
+        format!("{:.2} GH/s", hps / 1e9)
+    } else if hps >= 1e6 {
+        format!("{:.2} MH/s", hps / 1e6)
+    } else if hps >= 1e3 {
+        format!("{:.1} KH/s", hps / 1e3)
+    } else {
+        format!("{hps:.0} H/s")
+    }
+}
+
 /// True when something is already listening on loopback `port`.
 pub fn port_in_use(port: u16) -> bool {
     TcpStream::connect_timeout(

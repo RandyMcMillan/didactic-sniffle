@@ -33,10 +33,20 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
         std::thread::sleep(Duration::from_secs(10));
         let height = btc(&["getblockcount"]).unwrap_or_default();
         let tip = btc(&["getbestblockhash"]).unwrap_or_default();
-        if std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home)).is_ok()
-        {
+        let split = std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home))
+            .is_ok()
+            .then(|| {
+                std::fs::read_to_string(chain::coinbase_outputs_path(&ipfs_home))
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                    .and_then(|v| v["total_hashrate"].as_f64())
+                    .map(crate::util::human_hashrate)
+            })
+            .flatten();
+        if split.is_some() {
             println!(
-                "mining: height {height} (tip {tip}), verified split live — coinbase pays miner-1..miner-N"
+                "mining: height {height} (tip {tip}), verified split live — quorum {} — coinbase pays miner-1..miner-N",
+                split.as_deref().unwrap_or("unknown"),
             );
         } else {
             println!(

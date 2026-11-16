@@ -1280,7 +1280,7 @@ pub fn start_reward_split(
                     })
                     .collect();
                 let body =
-                    serde_json::json!({ "updated": now, "outputs": outputs });
+                    serde_json::json!({ "updated": now, "outputs": outputs, "total_hashrate": total });
                 if let Ok(text) = serde_json::to_string_pretty(&body) {
                     // The Template Provider only emits SetNewPrevHash on tip
                     // changes; during the hold nobody mined, so the tip is
@@ -1308,6 +1308,8 @@ pub fn start_reward_split(
                     .map(|(m, _, r)| format!("{m}={:.1}%", 100.0 * r / total))
                     .collect::<Vec<_>>()
                     .join(" ");
+                let summary =
+                    format!("{} — {}", crate::util::human_hashrate(total), summary);
                 let changed = summary != last_summary;
                 // Debug quorum: fluctuating 4s-window scores would spam a
                 // new line every aggregation — announce the split once.
