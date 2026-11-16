@@ -43,14 +43,22 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
                     .map(crate::util::human_hashrate)
             })
             .flatten();
+        // The network the chain node follows, for scale: our verified
+        // quorum vs the whole testnet5 hashpower (rbitcoin implements
+        // getnetworkhashps from the difficulty).
+        let network_hr = btc(&["getnetworkhashps"])
+            .and_then(|h| h.parse::<f64>().ok())
+            .map(crate::util::human_hashrate);
         if split.is_some() {
             println!(
-                "mining: height {height} (tip {tip}), verified split live — quorum {} — coinbase pays miner-1..miner-N",
+                "mining: height {height} (tip {tip}), verified split live — quorum {} (network {}) — coinbase pays miner-1..miner-N",
                 split.as_deref().unwrap_or("unknown"),
+                network_hr.as_deref().unwrap_or("unknown"),
             );
         } else {
             println!(
-                "awaiting quorum: height {height} (tip {tip}) — pool holds, no mining until verified"
+                "awaiting quorum: height {height} (tip {tip}) — pool holds, no mining until verified (network {})",
+                network_hr.as_deref().unwrap_or("unknown"),
             );
         }
     });
