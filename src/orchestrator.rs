@@ -468,10 +468,14 @@ pub fn run() {
 
     let net = args.net();
     let topics = crate::topics::MeshTopics::derive(args.protocol.as_deref());
-    if args.protocol.is_some() {
+    let default_proto = crate::topics::MeshTopics::derive(None).proto_id;
+    println!("mesh protocol: default {default_proto} (public)");
+    if let Some(p) = args.protocol.as_deref() {
         println!(
-            "private protocol mesh: protocol id {} (topics derived, raw string never on the wire)",
-            topics.proto_id
+            "mesh protocol: private {} (--protocol '{}', derived key {})",
+            topics.proto_id,
+            p,
+            topics.key.as_deref().unwrap_or(""),
         );
     }
     let btc_node = chain::ensure_chain_node(&paths::datadir(), net);
