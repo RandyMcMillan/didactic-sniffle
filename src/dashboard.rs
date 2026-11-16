@@ -64,6 +64,7 @@ impl Dashboard {
         assets: &Path,
         port: u16,
         topics: &crate::topics::MeshTopics,
+        chain: &str,
     ) -> Result<Self, String> {
         let repo_str = repo.to_string_lossy().to_string();
         if !repo.join("config").exists() {
@@ -98,6 +99,7 @@ impl Dashboard {
             let peer = node.peer_id().unwrap_or_default();
             let proto_id = topics.proto_id.clone();
             let control = topics.control.clone();
+            let chain = chain.to_string();
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let ts = std::time::SystemTime::now()
@@ -106,7 +108,7 @@ impl Dashboard {
                         .unwrap_or(0);
                     let ident = crate::util::node_ident("dashboard", &peer);
                     let payload = format!(
-                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"ts\":{ts}}}"
+                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"ts\":{ts}}}"
                     );
                     let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
                     thread::sleep(Duration::from_secs(5));
@@ -206,6 +208,7 @@ pub fn start(
     home: &Path,
     port: u16,
     topics: &crate::topics::MeshTopics,
+    chain: &str,
 ) {
     if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0")
     {
@@ -254,6 +257,7 @@ pub fn start(
         // protocol string.
         cmd.env("POOL_DASHBOARD_PROTOCOL_KEY", key);
     }
+    cmd.env("POOL_DASHBOARD_CHAIN", chain);
     match cmd
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)

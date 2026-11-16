@@ -51,7 +51,14 @@ fn main() {
         println!("dashboard on private protocol mesh {k}");
     }
 
-    let dash = match Dashboard::start(std::path::Path::new(&repo), assets, port, &topics)
+    let chain = std::env::var("POOL_DASHBOARD_CHAIN").unwrap_or_default();
+    let dash = match Dashboard::start(
+        std::path::Path::new(&repo),
+        assets,
+        port,
+        &topics,
+        &chain,
+    )
     {
         Ok(d) => d,
         Err(e) => {

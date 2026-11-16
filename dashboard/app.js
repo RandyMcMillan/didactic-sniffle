@@ -100,6 +100,8 @@ const state = {
     clocks: {},          // peerId -> {offset_ms, slew_rate, status, samples} from heartbeats
     protocols: {},       // pool protocol namespace -> heartbeat count
     chains: {},          // bitcoin network (from heartbeats) -> heartbeat count
+    nodeChain: {},       // peerId -> chain from its heartbeats
+    localChain: null,    // the chain THIS dashboard mines (own heartbeat)
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -413,6 +415,10 @@ function poolProtocol() {
 // Returns null until a heartbeat reports one; several distinct values mean
 // a mixed mesh.
 function poolChain() {
+    // The chain this dashboard mines (from our own heartbeat) — a shared
+    // protocol mesh can span several chains, but the badge shows the one
+    // being mined HERE.
+    if (state.localChain) return state.localChain;
     const seen = Object.keys(state.chains);
     if (seen.length === 1) return seen[0];
     if (seen.length > 1) return "mixed: " + seen.join(", ");
@@ -1471,6 +1477,12 @@ function pushMessage(topic, msg) {
             if (isNew) renderProtocol();
         }
         if (obj.chain) {
+            state.nodeChain[obj.peer] = obj.chain;
+            if (state.self && obj.peer === state.self.ID) {
+                // Our own node's heartbeat: this is the chain being mined
+                // here — the badge should show THIS one, not the mesh mix.
+                state.localChain = obj.chain;
+            }
             const isNew = !(obj.chain in state.chains);
             state.chains[obj.chain] = (state.chains[obj.chain] || 0) + 1;
             if (isNew) renderProtocol();

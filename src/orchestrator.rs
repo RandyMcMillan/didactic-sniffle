@@ -312,6 +312,7 @@ pub fn cluster_mesh(
         &paths::ipfs_home(),
         dashboard_port,
         topics,
+        btc_node.chain.as_str(),
     );
 
     (nodes, miner_nodes)
