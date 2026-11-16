@@ -17,18 +17,9 @@ use std::time::Duration;
 
 /// The pool's wire identity, generated from the pool-bridge crate's Cargo
 /// metadata by this crate's build.rs (same source the coordinator uses).
-const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
-const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
-const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
-const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
-const POOL_TOPICS: [&str; 5] = [
-    env!("GNOSTR_POOL_TOPIC_SHARES"),
-    env!("GNOSTR_POOL_TOPIC_TEMPLATES"),
-    env!("GNOSTR_POOL_TOPIC_BLOCKS"),
-    TOPIC_CONTROL,
-    env!("GNOSTR_POOL_TOPIC_MEMPOOL"),
-];
-
+/// Mesh topics are runtime values now (`topics::MeshTopics`): the default
+/// comes from these env vars; `--protocol <STRING>` derives a private,
+/// segregated namespace instead.
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
@@ -65,7 +56,10 @@ pub fn heartbeat(
     peer: String,
     chain: String,
     home: PathBuf,
+    topics: &crate::topics::MeshTopics,
 ) {
+    let proto_id = topics.proto_id.clone();
+    let control = topics.control.clone();
     let nonce_file = home.join(format!("{name}.nonce"));
     let share_file = home.join(format!("{name}.shares"));
     let clock_file = home.join(format!("{name}.clock"));
@@ -87,9 +81,9 @@ pub fn heartbeat(
             .unwrap_or_default()
             .as_secs();
         let payload = format!(
-            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
+            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
         );
-        let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
+        let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
         std::thread::sleep(Duration::from_secs(5));
     });
 }
@@ -97,8 +91,12 @@ pub fn heartbeat(
 /// Keep this node joined to every topic mesh. The subscriptions land in
 /// `hold` and must stay alive for the node's lifetime (dropping one
 /// unsubscribes).
-pub fn subscribe_pool_topics(node: &Node, hold: &mut Vec<PubSubSubscription>) {
-    for t in POOL_TOPICS {
+pub fn subscribe_pool_topics(
+    node: &Node,
+    hold: &mut Vec<PubSubSubscription>,
+    topics: &crate::topics::MeshTopics,
+) {
+    for t in topics.all() {
         match node.pubsub_subscribe(t) {
             Ok(sub) => hold.push(sub),
             Err(e) => eprintln!("warning: subscribe {t} failed: {e}"),
@@ -112,8 +110,13 @@ pub fn subscribe_pool_topics(node: &Node, hold: &mut Vec<PubSubSubscription>) {
 /// "gnostr-pool/v1", derived from the pool-bridge crate's Cargo metadata).
 /// Every node re-provides that CID every 5 minutes and connects out to the
 /// other providers it finds; gossipsub takes it from there.
-pub fn start_discovery_sidecar(api: u16, node: Arc<Node>) {
-    let cid = match node.unixfs_add_bytes(PROTO_ID.as_bytes()) {
+pub fn start_discovery_sidecar(
+    api: u16,
+    node: Arc<Node>,
+    topics: &crate::topics::MeshTopics,
+) {
+    let proto_id = topics.proto_id.clone();
+    let cid = match node.unixfs_add_bytes(proto_id.as_bytes()) {
         Ok(c) => c,
         Err(e) => {
             eprintln!(
@@ -122,7 +125,7 @@ pub fn start_discovery_sidecar(api: u16, node: Arc<Node>) {
             return;
         }
     };
-    println!("public discovery: rendezvous {cid} ({PROTO_ID})");
+    println!("public discovery: rendezvous {cid} ({proto_id})");
     std::thread::spawn(move || loop {
         let _ = kubo_api::post(api, &format!("/routing/provide?arg={cid}"));
         if let Some(body) = kubo_api::post(
@@ -168,7 +171,10 @@ pub fn start_discovery_sidecar(api: u16, node: Arc<Node>) {
 pub fn start_mempool_feed(
     node: Arc<Node>,
     btc: fn(&[&str]) -> Option<String>,
+    topics: &crate::topics::MeshTopics,
 ) {
+    let mempool_topic = topics.mempool.clone();
+    println!("mempool feed: publishing {mempool_topic} every 2s");
     std::thread::spawn(move || loop {
         let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
             .and_then(|s| serde_json::from_str(&s).ok());
@@ -220,10 +226,9 @@ pub fn start_mempool_feed(
             "ts": ts,
         });
         let _ =
-            node.pubsub_publish(TOPIC_MEMPOOL, payload.to_string().as_bytes());
+            node.pubsub_publish(mempool_topic.as_str(), payload.to_string().as_bytes());
         std::thread::sleep(Duration::from_secs(2));
     });
-    println!("mempool feed: publishing {TOPIC_MEMPOOL} every 2s");
 }
 
 /// Publish the current block template — what the miners are mining right
@@ -231,7 +236,10 @@ pub fn start_mempool_feed(
 pub fn start_template_feed(
     node: Arc<Node>,
     btc: fn(&[&str]) -> Option<String>,
+    topics: &crate::topics::MeshTopics,
 ) {
+    let templates_topic = topics.templates.clone();
+    println!("template feed: publishing {templates_topic} every 2s");
     std::thread::spawn(move || loop {
         let tpl: Option<serde_json::Value> =
             btc(&["getblocktemplate", "{\"rules\":[\"segwit\"]}"])
@@ -259,17 +267,20 @@ pub fn start_template_feed(
             "ts": ts,
         });
         let _ = node
-            .pubsub_publish(TOPIC_TEMPLATES, payload.to_string().as_bytes());
+            .pubsub_publish(templates_topic.as_str(), payload.to_string().as_bytes());
         std::thread::sleep(Duration::from_secs(2));
     });
-    println!("template feed: publishing {TOPIC_TEMPLATES} every 2s");
 }
 
 /// Launch the BFT time-sync sidecar binary for a node: samples peer
 /// heartbeats on the control topic, runs the Marzullo/BFT consensus, and
 /// writes the clock state to `<home>/<name>.clock` for the heartbeat to
 /// embed. Sidecar files and logs live under `home`.
-pub fn start_time_sync(node: &MeshNode, home: &Path) {
+pub fn start_time_sync(
+    node: &MeshNode,
+    home: &Path,
+    topics: &crate::topics::MeshTopics,
+) {
     #[cfg(debug_assertions)]
     {
         // Build once (no-op after the first call) in debug mode.
@@ -321,6 +332,10 @@ pub fn start_time_sync(node: &MeshNode, home: &Path) {
             &home
                 .join(format!("{}.clock", node.name))
                 .to_string_lossy(),
+            "--control-topic",
+            &topics.control,
+            "--hashrate-topic",
+            &topics.hashrate,
         ])
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
@@ -354,6 +369,7 @@ pub fn start_hashrate(
     ident: &str,
     home: &Path,
     debug_quorum: bool,
+    topics: &crate::topics::MeshTopics,
 ) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
@@ -387,6 +403,10 @@ pub fn start_hashrate(
             &home
                 .join(format!("{}.clock", node.name))
                 .to_string_lossy(),
+            "--control-topic",
+            &topics.control,
+            "--hashrate-topic",
+            &topics.hashrate,
         ])
         // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
         // chain::start_gui): cap grinding workers — one-per-core per miner

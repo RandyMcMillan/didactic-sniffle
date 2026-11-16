@@ -35,6 +35,7 @@ pub fn connect_only(
     gaps_toml: Option<&str>,
     delay_ms: Option<&str>,
     subs: &mut Vec<PubSubSubscription>,
+    topics: &crate::topics::MeshTopics,
 ) {
     if std::env::var("IPFS_POOL").as_deref() == Ok("0") {
         eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
@@ -90,10 +91,10 @@ pub fn connect_only(
     if swarm::connect_node(node.api, &target) {
         println!("connected via {target}");
     }
-    sidecars::subscribe_pool_topics(&node.handle, subs);
-    sidecars::start_time_sync(&node, &paths::ipfs_home());
+    sidecars::subscribe_pool_topics(&node.handle, subs, topics);
+    sidecars::start_time_sync(&node, &paths::ipfs_home(), topics);
     // This miner measures its hash rate for the mesh's pools.
-    sidecars::start_hashrate(&node, &ident, &paths::ipfs_home(), paths::debug_quorum());
+    sidecars::start_hashrate(&node, &ident, &paths::ipfs_home(), paths::debug_quorum(), topics);
     sidecars::heartbeat(
             node.name.clone(),
             ident.clone(),
@@ -101,12 +102,13 @@ pub fn connect_only(
             node.peer.clone(),
             btc_node.chain.clone(),
             paths::ipfs_home(),
+            topics,
         );
     if args.public {
-        sidecars::start_discovery_sidecar(node.api, node.handle.clone());
+        sidecars::start_discovery_sidecar(node.api, node.handle.clone(), topics);
     }
-    sidecars::start_mempool_feed(node.handle.clone(), btc);
-    sidecars::start_template_feed(node.handle.clone(), btc);
+    sidecars::start_mempool_feed(node.handle.clone(), btc, topics);
+    sidecars::start_template_feed(node.handle.clone(), btc, topics);
 
     println!("{ident} up: peer {}", node.peer);
     println!(
@@ -153,6 +155,7 @@ pub fn cluster_mesh(
     pools: u32,
     dashboard_port: u16,
     subs: &mut Vec<PubSubSubscription>,
+    topics: &crate::topics::MeshTopics,
 ) -> (Vec<MeshNode>, Vec<MeshNode>) {
     let mut nodes: Vec<MeshNode> = Vec::new();
     let mut miner_nodes: Vec<MeshNode> = Vec::new();
@@ -258,14 +261,14 @@ pub fn cluster_mesh(
 
     // Join every topic mesh, then time sync, heartbeats + mempool feed.
     for n in &all {
-        sidecars::subscribe_pool_topics(&n.handle, subs);
+        sidecars::subscribe_pool_topics(&n.handle, subs, topics);
     }
     for n in &all {
-        sidecars::start_time_sync(n, &paths::ipfs_home());
+        sidecars::start_time_sync(n, &paths::ipfs_home(), topics);
         // Pool-verified hash rate: miners measure in BFT-timed windows;
         // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
         let ident = ident_of(n);
-        sidecars::start_hashrate(n, &ident, &paths::ipfs_home(), paths::debug_quorum());
+        sidecars::start_hashrate(n, &ident, &paths::ipfs_home(), paths::debug_quorum(), topics);
         sidecars::heartbeat(
                 n.name.clone(),
                 ident,
@@ -273,9 +276,10 @@ pub fn cluster_mesh(
                 n.peer.clone(),
                 btc_node.chain.clone(),
                 paths::ipfs_home(),
+                topics,
             );
         if args.public {
-            sidecars::start_discovery_sidecar(n.api, n.handle.clone());
+            sidecars::start_discovery_sidecar(n.api, n.handle.clone(), topics);
         }
     }
     // Consensus-driven coinbase split: every pool's verified scores
@@ -286,8 +290,8 @@ pub fn cluster_mesh(
         paths::debug_quorum(),
         args.net(),
     );
-    sidecars::start_mempool_feed(nodes[0].handle.clone(), btc);
-    sidecars::start_template_feed(nodes[0].handle.clone(), btc);
+    sidecars::start_mempool_feed(nodes[0].handle.clone(), btc, topics);
+    sidecars::start_template_feed(nodes[0].handle.clone(), btc, topics);
 
     println!("IPFS pool cluster up ({} nodes):", all.len());
     for n in &all {
@@ -305,6 +309,7 @@ pub fn cluster_mesh(
         args.dashboard,
         &paths::ipfs_home(),
         dashboard_port,
+        topics,
     );
 
     (nodes, miner_nodes)
@@ -462,6 +467,13 @@ pub fn run() {
     }
 
     let net = args.net();
+    let topics = crate::topics::MeshTopics::derive(args.protocol.as_deref());
+    if args.protocol.is_some() {
+        println!(
+            "private protocol mesh: protocol id {} (topics derived, raw string never on the wire)",
+            topics.proto_id
+        );
+    }
     let btc_node = chain::ensure_chain_node(&paths::datadir(), net);
     let _wallet_ok = chain::start_wallet_sidecar(net);
     if net.bootstrap() {
@@ -483,7 +495,14 @@ pub fn run() {
 
     // --- --connect-only mode ------------------------------------------------
     if args.connect.is_some() && args.pools.is_none() {
-        connect_only(&args, &btc_node, gaps_toml.as_deref(), delay_ms.as_deref(), &mut subs);
+        connect_only(
+            &args,
+            &btc_node,
+            gaps_toml.as_deref(),
+            delay_ms.as_deref(),
+            &mut subs,
+            &topics,
+        );
         return;
     }
 
@@ -495,6 +514,7 @@ pub fn run() {
         pools,
         DASHBOARD_PORT,
         &mut subs,
+        &topics,
     );
 
     if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {

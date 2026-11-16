@@ -80,6 +80,18 @@ pub struct Args {
     #[arg(long, help_heading = "Chain")]
     pub gui: bool,
 
+    /// Segregate this mesh onto a private protocol channel.
+    ///
+    /// Every node started with the SAME string forms one mesh that only
+    /// receives transactions (templates, mempool feed, shares,
+    /// heartbeats) on the derived channel — nodes without the string
+    /// never see them. The string is PRIVATE: pubsub topics and the
+    /// protocol id are derived from its SHA-256, so it never appears on
+    /// the wire, in logs, or in heartbeats. Works on every --chain.
+    /// Omit for the default public mesh.
+    #[arg(long, help_heading = "Cluster")]
+    pub protocol: Option<String>,
+
     /// Join the broader IPFS network.
     ///
     /// Default bootstrap peers + public DHT, and every node runs a
@@ -207,6 +219,12 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
     if args.mixed && args.miners < 2 {
         eprintln!("--mixed requires --miners 2 or more");
         std::process::exit(1);
+    }
+    if let Some(p) = args.protocol.as_deref() {
+        if p.trim().is_empty() {
+            eprintln!("--protocol must not be empty or whitespace-only");
+            std::process::exit(1);
+        }
     }
     if crate::chain::ChainNet::parse(&args.chain).is_none() {
         eprintln!(

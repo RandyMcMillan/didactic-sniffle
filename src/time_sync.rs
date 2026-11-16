@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 // Heartbeat topic, generated from the pool-bridge crate's Cargo metadata
 // (build.rs) so it can never drift from the compiled pool identity.
-const CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
+/// Build-time default; the coordinator passes its derived mesh topic via
+/// `--control-topic`.
+pub const DEFAULT_CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 /// Base accuracy bound (seconds) for a fresh sample; grows with staleness.
 const BASE_ACCURACY: f64 = 0.5;
 
@@ -29,6 +31,9 @@ pub struct TimeSyncConfig {
     pub peer: String,
     /// Write the clock state JSON here after every sync round.
     pub clock_file: PathBuf,
+    /// Control topic (resolved by main: `--control-topic` or the
+    /// build-time default).
+    pub control_topic: String,
     /// Byzantine fault budget; at least 2f+1 fresh samples are required.
     pub f: usize,
     /// Seconds between sync rounds (should match the heartbeat interval).
@@ -50,9 +55,10 @@ pub fn system_unix() -> f64 {
 pub fn run(cfg: &TimeSyncConfig) -> ! {
     let mut clock =
         SyncState::new(cfg.f, &cfg.clock_file.with_extension("ckpt"));
-    let (mut sub, mut rx) = spawn_subscription(cfg.api, CONTROL_TOPIC);
+    let (mut sub, mut rx) = spawn_subscription(cfg.api, cfg.control_topic.as_str());
     println!(
-        "{}: BFT time sync on {CONTROL_TOPIC} (f={}, quorum {}+)",
+        "{}: BFT time sync on {} (f={}, quorum {}+)",
+        cfg.control_topic,
         cfg.name,
         cfg.f,
         2 * cfg.f + 1
@@ -94,7 +100,7 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
                     // Subscription died; restart it.
                     let _ = sub.kill();
                     let (new_sub, new_rx) =
-                        spawn_subscription(cfg.api, CONTROL_TOPIC);
+                        spawn_subscription(cfg.api, cfg.control_topic.as_str());
                     sub = new_sub;
                     rx = new_rx;
                     eprintln!("{}: pubsub subscription restarted", cfg.name);
@@ -138,7 +144,7 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
                 "{{\"type\":\"clock-alert\",\"pool\":\"{}\",\"peer\":\"{}\",\"reason\":\"{reason}\",\"ts\":{}}}",
                 cfg.name, cfg.peer, now as u64
             );
-            publish(cfg.api, CONTROL_TOPIC, &alert);
+            publish(cfg.api, cfg.control_topic.as_str(), &alert);
             eprintln!("{}: clock alert gossiped: {reason}", cfg.name);
         }
 

@@ -57,6 +57,39 @@ pub fn decode_base64url(s: &str) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// --protocol segregation: the same string derives the same topics on
+    /// every node; a different string yields a disjoint namespace; and the
+    /// raw string never appears in any wire value.
+    #[test]
+    fn protocol_string_derives_private_segregated_topics() {
+        let a1 = MeshTopics::derive(Some("satoshi"));
+        let a2 = MeshTopics::derive(Some("  satoshi  "));
+        let b = MeshTopics::derive(Some("nakamoto"));
+
+        assert_eq!(a1.proto_id, a2.proto_id, "whitespace-insensitive");
+        assert_eq!(a1.control, a2.control);
+        assert_ne!(a1.control, b.control, "different string, different mesh");
+        assert_eq!(a1.key, a2.key);
+        assert!(a1.key.is_some());
+
+        // Every wire value is the derived key form; the raw string is absent.
+        for t in a1.all().iter().map(|s| *s).chain([a1.proto_id.as_str()]) {
+            assert!(t.contains(&a1.key.clone().unwrap()), "{t}");
+            assert!(!t.contains("satoshi"), "raw protocol string leaked: {t}");
+        }
+
+        // No flag: the build-time default namespace (backwards compatible).
+        let d = MeshTopics::derive(None);
+        assert!(d.key.is_none());
+        assert_eq!(d.proto_id, env!("GNOSTR_POOL_PROTO_ID"));
+        assert_eq!(d.control, env!("GNOSTR_POOL_TOPIC_CONTROL"));
+
+        // The child-process form (key only) reproduces the same topics.
+        let from_key = MeshTopics::from_key(&a1.key.unwrap());
+        assert_eq!(from_key.control, a1.control);
+        assert_eq!(from_key.proto_id, a1.proto_id);
+    }
+
     #[test]
     fn roundtrip_various_lengths() {
         for s in [
@@ -90,4 +123,81 @@ mod tests {
         assert!(decode_base64url("uZ25vc3Ry!").is_none());
         assert!(decode_base64url("uZ2=5vc3Ry").is_none());
     }
+}
+
+/// Runtime mesh topics. `None` is the build-time namespace (from
+/// `[pool] protocol` in Cargo.toml — backwards compatible). `Some(s)`
+/// derives a segregated namespace from the SHA-256 of the string: the raw
+/// value is private and never appears on the wire, in logs, or in
+/// heartbeats — only the 16-hex-char key does.
+pub struct MeshTopics {
+    /// The derived 16-hex key when a custom protocol is in use (`None`
+    /// for the default public topics). Passed to child processes instead
+    /// of the private string.
+    pub key: Option<String>,
+    pub proto_id: String,
+    pub shares: String,
+    pub templates: String,
+    pub blocks: String,
+    pub control: String,
+    pub mempool: String,
+    pub hashrate: String,
+}
+
+impl MeshTopics {
+    pub fn derive(custom: Option<&str>) -> Self {
+        let default = || Self {
+            key: None,
+            proto_id: env!("GNOSTR_POOL_PROTO_ID").into(),
+            shares: env!("GNOSTR_POOL_TOPIC_SHARES").into(),
+            templates: env!("GNOSTR_POOL_TOPIC_TEMPLATES").into(),
+            blocks: env!("GNOSTR_POOL_TOPIC_BLOCKS").into(),
+            control: env!("GNOSTR_POOL_TOPIC_CONTROL").into(),
+            mempool: env!("GNOSTR_POOL_TOPIC_MEMPOOL").into(),
+            hashrate: env!("GNOSTR_POOL_TOPIC_HASHRATE").into(),
+        };
+        let Some(s) = custom.map(str::trim).filter(|s| !s.is_empty()) else {
+            return default();
+        };
+        use sha2::{Digest, Sha256};
+        let key: String = Sha256::digest(format!("gnostr-pool:protocol:{s}").as_bytes())
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Self::from_key(&key)
+    }
+
+    /// Rebuild the custom-protocol topics from a derived key (the form
+    /// passed to child processes on the command line — never the raw
+    /// protocol string).
+    pub fn from_key(key: &str) -> Self {
+        let topic = |kind: &str| format!("gnostr-pool/{kind}/{key}");
+        Self {
+            key: Some(key.to_string()),
+            proto_id: format!("gnostr-pool/{key}"),
+            shares: topic("shares"),
+            templates: topic("templates"),
+            blocks: topic("blocks"),
+            control: topic("control"),
+            mempool: topic("mempool"),
+            hashrate: topic("hashrate"),
+        }
+    }
+
+    /// Every topic a mesh node joins, control included.
+    pub fn all(&self) -> [&str; 6] {
+        [
+            &self.shares,
+            &self.templates,
+            &self.blocks,
+            &self.control,
+            &self.mempool,
+            &self.hashrate,
+        ]
+    }
+
+
+
+
 }

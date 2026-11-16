@@ -40,6 +40,13 @@ struct Args {
     /// consensus clock, which windows and arrivals are measured against.
     #[arg(long)]
     clock_file: PathBuf,
+    /// Control topic override (coordinator passes its derived mesh topics).
+    /// Falls back to the build-time topic.
+    #[arg(long)]
+    control_topic: Option<String>,
+    /// Shares topic override (same derivation as control_topic).
+    #[arg(long)]
+    hashrate_topic: Option<String>,
 
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
@@ -79,6 +86,12 @@ fn main() {
         name: args.name.clone(),
         peer: args.peer,
         clock_file: args.clock_file,
+        control_topic: args
+            .control_topic
+            .unwrap_or_else(|| hashrate::DEFAULT_CONTROL_TOPIC.into()),
+        hashrate_topic: args
+            .hashrate_topic
+            .unwrap_or_else(|| hashrate::DEFAULT_HASHRATE_TOPIC.into()),
         share_bits: args.share_bits,
         window_secs: args.window_secs,
         lead_secs: args.lead_secs,

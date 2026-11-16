@@ -23,20 +23,6 @@ use std::time::Duration;
 // The pool's wire identity, emitted by this crate's build.rs from the
 // pool-bridge crate's Cargo metadata (see build.rs::emit_pool_identity).
 const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
-const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
-const TOPIC_SHARES: &str = env!("GNOSTR_POOL_TOPIC_SHARES");
-const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
-const TOPIC_BLOCKS: &str = env!("GNOSTR_POOL_TOPIC_BLOCKS");
-const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
-const TOPIC_MEMPOOL: &str = env!("GNOSTR_POOL_TOPIC_MEMPOOL");
-
-const POOL_TOPICS: [&str; 5] = [
-    TOPIC_SHARES,
-    TOPIC_TEMPLATES,
-    TOPIC_BLOCKS,
-    TOPIC_CONTROL,
-    TOPIC_MEMPOOL,
-];
 
 // Dashboard node config: GossipSub on, no public bootstrap, loopback swarm on
 // an ephemeral port, no DHT (peers are connected explicitly), mDNS on for
@@ -73,7 +59,12 @@ impl Dashboard {
     /// Start the dashboard node: init (or heal) the repo, join every pool
     /// topic mesh, start the heartbeat, mount `assets` at /dashboard, and
     /// bind the API + dashboard on loopback `port`.
-    pub fn start(repo: &Path, assets: &Path, port: u16) -> Result<Self, String> {
+    pub fn start(
+        repo: &Path,
+        assets: &Path,
+        port: u16,
+        topics: &crate::topics::MeshTopics,
+    ) -> Result<Self, String> {
         let repo_str = repo.to_string_lossy().to_string();
         if !repo.join("config").exists() {
             crate::init_repo_with_config(
@@ -93,7 +84,7 @@ impl Dashboard {
         // the UI is opened (the UI additionally streams via
         // /api/v0/pubsub/sub).
         let mut subs = Vec::new();
-        for topic in POOL_TOPICS {
+        for topic in topics.all() {
             match node.pubsub_subscribe(topic) {
                 Ok(sub) => subs.push(sub),
                 Err(e) => eprintln!("warning: dashboard subscribe {topic}: {e}"),
@@ -105,6 +96,8 @@ impl Dashboard {
             let node = Arc::clone(&node);
             let stop = Arc::clone(&stop);
             let peer = node.peer_id().unwrap_or_default();
+            let proto_id = topics.proto_id.clone();
+            let control = topics.control.clone();
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let ts = std::time::SystemTime::now()
@@ -113,9 +106,9 @@ impl Dashboard {
                         .unwrap_or(0);
                     let ident = crate::util::node_ident("dashboard", &peer);
                     let payload = format!(
-                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{PROTO_ID}\",\"ts\":{ts}}}"
+                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"ts\":{ts}}}"
                     );
-                    let _ = node.pubsub_publish(TOPIC_CONTROL, payload.as_bytes());
+                    let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
                     thread::sleep(Duration::from_secs(5));
                 }
             })
@@ -212,6 +205,7 @@ pub fn start(
     enabled: bool,
     home: &Path,
     port: u16,
+    topics: &crate::topics::MeshTopics,
 ) {
     if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0")
     {
@@ -252,9 +246,15 @@ pub fn start(
         );
     }
     let logf = std::fs::File::create(home.join("dashboard.log")).unwrap();
-    match Command::new(bin)
-        .env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
-        .env("GNOSTR_POOL_DASHBOARD_PORT", port.to_string())
+    let mut cmd = Command::new(bin);
+    cmd.env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
+        .env("GNOSTR_POOL_DASHBOARD_PORT", port.to_string());
+    if let Some(key) = &topics.key {
+        // Only the derived key crosses to the child — never the raw
+        // protocol string.
+        cmd.env("POOL_DASHBOARD_PROTOCOL_KEY", key);
+    }
+    match cmd
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
         .spawn()

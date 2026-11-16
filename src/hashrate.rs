@@ -27,11 +27,13 @@ use std::time::{Duration, Instant};
 
 // Generated from the pool-bridge crate's Cargo metadata (build.rs) so they
 // can never drift from the compiled pool identity.
-const CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
+/// Build-time default topics; the coordinator passes its derived mesh
+/// topics via `--control-topic` / `--hashrate-topic`.
+pub const DEFAULT_CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 /// Measurement shares travel on their own topic so the share-DAG collector
 /// (which parses `type:"share"` announcements on the shares topic) is not
 /// spammed with messages it would only log-and-skip.
-const HASHRATE_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_HASHRATE");
+pub const DEFAULT_HASHRATE_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_HASHRATE");
 
 /// Everything the miner and verifier roles need, mapped 1:1 from the
 /// sidecar's CLI flags.
@@ -45,6 +47,11 @@ pub struct HashrateConfig {
     pub peer: String,
     /// The time-sync sidecar's clock file: this node's BFT consensus clock.
     pub clock_file: PathBuf,
+    /// Control topic (resolved by main: `--control-topic` or the
+    /// build-time default).
+    pub control_topic: String,
+    /// Shares topic (resolved the same way).
+    pub hashrate_topic: String,
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
     pub share_bits: u32,
@@ -166,9 +173,13 @@ fn resubscribe(
 /// verify. Rounds repeat for the life of the node.
 pub fn run_miner(args: &HashrateConfig) {
     println!(
-        "{}: hash-rate miner on {CONTROL_TOPIC}/{HASHRATE_TOPIC} \
+        "{}: hash-rate miner on {}/{} \
          (target {} bits, {:.0}s windows)",
-        args.name, args.share_bits, args.window_secs
+        args.name,
+        args.control_topic,
+        args.hashrate_topic,
+        args.share_bits,
+        args.window_secs
     );
     // The consensus clock comes from the time-sync sidecar; wait for it.
     let t0 = Instant::now();
@@ -193,9 +204,10 @@ pub fn run_miner(args: &HashrateConfig) {
     let (tx, rx) = mpsc::channel::<String>();
     {
         let api = args.api;
+        let topic = args.hashrate_topic.clone();
         std::thread::spawn(move || {
             for payload in rx {
-                publish(api, HASHRATE_TOPIC, &payload);
+                publish(api, &topic, &payload);
             }
         });
     }
@@ -206,8 +218,9 @@ pub fn run_miner(args: &HashrateConfig) {
     {
         let api = args.api;
         let name = args.name.clone();
+        let topic = args.hashrate_topic.clone();
         std::thread::spawn(move || loop {
-            let (mut sub, rx) = spawn_subscription(api, HASHRATE_TOPIC);
+            let (mut sub, rx) = spawn_subscription(api, &topic);
             for _ in rx.iter() {} // drain until the stream dies
             let _ = sub.kill();
             eprintln!("{name}: hashrate topic keep-alive restarted");
@@ -228,7 +241,7 @@ pub fn run_miner(args: &HashrateConfig) {
              \"end\":{window_end:.6}}}",
             args.peer, args.name
         );
-        publish(args.api, CONTROL_TOPIC, &announcement);
+        publish(args.api, args.control_topic.as_str(), &announcement);
         println!(
             "{}: round {round}: window [{window_start:.3}..{window_end:.3}] \
              announced",
@@ -397,13 +410,15 @@ fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
 /// window on the control topic after the window plus grace closes.
 pub fn run_verifier(args: &HashrateConfig) {
     println!(
-        "{}: hash-rate verifier on {HASHRATE_TOPIC} (target {} bits)",
-        args.name, args.share_bits
+        "{}: hash-rate verifier on {} (target {} bits)",
+        args.name,
+        args.hashrate_topic,
+        args.share_bits
     );
     let mut clock = ConsensusClock::new(args.clock_file.clone());
     let (mut ctl_sub, mut ctl_rx) =
-        spawn_subscription(args.api, CONTROL_TOPIC);
-    let (mut hr_sub, mut hr_rx) = spawn_subscription(args.api, HASHRATE_TOPIC);
+        spawn_subscription(args.api, args.control_topic.as_str());
+    let (mut hr_sub, mut hr_rx) = spawn_subscription(args.api, args.hashrate_topic.as_str());
     let mut windows: HashMap<(String, u64), WindowState> = HashMap::new();
     // Latest attested score per miner name; rewritten to the `<name>.scores`
     // sidecar file so the coordinator can aggregate the pools' verified
@@ -471,7 +486,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     resubscribe(
                         args.api,
-                        CONTROL_TOPIC,
+                        args.control_topic.as_str(),
                         &mut ctl_sub,
                         &mut ctl_rx,
                         &args.name,
@@ -524,7 +539,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                 Err(mpsc::TryRecvError::Disconnected) => {
                     resubscribe(
                         args.api,
-                        HASHRATE_TOPIC,
+                        args.hashrate_topic.as_str(),
                         &mut hr_sub,
                         &mut hr_rx,
                         &args.name,
@@ -555,7 +570,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                  \"avg_bits\":{avg:.2},\"hashrate\":{score:.1}}}",
                 args.name, ws.miner_name, ws.start, ws.accepted
             );
-            publish(args.api, CONTROL_TOPIC, &attestation);
+            publish(args.api, args.control_topic.as_str(), &attestation);
             println!(
                 "{}: score for {miner}: {} shares ({} rejected), avg \
                  {avg:.1} bits, {score:.0} H/s",

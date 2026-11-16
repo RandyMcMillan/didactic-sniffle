@@ -42,7 +42,16 @@ fn main() {
         .unwrap_or(8199);
     let assets = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dashboard"));
 
-    let dash = match Dashboard::start(std::path::Path::new(&repo), assets, port)
+    let topics = std::env::var("POOL_DASHBOARD_PROTOCOL_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .map(|k| gnostr_pool_ffi::topics::MeshTopics::from_key(&k))
+        .unwrap_or_else(|| gnostr_pool_ffi::topics::MeshTopics::derive(None));
+    if let Some(k) = &topics.key {
+        println!("dashboard on private protocol mesh {k}");
+    }
+
+    let dash = match Dashboard::start(std::path::Path::new(&repo), assets, port, &topics)
     {
         Ok(d) => d,
         Err(e) => {

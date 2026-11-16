@@ -37,6 +37,10 @@ struct Args {
     /// Write the clock state JSON here after every sync round.
     #[arg(long)]
     clock_file: PathBuf,
+    /// Control topic override (coordinator passes its derived mesh topics).
+    /// Falls back to the build-time topic.
+    #[arg(long)]
+    control_topic: Option<String>,
 
     /// Byzantine fault budget; at least 2f+1 fresh samples are required.
     #[arg(long, default_value_t = 1)]
@@ -58,6 +62,9 @@ fn main() {
         name: args.name,
         peer: args.peer,
         clock_file: args.clock_file,
+        control_topic: args
+            .control_topic
+            .unwrap_or_else(|| time_sync::DEFAULT_CONTROL_TOPIC.into()),
         f: args.f,
         interval: args.interval,
         sample_ttl: args.sample_ttl,
