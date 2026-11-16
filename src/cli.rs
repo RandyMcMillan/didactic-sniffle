@@ -72,6 +72,14 @@ pub struct Args {
     #[arg(long, help_heading = "Protocol")]
     pub protocol: Option<String>,
 
+    /// Join the broader IPFS network.
+    ///
+    /// Default bootstrap peers + public DHT, and every node runs a
+    /// discovery sidecar that re-provides the pool's rendezvous CID and
+    /// connects out to the other providers.
+    #[arg(long, help_heading = "Protocol")]
+    pub public: bool,
+
     /// (regtest) Self-send 0.001 BTC every SECS seconds.
     ///
     /// Decimals allowed. Currently disabled: needs the regtest signer
@@ -91,14 +99,6 @@ pub struct Args {
     /// Also launch a Bitcoin Qt node wired into this regtest network.
     #[arg(long, help_heading = "Chain")]
     pub gui: bool,
-
-    /// Join the broader IPFS network.
-    ///
-    /// Default bootstrap peers + public DHT, and every node runs a
-    /// discovery sidecar that re-provides the pool's rendezvous CID and
-    /// connects out to the other providers.
-    #[arg(long, help_heading = "Cluster")]
-    pub public: bool,
 
     /// (regtest only) Full reset before boot.
     ///
