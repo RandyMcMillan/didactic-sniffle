@@ -12,10 +12,21 @@ use std::path::PathBuf;
 #[command(
     name = "gnostr-pool",
     about = "gnostr-pool demo orchestrator",
-    version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"),
+    version = concat!(
+        env!("CARGO_PKG_VERSION"),
+        " (",
+        env!("BUILD_GIT_HASH"),
+        ")"
+    ),
     disable_help_flag = true,
     next_line_help = true
 )]
+/// Convention: doc comments below ARE the `-h`/`--help` text (clap
+/// derive). Keep every `///` line at or under 80 columns — with
+/// `next_line_help`'s 10-space indent that keeps the whole help inside
+/// the classic 80-column terminal. The `cli_docs_respect_80_columns`
+/// test enforces this; wrap with a sentence break, don't abbreviate away
+/// meaning.
 pub struct Args {
     /// Boot a cluster of N pool nodes + 1 miner node.
     ///
@@ -53,7 +64,7 @@ pub struct Args {
     #[arg(long, help_heading = "Mining")]
     pub delay: Option<String>,
 
-    /// Declare N cooperating CPU miners in the mesh (nonce stride).
+    /// Declare N cooperating CPU miners (nonce stride).
     #[arg(long, help_heading = "Mining", default_value_t = 1)]
     pub miners: u32,
 
@@ -139,7 +150,7 @@ pub struct Args {
     #[arg(
         long,
         help_heading = "Lifecycle",
-        help = "Debug: assemble the verified mining quorum as fast as possible (development only)",
+        help = "Debug: assemble the verified quorum fast (development only)",
         long_help = concat!(
             "Debug: assemble the verified mining quorum as fast as possible.\n",
             "Tiny measurement windows (4s), low share target (8 leading-zero ",
@@ -273,4 +284,25 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
         None => None,
     };
     (gaps_toml, delay_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    /// Doc comments become clap help text; keep them inside the 80-column
+    /// convention so `-h` renders cleanly in a classic terminal.
+    #[test]
+    fn cli_docs_respect_80_columns() {
+        for (n, line) in include_str!("cli.rs").lines().enumerate() {
+            let t = line.trim_start();
+            if t.starts_with("///") {
+                assert!(
+                    line.len() <= 80,
+                    "cli.rs:{} is {} columns (max 80): {}",
+                    n + 1,
+                    line.len(),
+                    line.trim()
+                );
+            }
+        }
+    }
 }
