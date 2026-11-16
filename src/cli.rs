@@ -87,6 +87,18 @@ pub struct Args {
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     pub tx_spam: f64,
 
+    /// Also launch a Bitcoin Qt node wired into this regtest network.
+    #[arg(long, help_heading = "Gui")]
+    pub gui: bool,
+
+
+    /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
+    ///
+    /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
+    /// it off even with the flag.
+    #[arg(long, help_heading = "Gui")]
+    pub dashboard: bool,
+
     /// CPU usage cap (duty cycle, 1-100) for each CPU miner.
     #[arg(
         long,
@@ -95,10 +107,6 @@ pub struct Args {
         value_parser = clap::value_parser!(u64).range(1..=100)
     )]
     pub cpu_percent: u64,
-
-    /// Also launch a Bitcoin Qt node wired into this regtest network.
-    #[arg(long, help_heading = "Chain")]
-    pub gui: bool,
 
     /// (regtest only) Full reset before boot.
     ///
@@ -117,21 +125,26 @@ pub struct Args {
     #[arg(long, help_heading = "Chain", default_value = "regtest")]
     pub chain: String,
 
-    /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
-    ///
-    /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
-    /// it off even with the flag.
-    #[arg(long, help_heading = "Cluster")]
-    pub dashboard: bool,
 
     /// Mesh node only, do not mine.
     #[arg(long, help_heading = "Lifecycle")]
     pub no_mine: bool,
 
-    /// Debug: assemble the verified mining quorum as fast as possible —
-    /// tiny measurement windows (4s), low share target, 2s aggregator.
+    /// Debug: assemble the verified mining quorum as fast as possible.
+    ///
+    /// Tiny measurement windows (4s), low share target (8 leading-zero
+    /// bits, GNOSTR_SHARE_BITS overrides), 2s aggregator.
     /// Measurements are coarser and noisier; for development only.
-    #[arg(long, help_heading = "Lifecycle")]
+    #[arg(
+        long,
+        help_heading = "Lifecycle",
+        help = concat!(
+            "Debug: assemble the verified mining quorum as fast as possible.\n\n",
+            "Tiny measurement windows (4s), low share target (8 leading-zero\n",
+            "bits, GNOSTR_SHARE_BITS overrides), 2s aggregator.\n\n",
+            "Measurements are coarser and noisier; for development only."
+        )
+    )]
     pub debug_quorum: bool,
 
     /// Bitcoin node datadir (created if missing).
