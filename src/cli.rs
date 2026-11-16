@@ -13,7 +13,8 @@ use std::path::PathBuf;
     name = "gnostr-pool",
     about = "gnostr-pool demo orchestrator",
     version = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_GIT_HASH"), ")"),
-    disable_help_flag = true
+    disable_help_flag = true,
+    next_line_help = true
 )]
 pub struct Args {
     /// Boot a cluster of N pool nodes + 1 miner node.
