@@ -109,6 +109,7 @@ pub fn connect_only(
     }
     sidecars::start_mempool_feed(node.handle.clone(), btc, topics);
     sidecars::start_template_feed(node.handle.clone(), btc, topics);
+    sidecars::start_tx_bridge(node.api, topics);
 
     println!("{ident} up: peer {}", node.peer);
     println!(
@@ -292,6 +293,7 @@ pub fn cluster_mesh(
     );
     sidecars::start_mempool_feed(nodes[0].handle.clone(), btc, topics);
     sidecars::start_template_feed(nodes[0].handle.clone(), btc, topics);
+    sidecars::start_tx_bridge(nodes[0].api, topics);
 
     println!("IPFS pool cluster up ({} nodes):", all.len());
     for n in &all {
@@ -478,7 +480,13 @@ pub fn run() {
             topics.key.as_deref().unwrap_or(""),
         );
     }
-    let btc_node = chain::ensure_chain_node(&paths::datadir(), net);
+    let private_pool = args.protocol.is_some();
+    if private_pool {
+        println!(
+            "private protocol pool: rbitcoin takes transactions ONLY from the              protocol channel (p2p tx relay refused)"
+        );
+    }
+    let btc_node = chain::ensure_chain_node(&paths::datadir(), net, private_pool);
     let _wallet_ok = chain::start_wallet_sidecar(net);
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);

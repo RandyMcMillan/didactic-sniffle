@@ -448,3 +448,33 @@ pub fn start_hashrate(
         ),
     }
 }
+
+/// Private-protocol transaction bridge. Subscribes the derived
+/// `transactions` topic on this mesh node and pushes each raw-tx hex
+/// payload into rbitcoin via `sendrawtransaction`. rbitcoin runs with
+/// `--mempool-local-only` in this mode, so these are the ONLY
+/// transactions the pool mines — the public p2p relay is refused at
+/// admission and local txs are not announced out. No-op without a
+/// custom protocol (there is no public transaction topic).
+pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
+    let Some(topic) = topics.transactions.clone() else {
+        return;
+    };
+    std::thread::spawn(move || loop {
+        let (mut sub, rx) = crate::pubsub::spawn_subscription(api, &topic);
+        println!("tx bridge: private protocol transactions -> sendrawtransaction ({topic})");
+        for msg in rx {
+            let hex = msg.trim();
+            if hex.is_empty() {
+                continue;
+            }
+            match crate::chain::btc(&["sendrawtransaction", hex]) {
+                Some(txid) => println!("tx bridge: admitted {txid}"),
+                None => eprintln!("tx bridge: rbitcoin refused the transaction"),
+            }
+        }
+        let _ = sub.kill();
+        eprintln!("tx bridge: subscription dropped; reconnecting");
+        std::thread::sleep(Duration::from_secs(2));
+    });
+}

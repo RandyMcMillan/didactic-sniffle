@@ -415,7 +415,11 @@ fn chain_datadir(datadir: &Path) -> PathBuf {
     std::fs::canonicalize(datadir).unwrap_or_else(|_| datadir.to_path_buf())
 }
 
-pub fn ensure_chain_node(datadir: &Path, net: ChainNet) -> BtcNode {
+pub fn ensure_chain_node(
+    datadir: &Path,
+    net: ChainNet,
+    private_pool: bool,
+) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
             eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
@@ -460,6 +464,12 @@ pub fn ensure_chain_node(datadir: &Path, net: ChainNet) -> BtcNode {
             if !peer.trim().is_empty() {
                 argv.push(format!("--connect={peer}"));
             }
+        }
+        if private_pool {
+            // Private protocol pool: the mempool admits ONLY transactions
+            // the tx bridge feeds in (the protocol channel); p2p tx relay
+            // is refused and local txs are not announced to peers.
+            argv.push("--mempool-local-only=1".into());
         }
         let child = Command::new(&bin)
             .args(&argv)
