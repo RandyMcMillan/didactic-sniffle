@@ -53,6 +53,29 @@ pub(crate) fn padded_chain_with(label: &str, spendable: u32, params: ChainParams
     }
 }
 
+/// A testnet5 chain holding just its hand-built genesis: the real difficulty
+/// forbids regtest padding, and a template at height 1 is all a TP journey
+/// needs. Exercises the BIP95 genesis through the whole confirm pipeline.
+pub(crate) fn testnet5_genesis_chain(label: &str) -> TestChain {
+    let params = ChainParams::testnet5();
+    let (dir, q) = tiny_query_labeled(label);
+    let genesis = rbitcoin_consensus::genesis_block(&params);
+    accept_and_connect_block(&q, &params, Height::GENESIS, &genesis, Milestone::NONE).unwrap();
+    let chain = Arc::new(ChainHub::new(q, params, Milestone::NONE));
+    let mp = dir.path().join("mempool");
+    std::fs::create_dir_all(&mp).unwrap();
+    let mempool = MempoolHub::open(&mp, Arc::clone(&chain.query)).unwrap();
+    mempool.set_relay_enabled(true);
+    assert!(chain.attach_mempool(Arc::clone(&mempool)).is_ok());
+    TestChain {
+        _dir: dir,
+        chain,
+        mempool,
+        coinbases: Vec::new(),
+        tip_time: genesis.header.time,
+    }
+}
+
 /// A private hub copied from one process-wide regtest pad (3 spendable
 /// coinbases). `spendable` is how many of those coinbases the chapter uses.
 /// The pad is connected once; each caller gets a copy so parallel tests do

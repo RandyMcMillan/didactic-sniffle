@@ -3,3 +3,4 @@ mod listener_tests;
 mod session;
 mod template_tests;
 mod test_chain;
+mod testnet5_tests;
