@@ -611,6 +611,19 @@ fn core_bin(name: &str, net: ChainNet) -> Option<String> {
 /// testnet5-capable build (e.g. the in-tree ./testnet5 build); stock Core
 /// v32 answers "Unknown chain testnet5" and dies.
 pub fn start_wallet_sidecar(net: ChainNet) -> bool {
+    if net == ChainNet::Testnet5
+        && std::env::var("BITCOIND_BIN").ok().filter(|p| !p.is_empty()).is_none()
+        && !root().join("testnet5/build/bin/bitcoind").exists()
+    {
+        eprintln!(
+            "note: testnet5 wallet sidecar needs a testnet5-capable bitcoind:\n\
+             \x20      testnet5/build/bin/bitcoind is missing. Build it: \
+             git submodule update --init testnet5 && \\\n\x20        \
+             (cd testnet5 && cmake -B build && cmake --build build)\n\x20      \
+             or set BITCOIND_BIN. Sidecar off."
+        );
+        return false;
+    }
     if wbtc(None, &["getblockchaininfo"]).is_none() {
         let Some(bin) = core_bin("bitcoind", net) else {
             eprintln!(
@@ -866,10 +879,24 @@ pub fn qt_datadir() -> String {
 }
 
 pub fn start_gui(net: ChainNet) -> Option<String> {
-    // BITCOIN_QT_BIN wins; on testnet5 the in-tree t5 build next (stock
-    // Core answers "Unknown chain testnet5" and dies); then the in-tree
-    // bundle (`make install-gui`); otherwise whatever `which` finds.
+    // BITCOIN_QT_BIN wins; on testnet5 the in-tree t5 build is REQUIRED
+    // (stock Core answers "Unknown chain testnet5" and dies, and a silent
+    // fallback would open a regtest GUI against a testnet5 mesh). Missing
+    // t5 build = loud error with the build recipe, no fallback.
     let t5_gui = root().join("testnet5/build/bin/bitcoin-gui");
+    if net == ChainNet::Testnet5
+        && std::env::var("BITCOIN_QT_BIN").ok().filter(|p| !p.is_empty()).is_none()
+        && !t5_gui.exists()
+    {
+        eprintln!(
+            "error: --gui on testnet5 needs the in-tree t5 build:\n\x20       \
+             testnet5/build/bin/bitcoin-gui is missing.\n\x20       Build it: \
+             git submodule update --init testnet5 && \\\n\x20         \
+             (cd testnet5 && cmake -B build && cmake --build build)\n\x20       \
+             or point BITCOIN_QT_BIN at a testnet5-capable bitcoin-gui."
+        );
+        return None;
+    }
     let qt_bin = std::env::var("BITCOIN_QT_BIN")
         .ok()
         .filter(|p| !p.is_empty())
