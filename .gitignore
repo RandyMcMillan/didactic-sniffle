@@ -14,7 +14,6 @@
 /template-provider/
 
 gemini-code-*
-/data-t5/
 /_data/
-/_data-t5/
 /_data-wallet/
+/_data-t5/

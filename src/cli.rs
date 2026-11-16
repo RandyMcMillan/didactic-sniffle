@@ -165,8 +165,8 @@ pub struct Args {
 
     /// Bitcoin node datadir (created if missing).
     ///
-    /// Default ./data on regtest; other chains default to
-    /// ./data-<chain> so networks never share a store.
+    /// Defaults to ./data/<chain> (./data/regtest, ./data/testnet5)
+    /// so networks never share a store.
     #[arg(long, help_heading = "Chain", default_value = "./data")]
     pub datadir: PathBuf,
 

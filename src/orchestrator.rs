@@ -427,13 +427,11 @@ pub fn run() {
     }
     cli::init_logging(args.logging);
     log::debug!("build: {BUILD_ID}");
-    // Per-network default datadir: ./data stays the regtest home
-    // (backwards compatible); other chains get ./data-<net> so two nodes
-    // never share a store or fight over the RPC port's chain identity.
-    let datadir = if args.datadir == std::path::PathBuf::from("./data")
-        && args.net() != chain::ChainNet::Regtest
-    {
-        std::path::PathBuf::from(format!("./data-{}", args.net().as_str()))
+    // Per-network default datadir: ./data/<chain> (./data/regtest,
+    // ./data/testnet5, …) so networks never share a store or fight over
+    // the RPC port's chain identity. --datadir overrides.
+    let datadir = if args.datadir == std::path::PathBuf::from("./data") {
+        std::path::PathBuf::from(format!("./data/{}", args.net().as_str()))
     } else {
         args.datadir.clone()
     };
