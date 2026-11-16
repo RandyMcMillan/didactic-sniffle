@@ -10,11 +10,16 @@
 # install-gui: copy bitcoin-qt into ./bin; the orchestrator prefers it over
 #              a PATH bitcoin-qt (BITCOIN_QT_BIN still wins).
 # rbitcoin:    build the in-tree chain node (rbitcoin-node + rbitcoin-cli).
+# testnet5:    build the BIP95 draft build (testnet5/ submodule: bitcoind,
+#              bitcoin-cli, bitcoin-gui) — REQUIRED binaries for
+#              `--chain testnet5 --gui` (stock Core v32 dies on the unknown
+#              chain), plus the coordinator and rbitcoin-node.
 #
 # Binaries land in:
 #   Core:     rbitcoin/third_party/bitcoin/build/bin/
 #   Core GUI: rbitcoin/third_party/bitcoin/build-gui/bin/bitcoin-qt
 #   rbitcoin: the shared cargo target dir (cargo metadata decides).
+#   testnet5: testnet5/build/bin/
 
 CORE_DIR      := rbitcoin/third_party/bitcoin
 CORE_BUILD    := $(CORE_DIR)/build
@@ -24,8 +29,14 @@ CORE_GUI_BUILD:= $(CORE_DIR)/build-gui
 CORE_PIN      := f0de87f040621468b956f01f526a43a010310501
 # Homebrew Qt6 is keg-only; hand cmake its prefix explicitly.
 QT_PREFIX     := $(shell brew --prefix qt 2>/dev/null)
+# BIP95 draft build: the testnet5 submodule (gnostr-org/testnet5 @ the
+# recorded gitlink). bitcoind/bitcoin-gui here are what `--chain testnet5`
+# requires; see the testnet5 target.
+T5_DIR        := testnet5
+T5_BUILD      := $(T5_DIR)/build
 
-.PHONY: all core core-checkout gui install-gui rbitcoin clean-core clean-gui
+.PHONY: all core core-checkout gui install-gui rbitcoin clean-core clean-gui \
+        testnet5 testnet5-checkout clean-testnet5
 
 all: rbitcoin core
 
@@ -70,6 +81,28 @@ install-gui: gui
 rbitcoin:
 	cargo build --manifest-path rbitcoin/Cargo.toml \
 		-p rbitcoin-node -p rbitcoin-cli
+
+# The BIP95 draft build: bitcoind + bitcoin-gui from the testnet5 submodule.
+# --chain testnet5 hard-requires these (src/chain.rs start_gui and
+# core_bin refuse to fall back to stock Core on this chain).
+testnet5-checkout:
+	@test -e $(T5_DIR)/.git || git submodule update --init $(T5_DIR)
+	@test -f $(T5_DIR)/CMakeLists.txt \
+		|| { echo "testnet5-checkout: $(T5_DIR) has no CMakeLists.txt"; exit 1; }
+
+testnet5: testnet5-checkout rbitcoin
+	@test -n "$(QT_PREFIX)" || { echo "testnet5: Qt6 not found — brew install qt (needed for bitcoin-gui)"; exit 1; }
+	cmake -S $(T5_DIR) -B $(T5_BUILD) -G Ninja \
+		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DBUILD_GUI=ON -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
+		-DENABLE_ZMQ=OFF -DWITH_BDB=OFF \
+		-DCMAKE_PREFIX_PATH=$(QT_PREFIX)
+	cmake --build $(T5_BUILD) --parallel --target bitcoind bitcoin-cli bitcoin-gui
+	cargo build --bin gnostr-pool-coordinator
+	@echo "testnet5 binaries: $(T5_BUILD)/bin (run: cargo run --bin gnostr-pool-coordinator -- --chain testnet5 --gui --dashboard --debug-quorum)"
+
+clean-testnet5:
+	rm -rf $(T5_BUILD)
 
 clean-core:
 	rm -rf $(CORE_BUILD)
