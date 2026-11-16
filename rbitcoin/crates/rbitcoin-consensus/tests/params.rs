@@ -127,18 +127,8 @@ fn for_network_and_helpers() {
         Network::Signet
     );
     assert_eq!(
-        ChainParams::for_network(Network::Testnet5).network,
-        Network::Testnet5
-    );
-    assert_eq!(
         ChainParams::for_network(Network::Regtest).network,
         Network::Regtest
-    );
-    // rust-bitcoin donor for the chains it must interoperate with; testnet5
-    // maps to the Testnet4 donor (same address encoding and retarget shape).
-    assert_eq!(
-        btc_network(Network::Testnet5),
-        bitcoin::Network::Testnet4
     );
 
     let tn = ChainParams::testnet();
@@ -338,9 +328,18 @@ fn testnet5_params_match_bip95_draft() {
     assert!(p.bip34_hash.is_none());
     assert_eq!(p.subsidy_halving_interval(), 210_000);
     assert_eq!(p.coinbase_maturity(), 100);
-    // No seeds, no minimum chain work, no assume-valid, full-script IBD.
+}
+
+/// Testnet5 ships no milestone anchor and no minimum chain work, like
+/// signet/testnet4: IBD runs every script from genesis.
+#[test]
+fn testnet5_full_script_ibd_floor() {
+    let p = ChainParams::testnet5();
     assert_eq!(default_milestone_height(p.network), 0);
     assert!(default_milestone_anchor(p.network).is_none());
     assert!(default_min_chain_work_be(p.network).is_none());
+    // rust-bitcoin donor for the chains it must interoperate with; testnet5
+    // maps to the Testnet4 donor (same address encoding and retarget shape).
+    assert_eq!(btc_network(p.network), bitcoin::Network::Testnet4);
 }
 
