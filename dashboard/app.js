@@ -435,6 +435,32 @@ function renderProtocol() {
     const chain = poolChain();
     a.textContent = fmtAgent(state.self.AgentVersion) +
         "  (protocol " + poolProtocol() + (chain ? " · bitcoin " + chain : "") + ")";
+    renderChainBadge();
+}
+
+// Network name in the chrome of every page: a badge next to the brand and
+// the browser tab title, both driven by the same heartbeat-derived
+// poolChain() the agent line uses. Updates when the first heartbeat (or a
+// new chain) arrives; disappears if the mesh goes quiet.
+function renderChainBadge() {
+    const chain = poolChain();
+    document.title = document.title.replace(/ · bitcoin [^·]*$/, "") +
+        (chain ? " · bitcoin " + chain : "");
+    const brand = document.querySelector("h1 .brand");
+    if (!brand) return;
+    let badge = document.getElementById("chain-badge");
+    if (!chain) {
+        if (badge) badge.remove();
+        return;
+    }
+    if (!badge) {
+        badge = document.createElement("span");
+        badge.id = "chain-badge";
+        badge.className = "chain-badge";
+        badge.title = "bitcoin network this mesh mines on (from heartbeats)";
+        brand.parentNode.insertBefore(badge, brand.nextSibling);
+    }
+    badge.textContent = chain;
 }
 
 async function refreshRepo() {

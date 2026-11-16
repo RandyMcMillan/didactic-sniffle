@@ -392,23 +392,28 @@ pub fn start_hashrate(
         // chain::start_gui): cap grinding workers — one-per-core per miner
         // oversubscribes the box (miners x cores spinning threads), and
         // context-switch thrash collapses grinding to ~30 H/s so the quorum
-        // never assembles. Two workers per miner still find 16/18-bit
-        // shares in seconds (~110 KH/s each in debug).
+        // never assembles. Two workers per miner still find 12/16-bit
+        // shares in seconds (~110 KH/s each in debug). GNOSTR_SHARE_BITS
+        // overrides the debug share target (leading-zero bits) so the
+        // quorum threshold can be tuned per run without a rebuild.
         .args(["--workers", "2"])
         .args(if debug_quorum {
-            [
-                "--share-bits",
-                "16",
-                "--window-secs",
-                "4",
-                "--lead-secs",
-                "1",
-                "--grace-secs",
-                "1",
+            let bits = std::env::var("GNOSTR_SHARE_BITS")
+                .ok()
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or_else(|| "12".into());
+            vec![
+                "--share-bits".to_string(),
+                bits,
+                "--window-secs".into(),
+                "4".into(),
+                "--lead-secs".into(),
+                "1".into(),
+                "--grace-secs".into(),
+                "1".into(),
             ]
-            .as_slice()
         } else {
-            [""; 0].as_slice()
+            Vec::new()
         })
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)

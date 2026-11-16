@@ -363,10 +363,11 @@ pub struct BtcNode {
 fn ensure_rbitcoin_built() -> Option<PathBuf> {
     let rbitcoin = root().join("rbitcoin");
     let bin = util::target_dir(&rbitcoin).join("debug/rbitcoin-node");
-    if bin.exists() {
-        return Some(bin);
-    }
-    println!("building rbitcoin-node (first run only)...");
+    // Always run the build: cargo is a no-op when the binary is fresh, and
+    // this closes the stale-binary failure class (a cached rbitcoin-node
+    // from before a source change would otherwise boot and fail on new
+    // flags like --network testnet5).
+    println!("ensuring rbitcoin-node is built...");
     let ok = Command::new("cargo")
         .args(["build", "-p", "rbitcoin-node"])
         .current_dir(&rbitcoin)
@@ -572,9 +573,11 @@ fn wallet_data_dir() -> PathBuf {
     std::fs::canonicalize(&p).unwrap_or(p)
 }
 
-/// A Bitcoin Core binary: BITCOIND_BIN / BITCOIN_CLI_BIN wins, then the
-/// in-tree submodule build (`make core`), then PATH.
-fn core_bin(name: &str) -> Option<String> {
+/// A Bitcoin Core binary: BITCOIND_BIN / BITCOIN_CLI_BIN wins; on testnet5
+/// the in-tree ./testnet5 build next (stock Core answers "Unknown chain
+/// testnet5" and dies); then the in-tree submodule build (`make core`);
+/// then PATH.
+fn core_bin(name: &str, net: ChainNet) -> Option<String> {
     let env_key = match name {
         "bitcoind" => "BITCOIND_BIN",
         "bitcoin-cli" => "BITCOIN_CLI_BIN",
@@ -583,6 +586,12 @@ fn core_bin(name: &str) -> Option<String> {
     if let Ok(p) = std::env::var(env_key) {
         if !p.is_empty() && Path::new(&p).exists() {
             return Some(p);
+        }
+    }
+    if net == ChainNet::Testnet5 {
+        let t5 = root().join("testnet5/build/bin").join(name);
+        if t5.exists() {
+            return Some(t5.to_string_lossy().to_string());
         }
     }
     let local =
@@ -603,7 +612,7 @@ fn core_bin(name: &str) -> Option<String> {
 /// v32 answers "Unknown chain testnet5" and dies.
 pub fn start_wallet_sidecar(net: ChainNet) -> bool {
     if wbtc(None, &["getblockchaininfo"]).is_none() {
-        let Some(bin) = core_bin("bitcoind") else {
+        let Some(bin) = core_bin("bitcoind", net) else {
             eprintln!(
                 "note: bitcoind not found (run `make core`) — wallet sidecar \
                  off; fill_mempool and --tx-spam need it."

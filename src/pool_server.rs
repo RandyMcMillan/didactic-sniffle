@@ -27,22 +27,20 @@ fn log_path() -> PathBuf {
 /// pool holds for the quorum and then mines. Print one line every 10s so
 /// the terminal shows what is happening: awaiting verification, or mining
 /// at some height with the verified split live. The tip hash is included
-/// so the height is provably live (a new block changes both).
+/// IN FULL so the height is provably live (a new block changes both).
 pub fn start_mining_status(ipfs_home: PathBuf) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(10));
         let height = btc(&["getblockcount"]).unwrap_or_default();
-        let tip = btc(&["getbestblockhash"])
-            .map(|h| h.chars().take(8).collect::<String>())
-            .unwrap_or_default();
+        let tip = btc(&["getbestblockhash"]).unwrap_or_default();
         if std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home)).is_ok()
         {
             println!(
-                "mining: height {height} (tip {tip}…), verified split live — coinbase pays miner-1..miner-N"
+                "mining: height {height} (tip {tip}), verified split live — coinbase pays miner-1..miner-N"
             );
         } else {
             println!(
-                "awaiting quorum: height {height} (tip {tip}…) — pool holds, no mining until verified"
+                "awaiting quorum: height {height} (tip {tip}) — pool holds, no mining until verified"
             );
         }
     });
