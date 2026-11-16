@@ -138,10 +138,11 @@ pub struct Args {
     #[arg(
         long,
         help_heading = "Lifecycle",
-        help = concat!(
-            "Debug: assemble the verified mining quorum as fast as possible.\n\n",
-            "Tiny measurement windows (4s), low share target (8 leading-zero\n",
-            "bits, GNOSTR_SHARE_BITS overrides), 2s aggregator.\n\n",
+        help = "Debug: assemble the verified mining quorum as fast as possible (development only)",
+        long_help = concat!(
+            "Debug: assemble the verified mining quorum as fast as possible.\n",
+            "Tiny measurement windows (4s), low share target (8 leading-zero ",
+            "bits, GNOSTR_SHARE_BITS overrides), 2s aggregator. ",
             "Measurements are coarser and noisier; for development only."
         )
     )]
