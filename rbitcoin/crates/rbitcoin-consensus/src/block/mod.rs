@@ -1542,6 +1542,7 @@ pub use facts::{
     reject_unspendable_prevout, reject_vout_past_n_out, reject_witness_before_segwit,
     require_linked_parent, require_next_work, require_retarget_first, require_same_block_output,
     unresolved_parent_create, waived_output_residue, reject_bip54_sigops,
+    BIP54_COINBASE_SEQUENCE, coinbase_timelock_fields,
 };
 
 pub use crate::TxPrecompute;

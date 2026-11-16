@@ -30,6 +30,8 @@ fn dummy() -> Template {
         n_bits: 1,
         target: [1u8; 32],
         txs: Vec::new(),
+        coinbase_locktime: 0,
+        coinbase_input_sequence: u32::MAX,
     }
 }
 

@@ -84,12 +84,12 @@ fn bip54_per_tx_sigop_limit_is_2500() {
     // 2500 CHECKSIGs across the tx: allowed at the limit.
     let empty = bitcoin::script::ScriptBuf::new();
     let sig_script = bitcoin::script::ScriptBuf::from_bytes(vec![0xac; 2500]); // OP_CHECKSIG x2500
-    let tx = spend_tx(ScriptSource::ScriptSig(sig_script));
+    let tx = spend_tx(sig_script);
     let total = bip54_tx_sigops(&tx, &[empty.as_bytes()]);
     reject_bip54_sigops(true, total).expect("2500 legacy sigops is at the limit");
     // 2501 trips the rule.
     let over = bitcoin::script::ScriptBuf::from_bytes(vec![0xac; 2501]);
-    let tx_over = spend_tx(ScriptSource::ScriptSig(over));
+    let tx_over = spend_tx(over);
     let total_over = bip54_tx_sigops(&tx_over, &[empty.as_bytes()]);
     let err = reject_bip54_sigops(true, total_over).expect_err("2501 legacy sigops is invalid");
     assert!(is_bad_tx(&err, "bad-txns-legacy-sigops"));
@@ -105,7 +105,7 @@ fn bip54_counts_spent_scripts_and_p2sh_redeems() {
 
     // Bare spk: 3000 CHECKSIGs.
     let bare = bitcoin::script::ScriptBuf::from_bytes(vec![0xac; 3000]);
-    let tx = spend_tx(ScriptSource::ScriptSig(bitcoin::script::ScriptBuf::new()));
+    let tx = spend_tx(bitcoin::script::ScriptBuf::new());
     assert_eq!(bip54_tx_sigops(&tx, &[bare.as_bytes()]), 3000);
 
     // P2SH spk with a redeem of 10 CHECKSIGs pushed in the scriptSig.
@@ -115,7 +115,7 @@ fn bip54_counts_spent_scripts_and_p2sh_redeems() {
     p2sh.extend([0x87]); // OP_EQUAL
     let mut sig = vec![redeem.len() as u8];
     sig.extend(redeem);
-    let tx = spend_tx(ScriptSource::ScriptSig(bitcoin::script::ScriptBuf::from_bytes(sig)));
+    let tx = spend_tx(bitcoin::script::ScriptBuf::from_bytes(sig));
     assert_eq!(
         bip54_tx_sigops(&tx, &[p2sh.as_slice()]),
         10,
@@ -132,19 +132,12 @@ fn bip54_ignores_witness_programs() {
     // P2WPKH spk: 0x00 0x14 <20 bytes>.
     let mut wpkh = vec![0x00, 0x14];
     wpkh.extend([0x11; 20]);
-    let tx = spend_tx(ScriptSource::ScriptSig(bitcoin::script::ScriptBuf::new()));
+    let tx = spend_tx(bitcoin::script::ScriptBuf::new());
     assert_eq!(bip54_tx_sigops(&tx, &[wpkh.as_slice()]), 0);
 }
 
-enum ScriptSource {
-    ScriptSig(bitcoin::script::ScriptBuf),
-}
-
-/// One-input, one-output spend; the input's scriptSig comes from `source`.
-fn spend_tx(source: ScriptSource) -> Transaction {
-    let script_sig = match source {
-        ScriptSource::ScriptSig(s) => s,
-    };
+/// One-input, one-output spend with the given input scriptSig.
+fn spend_tx(script_sig: bitcoin::script::ScriptBuf) -> Transaction {
     Transaction {
         version: bitcoin::blockdata::transaction::Version::TWO,
         lock_time: LockTime::ZERO,
@@ -162,4 +155,24 @@ fn spend_tx(source: ScriptSource) -> Transaction {
             script_pubkey: bitcoin::script::ScriptBuf::new(),
         }],
     }
+}
+
+/// The coinbase fields a template must advertise on cleanup chains:
+/// `nLockTime == height - 1` with locktime enabled (non-final sequence).
+/// Legacy chains keep locktime 0 and `SEQUENCE_FINAL`.
+#[test]
+fn coinbase_timelock_fields_for_templates() {
+    use rbitcoin_consensus::block::{coinbase_timelock_fields, BIP54_COINBASE_SEQUENCE};
+    assert_eq!(BIP54_COINBASE_SEQUENCE, 0xffff_fffe);
+    // Cleanup chain above genesis: timelocked.
+    assert_eq!(coinbase_timelock_fields(true, 100), (99, 0xffff_fffe));
+    assert_eq!(coinbase_timelock_fields(true, 1), (0, 0xffff_fffe));
+    // Genesis and non-cleanup chains: the historical fixed values.
+    assert_eq!(coinbase_timelock_fields(true, 0), (0, u32::MAX));
+    assert_eq!(coinbase_timelock_fields(false, 100), (0, u32::MAX));
+    // Round-trip: the fields the template advertises must satisfy the
+    // consensus rule they were derived from.
+    let (locktime, sequence) = coinbase_timelock_fields(true, 100);
+    let tx = coinbase(locktime, Sequence::from_consensus(sequence));
+    check_coinbase_timelock(&tx, 100).expect("template fields must pass the consensus rule");
 }

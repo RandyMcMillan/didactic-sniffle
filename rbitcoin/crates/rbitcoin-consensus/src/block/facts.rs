@@ -60,6 +60,22 @@ pub fn reject_bip54_sigops(cleanup_active: bool, sigops: u64) -> Result<(), Cons
     Ok(())
 }
 
+/// Locktime-enabled, no-RBF sequence for BIP54 coinbases: any value except
+/// `CTxIn::SEQUENCE_FINAL`, which would disable the height timelock.
+pub const BIP54_COINBASE_SEQUENCE: u32 = 0xffff_fffe;
+
+/// The coinbase `nLockTime` and input `nSequence` a template advertises:
+/// timelocked to `height - 1` with locktime enabled on consensus-cleanup
+/// chains above genesis; the historical `(0, SEQUENCE_FINAL)` elsewhere.
+/// Round-trips [`check_coinbase_timelock`].
+pub fn coinbase_timelock_fields(consensus_cleanup: bool, height: u32) -> (u32, u32) {
+    if consensus_cleanup && height > 0 {
+        (height - 1, BIP54_COINBASE_SEQUENCE)
+    } else {
+        (0, u32::MAX)
+    }
+}
+
 pub fn reject_tx_without_outputs(tx: &Transaction) -> Result<(), ConsensusError> {
     if tx.output.is_empty() {
         Err(ConsensusError::BadTx("no outputs"))

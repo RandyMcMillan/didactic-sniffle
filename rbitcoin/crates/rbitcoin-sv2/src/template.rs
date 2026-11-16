@@ -44,11 +44,18 @@ pub struct Template {
     /// Non-coinbase txs in block order: the mempool's own bodies, kept alive
     /// past eviction.
     pub txs: Vec<Arc<Transaction>>,
+    /// Coinbase `nLockTime` the miner must set: `height - 1` on BIP54
+    /// consensus-cleanup chains, 0 elsewhere.
+    pub coinbase_locktime: u32,
+    /// Coinbase input `nSequence`: non-final whenever the locktime must
+    /// stick (BIP54), `SEQUENCE_FINAL` elsewhere.
+    pub coinbase_input_sequence: u32,
 }
 
 impl Template {
-    /// Coinbase fields not carried by the record are fixed: version 2, one
-    /// final input, zero locktime.
+    /// Coinbase fields not carried by the record: version 2, one input.
+    /// Locktime and sequence follow the chain's consensus-cleanup rules
+    /// ([`rbitcoin_consensus::block::coinbase_timelock_fields`]).
     pub fn to_message(
         &self,
         template_id: u64,
@@ -60,11 +67,11 @@ impl Template {
             version: self.version,
             coinbase_tx_version: 2,
             coinbase_prefix: B0255::try_from(&self.coinbase_prefix[..])?,
-            coinbase_tx_input_sequence: u32::MAX,
+            coinbase_tx_input_sequence: self.coinbase_input_sequence,
             coinbase_tx_value_remaining: self.value_remaining,
             coinbase_tx_outputs_count: 1,
             coinbase_tx_outputs: B064K::try_from(&self.coinbase_outputs[..])?,
-            coinbase_tx_locktime: 0,
+            coinbase_tx_locktime: self.coinbase_locktime,
             merkle_path: Seq0255::new(self.merkle_path.iter().map(U256::from).collect())?,
         })
     }
@@ -198,6 +205,10 @@ pub(crate) fn build_stamped(
     };
     let mut leaves = vec![[0u8; 32]];
     leaves.extend(selected.iter().map(|(_, s)| s.txid.to_byte_array()));
+    let (coinbase_locktime, coinbase_input_sequence) = rbitcoin_consensus::block::coinbase_timelock_fields(
+        chain.params.consensus_cleanup,
+        height,
+    );
     Ok(Some(Template {
         version: chain.gbt_block_version(testdummy) as u32,
         coinbase_prefix: bip34_height_script(height),
@@ -209,6 +220,8 @@ pub(crate) fn build_stamped(
         n_bits: bits.to_consensus(),
         target: Target::from_compact(bits).to_le_bytes(),
         txs: selected.into_iter().map(|(tx, _)| tx).collect(),
+        coinbase_locktime,
+        coinbase_input_sequence,
     }))
 }
 
@@ -324,4 +337,42 @@ impl TemplateFlight {
 
 fn cached(gate: &FlightGate) -> Option<Template> {
     gate.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bare_template(locktime: u32, sequence: u32) -> Template {
+        Template {
+            version: 0x2000_0000,
+            coinbase_prefix: vec![0x51],
+            value_remaining: 50_0000_0000,
+            coinbase_outputs: Vec::new(),
+            merkle_path: Vec::new(),
+            prev_hash: [1; 32],
+            header_timestamp: 1_700_000_000,
+            n_bits: 0x1d00_ffff,
+            target: [2; 32],
+            txs: Vec::new(),
+            coinbase_locktime: locktime,
+            coinbase_input_sequence: sequence,
+        }
+    }
+
+    /// `to_message` advertises the coinbase locktime/sequence the template
+    /// carries: on BIP54 cleanup chains the builder sets `height - 1` with a
+    /// non-final sequence (via `coinbase_timelock_fields`), never the legacy
+    /// `0`/`SEQUENCE_FINAL` pair that would make the block invalid.
+    #[test]
+    fn to_message_advertises_the_templates_coinbase_timelock_fields() {
+        let t = bare_template(99, 0xffff_fffe);
+        let msg = t.to_message(7, false).expect("encode");
+        assert_eq!(msg.coinbase_tx_locktime, 99);
+        assert_eq!(msg.coinbase_tx_input_sequence, 0xffff_fffe);
+        let legacy = bare_template(0, u32::MAX);
+        let msg = legacy.to_message(8, true).expect("encode");
+        assert_eq!(msg.coinbase_tx_locktime, 0);
+        assert_eq!(msg.coinbase_tx_input_sequence, u32::MAX);
+    }
 }
