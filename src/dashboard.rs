@@ -250,7 +250,7 @@ pub fn start(
     }
     let logf = std::fs::File::create(home.join("dashboard.log")).unwrap();
     let mut cmd = Command::new(bin);
-    cmd.env("GNOSTR_POOL_DASHBOARD_REPO", &repo)
+    cmd.env("POOL_DASHBOARD_REPO", &repo)
         .env("GNOSTR_POOL_DASHBOARD_PORT", port.to_string());
     if let Some(key) = &topics.key {
         // Only the derived key crosses to the child — never the raw
