@@ -34,9 +34,11 @@ impl PeriodFirst {
 
 /// Header rules from the header bytes plus caller facts. No datadir.
 ///
-/// `mtp_times` ends at the parent (up to 11 timestamps). `period_first` is the
-/// header `interval` blocks before a retarget height. `bits_at` supplies
-/// earlier `nBits` for the testnet min-difficulty walk.
+/// `mtp_times` ends at the parent (up to 11 timestamps). `period_first` is
+/// the header `interval` blocks before a retarget height, and on
+/// consensus-cleanup chains the current period's first header at the last
+/// height of a period (for the BIP54 negative-interval rule). `bits_at`
+/// supplies earlier `nBits` for the testnet min-difficulty walk.
 ///
 /// On success the value is that parent median, sorted once. Genesis has no
 /// parent window and returns `0`.
@@ -86,6 +88,7 @@ pub fn check_header(
         )?;
     }
     check_timewarp(params, height, parent.time, header)?;
+    check_negative_interval(params, height, period_first.map(|p| p.time), header)?;
     if let Err(e) = check_header_version_and_future_time(params, height, header) {
         crate::trust::soften_at(Some(height.0), e)?;
     }
@@ -118,6 +121,11 @@ pub fn check_header(
 }
 
 /// Validate header linkage, MTP, difficulty bits, and proof-of-work.
+///
+/// `period_first_time` is the current difficulty period's first-header time:
+/// required at the last height of a period on consensus-cleanup chains (BIP54
+/// negative-interval rule), unused elsewhere.
+#[allow(clippy::too_many_arguments)] // each argument is one caller fact
 pub fn validate_header_on_parent(
     params: &ChainParams,
     height: Height,
@@ -126,6 +134,7 @@ pub fn validate_header_on_parent(
     parent_time: u32,
     expected_bits: CompactTarget,
     hash: [u8; 32],
+    period_first_time: Option<u32>,
 ) -> Result<(), ConsensusError> {
     if header.time <= parent_mtp {
         crate::trust::soften_at(
@@ -134,6 +143,7 @@ pub fn validate_header_on_parent(
         )?;
     }
     check_timewarp(params, height, parent_time, header)?;
+    check_negative_interval(params, height, period_first_time, header)?;
     if let Err(e) = check_header_version_and_future_time(params, height, header) {
         crate::trust::soften_at(Some(height.0), e)?;
     }
@@ -144,11 +154,15 @@ pub fn validate_header_on_parent(
     Ok(())
 }
 
-/// Core `MAX_TIMEWARP`: how far before its parent a period's first header may be.
+/// Core `MAX_TIMEWARP` (BIP94): how far before its parent a period's first header may be.
 pub const MAX_TIMEWARP: u32 = 600;
+/// Core `MAX_TIMEWARP_BIP54` (consensus cleanup): the grace widens to 2h.
+pub const MAX_TIMEWARP_BIP54: u32 = 2 * 60 * 60;
 
-/// BIP94: with `enforce_bip94`, the first header of a difficulty period is at
-/// most [`MAX_TIMEWARP`] seconds before its parent (`time-timewarp-attack`).
+/// Timewarp rule at period-first heights (`time-timewarp-attack`).
+///
+/// BIP94 chains keep the 600s grace; chains with the consensus-cleanup
+/// deployment (BIP54, e.g. testnet5) get 2h; other chains have no rule.
 pub fn check_timewarp(
     params: &ChainParams,
     height: Height,
@@ -156,13 +170,51 @@ pub fn check_timewarp(
     header: &Header,
 ) -> Result<(), ConsensusError> {
     let interval = params.difficulty_adjustment_interval();
-    if !params.enforce_bip94 || interval == 0 || !height.0.is_multiple_of(interval) {
+    if interval == 0 || !height.0.is_multiple_of(interval) {
         return Ok(());
     }
-    if header.time < parent_time.saturating_sub(MAX_TIMEWARP) {
+    let grace = if params.enforce_bip94 {
+        MAX_TIMEWARP
+    } else if params.consensus_cleanup {
+        MAX_TIMEWARP_BIP54
+    } else {
+        return Ok(());
+    };
+    if header.time < parent_time.saturating_sub(grace) {
         crate::trust::soften_at(
             Some(height.0),
             ConsensusError::BadHeader("time-timewarp-attack"),
+        )?;
+    }
+    Ok(())
+}
+
+/// BIP54 negative-interval rule at the last height of a difficulty period
+/// (`height % interval == interval - 1`): the block may not be timestamped
+/// earlier than the period's first block (`time-negative-interval`, the
+/// Murch-Zawy fix). Only cleanup chains carry the rule; a cleanup chain at
+/// that height without the caller-supplied period-first header is an
+/// internal error, never a silent skip.
+pub fn check_negative_interval(
+    params: &ChainParams,
+    height: Height,
+    period_first_time: Option<u32>,
+    header: &Header,
+) -> Result<(), ConsensusError> {
+    if !params.consensus_cleanup {
+        return Ok(());
+    }
+    let interval = params.difficulty_adjustment_interval();
+    if interval == 0 || height.0 % interval != interval - 1 {
+        return Ok(());
+    }
+    let Some(first_time) = period_first_time else {
+        return Err(ConsensusError::BadHeader("missing period first header"));
+    };
+    if header.time < first_time {
+        crate::trust::soften_at(
+            Some(height.0),
+            ConsensusError::BadHeader("time-negative-interval"),
         )?;
     }
     Ok(())

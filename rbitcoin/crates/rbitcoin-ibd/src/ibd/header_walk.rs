@@ -3129,6 +3129,8 @@ pub fn batch_context_ok(
             accepted = false;
             break;
         };
+        let period_first_time =
+            period_first_time_for_negative_interval(hub, height, st, &diff);
         if let Err(e) = rbitcoin_consensus::validate_header_on_parent(
             &hub.params,
             rbitcoin_primitives::Height(height),
@@ -3137,6 +3139,7 @@ pub fn batch_context_ok(
             parent.time,
             bits,
             hash.to_byte_array(),
+            period_first_time,
         ) {
             stopped = Some((height, hash.to_byte_array(), e));
             accepted = false;
@@ -3214,6 +3217,33 @@ pub fn period_first(
     first
         .or_else(|| header_on_store(st, hub, start_h))
         .map(|h| rbitcoin_consensus::PeriodFirst::of(&h))
+}
+
+/// Current period's first-header time for the BIP54 negative-interval rule
+/// (the period's last height, `height % interval == interval - 1`). Same
+/// snapshot-then-store resolution as [`period_first`], one period later:
+/// the period start is `height - height % interval`, not `height - interval`.
+#[doc(hidden)]
+pub fn period_first_time_for_negative_interval(
+    hub: &ChainHub,
+    height: u32,
+    st: &IbdWorkState,
+    diff: &DiffSnap,
+) -> Option<u32> {
+    if !hub.params.consensus_cleanup {
+        return None;
+    }
+    let interval = hub.params.difficulty_adjustment_interval();
+    if interval == 0 || height % interval != interval - 1 {
+        return None;
+    }
+    let start_h = height - height % interval;
+    let first = if diff.period_height == start_h {
+        diff.period_header
+    } else {
+        None
+    };
+    first.or_else(|| header_on_store(st, hub, start_h)).map(|h| h.time)
 }
 
 #[doc(hidden)]

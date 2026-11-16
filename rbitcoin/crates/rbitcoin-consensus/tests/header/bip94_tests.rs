@@ -40,6 +40,7 @@ fn on_parent(params: &ChainParams, height: u32, time: u32) -> Result<(), Consens
             PARENT_TIME,
             h.bits,
             h.block_hash().to_byte_array(),
+            None,
         )
     })
 }

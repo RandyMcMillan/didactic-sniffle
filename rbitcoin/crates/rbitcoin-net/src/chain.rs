@@ -1978,6 +1978,7 @@ impl ChainHub {
 
     /// Off-tip header checks. `validate_header` is only for a confirmed parent,
     /// and that is the call which opens [`rbitcoin_consensus::TrustCollect`].
+    #[allow(clippy::too_many_arguments)] // each argument is one caller fact
     fn apply_off_tip_header(
         query: &rbitcoin_query::Query,
         params: &ChainParams,
@@ -1986,6 +1987,7 @@ impl ChainHub {
         mtp: u32,
         parent_time: u32,
         expected: CompactTarget,
+        period_first_time: Option<u32>,
     ) -> Result<(), NetError> {
         soften_parent_header(query, header, height, || {
             validate_header_on_parent(
@@ -1996,6 +1998,7 @@ impl ChainHub {
                 parent_time,
                 expected,
                 header.block_hash().to_byte_array(),
+                period_first_time,
             )
         })
         .map_err(|e| header_reject(header, &rbitcoin_query::ConfirmError::from(e)))
@@ -2034,6 +2037,8 @@ impl ChainHub {
                 .ok_or_else(|| NetError::Consensus("header parent height unknown".into()))?;
             let mtp = self.mtp_off_tip(&parent, in_batch);
             let expected = self.expected_bits_off_tip(header, &parent, parent_height, in_batch)?;
+            let period_first_time =
+                self.period_first_time_off_tip(&parent, parent_height, in_batch);
             // `validate_header` opens the collector, and it only runs for a confirmed parent.
             Self::apply_off_tip_header(
                 self.query.as_ref(),
@@ -2043,6 +2048,7 @@ impl ChainHub {
                 mtp,
                 parent.time,
                 expected,
+                period_first_time,
             )
         })
     }
@@ -2213,6 +2219,28 @@ impl ChainHub {
             }
         }
         self.min_diff_walk_slow(parent, parent_height, in_batch)
+    }
+
+    /// The current difficulty period's first-header time for the BIP54
+    /// negative-interval rule: the header at `height - height % interval`
+    /// along the parent's chain. `None` where the rule does not run (off
+    /// cleanup chains, off the period's last height, or unknown ancestor).
+    fn period_first_time_off_tip(
+        &self,
+        parent: &Header,
+        parent_height: u32,
+        in_batch: &HashMap<[u8; 32], HeaderSyncNode>,
+    ) -> Option<u32> {
+        if !self.params.consensus_cleanup {
+            return None;
+        }
+        let height = parent_height.saturating_add(1);
+        let interval = self.params.difficulty_adjustment_interval();
+        if interval == 0 || height % interval != interval - 1 {
+            return None;
+        }
+        self.header_along_off_tip(parent, parent_height, height - height % interval, in_batch)
+            .map(|h| h.time)
     }
 
     /// `min_diff_off_tip` with no time gap. A child reuses its parent's
@@ -3675,6 +3703,8 @@ impl ChainHub {
                                 height.saturating_sub(1),
                                 &batch,
                             )?;
+                            let period_first_time =
+                                self.period_first_time_off_tip(parent, height.saturating_sub(1), &batch);
                             soften_parent_header(self.query.as_ref(), &b.header, height, || {
                                 validate_header_on_parent(
                                     &self.params,
@@ -3684,6 +3714,7 @@ impl ChainHub {
                                     parent.time,
                                     expected,
                                     hash.to_byte_array(),
+                                    period_first_time,
                                 )
                             })
                             .map_err(|e| {

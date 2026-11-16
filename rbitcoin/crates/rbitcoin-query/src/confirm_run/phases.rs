@@ -105,11 +105,24 @@ pub fn retarget_first_time(
     height: u32,
 ) -> Result<Option<rbitcoin_consensus::PeriodFirst>, ConfirmError> {
     let interval = params.difficulty_adjustment_interval();
-    let on_boundary = interval > 0 && height.is_multiple_of(interval);
-    if !on_boundary || params.no_pow_retargeting() {
+    // At a retarget boundary the answer feeds `CalculateNextWorkRequired`
+    // (the header one full period back). At the last height of a period on a
+    // consensus-cleanup chain it feeds the BIP54 negative-interval rule (the
+    // current period's first header). Both come back as one `PeriodFirst`.
+    let offset = if interval > 0 && height.is_multiple_of(interval) {
+        if params.no_pow_retargeting() {
+            return Ok(None);
+        }
+        interval
+    } else if params.consensus_cleanup
+        && interval > 0
+        && height % interval == interval - 1
+    {
+        height % interval
+    } else {
         return Ok(None);
-    }
-    let first_height = Height(height - interval);
+    };
+    let first_height = Height(height - offset);
     let first = if let Some((_fk, rec)) = query.header_at_height(first_height)? {
         Some((rec.timestamp, rec.bits))
     } else {

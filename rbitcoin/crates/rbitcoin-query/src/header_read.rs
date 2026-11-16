@@ -205,18 +205,31 @@ pub fn expected_next_bits(
 /// Difficulty for the header at `height`, from the parent and the period start.
 ///
 /// The header at `height - interval` when `height` is a retarget boundary.
-/// `None` off a boundary, without retargeting, or when that header is missing.
+/// On consensus-cleanup chains, also the header at `height - height %
+/// interval` at the last height of a period, for the BIP54
+/// negative-interval rule. `None` everywhere else, without retargeting, or
+/// when that header is missing.
 pub fn period_first(
     query: &Query,
     params: &ChainParams,
     height: u32,
 ) -> Result<Option<PeriodFirst>, ConfirmError> {
     let interval = params.difficulty_adjustment_interval();
-    if interval == 0 || !height.is_multiple_of(interval) || params.no_pow_retargeting() {
+    let offset = if interval > 0 && height.is_multiple_of(interval) {
+        if params.no_pow_retargeting() {
+            return Ok(None);
+        }
+        interval
+    } else if params.consensus_cleanup
+        && interval > 0
+        && height % interval == interval - 1
+    {
+        height % interval
+    } else {
         return Ok(None);
-    }
+    };
     Ok(query
-        .header_at_height(Height(height - interval))?
+        .header_at_height(Height(height - offset))?
         .map(|(_fk, first_rec)| PeriodFirst {
             time: first_rec.timestamp,
             bits: CompactTarget::from_consensus(first_rec.bits),
