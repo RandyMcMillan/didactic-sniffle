@@ -19,7 +19,8 @@ use std::path::PathBuf;
         ")"
     ),
     disable_help_flag = true,
-    next_line_help = true
+    next_line_help = true,
+    term_width = 80
 )]
 /// Convention: doc comments below ARE the `-h`/`--help` text (clap
 /// derive). Keep every `///` line at or under 80 columns — with
@@ -152,10 +153,12 @@ pub struct Args {
         help_heading = "Lifecycle",
         help = "Debug: assemble the verified quorum fast (development only)",
         long_help = concat!(
-            "Debug: assemble the verified mining quorum as fast as possible.\n",
-            "Tiny measurement windows (4s), low share target (8 leading-zero ",
-            "bits, GNOSTR_SHARE_BITS overrides), 2s aggregator. ",
-            "Measurements are coarser and noisier; for development only."
+            "Debug: assemble the verified mining quorum as fast as",
+            " possible.\n",
+            "Tiny measurement windows (4s), low share target (8",
+            " leading-zero bits, GNOSTR_SHARE_BITS overrides), 2s",
+            " aggregator. Measurements are coarser and noisier; for",
+            " development only."
         )
     )]
     pub debug_quorum: bool,
@@ -288,6 +291,32 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
 
 #[cfg(test)]
 mod tests {
+    use super::Args;
+    use clap::CommandFactory;
+
+    /// The rendered help (short AND long) must wrap within 80 columns on
+    /// any terminal — `max_term_width = 80` above is what enforces it;
+    /// this test fails if that attribute ever disappears or drifts.
+    #[test]
+    fn help_renders_within_80_columns() {
+        let mut cmd = <Args as CommandFactory>::command();
+        for (label, help) in [
+            ("short", cmd.render_help().to_string()),
+            ("long", cmd.render_long_help().to_string()),
+        ] {
+            for line in help.lines() {
+                // chars, not bytes: em-dashes and quotes are multibyte
+                // but occupy one column.
+                let cols = line.chars().count();
+                assert!(
+                    cols <= 80,
+                    "{label} help line is {cols} columns (max 80): {line}"
+                );
+            }
+        }
+        let _ = &mut cmd;
+    }
+
     /// Doc comments become clap help text; keep them inside the 80-column
     /// convention so `-h` renders cleanly in a classic terminal.
     #[test]
