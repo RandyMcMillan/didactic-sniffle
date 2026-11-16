@@ -1291,7 +1291,10 @@ pub fn start_reward_split(
                     // difficulty forbids it): the first real block resumes
                     // templates.
                     let first_split = std::fs::metadata(&path).is_err();
-                    if kick && std::fs::write(&path, text).is_ok() && first_split {
+                    // ALWAYS write the split file — it is what unblocks the
+                    // pool. The kick block (which mines one regtest block so
+                    // the TP emits a fresh activation) is regtest-only.
+                    if std::fs::write(&path, text).is_ok() && first_split && kick {
                         let _ = btc(&[
                             "generatetoaddress",
                             "1",

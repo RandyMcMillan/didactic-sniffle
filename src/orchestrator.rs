@@ -416,7 +416,7 @@ pub fn run() {
     paths::set_debug_quorum(args.debug_quorum);
     if args.debug_quorum {
         println!("debug-quorum: tiny windows (4s), share target {} bits, 2s aggregator",
-            std::env::var("GNOSTR_SHARE_BITS").unwrap_or_else(|_| "12".into()));
+            std::env::var("GNOSTR_SHARE_BITS").unwrap_or_else(|_| "8".into()));
     }
     cli::init_logging(args.logging);
     log::debug!("build: {BUILD_ID}");
