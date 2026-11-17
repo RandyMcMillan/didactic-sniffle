@@ -437,6 +437,18 @@ pub fn start_mining_stack(
     });
     pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
+    // The audit trail (jobs pipeline, P4): each new verified split
+    // becomes signed legs + an OP_RETURN anchor, gossiped on the
+    // control topic and appended to payout-audit.jsonl — both
+    // coordinators compute identical artifacts for the same window.
+    if let Some(api) = first_pool_api {
+        crate::jobs::wiring::start(crate::jobs::wiring::TrailConfig {
+            home: paths::ipfs_home(),
+            api,
+            control_topic: topics.control.clone(),
+            chain: btc_node.chain.clone(),
+        });
+    }
 
     if miner_nodes.is_empty() {
         eprintln!(
