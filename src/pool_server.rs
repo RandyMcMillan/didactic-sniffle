@@ -23,6 +23,12 @@ fn log_path() -> PathBuf {
     root().join("pool_server.log")
 }
 
+/// The sv2 downstream listen port the pool server binds (pleblottery
+/// `config.toml` `listening_port = 3333`). The coordinator's listener
+/// watchdog probes this; a copy here avoids importing pleblottery's
+/// config parser for one constant — keep the two in sync.
+pub const SV2_LISTEN_PORT: u16 = 3333;
+
 /// User-facing heartbeat: the run goes quiet after the boot logs while the
 /// pool holds for the quorum and then mines. Print one line every 10s so
 /// the terminal shows what is happening: awaiting verification, or mining

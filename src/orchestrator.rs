@@ -394,6 +394,7 @@ pub fn start_mining_stack(
     // connection-refused on 3333 and exit, and the quorum never verifies.
     // Surface the exit loudly (status + a pointer to the log) so the next
     // kill leaves evidence instead of a silent stall.
+    let pool_pid = pool.id();
     std::thread::spawn(move || {
         let status = pool.wait();
         eprintln!(
@@ -401,6 +402,38 @@ pub fn start_mining_stack(
              mining is down; check pool_server.log and restart the \
              coordinator"
         );
+    });
+    // Listener watchdog: the process can ALSO survive while its sv2
+    // listener goes dark (observed twice tonight: alive process, dead
+    // accept socket, nothing in the log), which parks the stack at
+    // "quorum unverified" forever — the death watchdog never fires
+    // because the process lives. Probe the sv2 port; if it stays dark
+    // across two checks, SIGTERM the pool server so the death watchdog
+    // reports it loudly and the operator restarts. An in-process
+    // listener restart inside pleblottery is the follow-up; this keeps
+    // the failure loud in the meantime.
+    std::thread::spawn(move || {
+        let mut dark = 0u8;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            if crate::util::port_in_use(pool_server::SV2_LISTEN_PORT) {
+                dark = 0;
+                continue;
+            }
+            dark += 1;
+            if dark >= 2 {
+                eprintln!(
+                    "pool server sv2 listener on {} lost (process alive) \
+                     — killing the pool server to trigger the watchdog; \
+                     RESTART the coordinator",
+                    pool_server::SV2_LISTEN_PORT,
+                );
+                unsafe {
+                    libc::kill(pool_pid as i32, libc::SIGTERM);
+                }
+                break;
+            }
+        }
     });
     pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
