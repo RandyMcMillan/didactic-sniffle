@@ -10,9 +10,10 @@
 //! subscription has to go through the API.
 
 use crate::topics::encode_topic;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
+use std::time::Duration;
 
 /// Spawn a streaming HTTP pubsub subscription on `topic` and feed decoded
 /// payload lines into the returned channel. The returned [`Child`] is the
@@ -62,31 +63,32 @@ pub fn spawn_subscription(
     (child, rx)
 }
 
-/// Publish a payload on `topic` (curl -F file=@-). Fire-and-forget: errors
-/// are swallowed, matching the sidecar behavior (a missed alert is retried
-/// next round).
+/// Publish a payload on `topic`. Fire-and-forget: errors are swallowed,
+/// matching the sidecar behavior (a missed alert is retried next
+/// round).
+///
+/// Transport: a process-global blocking reqwest client, connection-
+/// reused. One curl process per share (thousands per round across the
+/// sidecars) made macOS re-assess the binary signature for every exec —
+/// syspolicyd starved the whole box; an in-process client removes the
+/// exec entirely.
 pub fn publish(api: u16, topic: &str, payload: &str) {
-    if let Ok(mut c) = Command::new("curl")
-        .args([
-            "--disable",
-            "-sf",
-            "-X",
-            "POST",
-            "-F",
-            "file=@-",
-            &format!(
-                "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
-                encode_topic(topic)
-            ),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        if let Some(mut stdin) = c.stdin.take() {
-            let _ = stdin.write_all(payload.as_bytes());
-        }
-        let _ = c.wait();
+    fn client() -> &'static reqwest::blocking::Client {
+        static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> =
+            std::sync::OnceLock::new();
+        CLIENT.get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .pool_max_idle_per_host(8)
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap_or_default()
+        })
     }
+    let url = format!(
+        "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
+        encode_topic(topic)
+    );
+    let form = reqwest::blocking::multipart::Form::new()
+        .part("file", reqwest::blocking::multipart::Part::text(payload.to_string()));
+    let _ = client().post(&url).multipart(form).send();
 }
