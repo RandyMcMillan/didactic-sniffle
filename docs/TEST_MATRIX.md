@@ -116,3 +116,20 @@ zero-fee anchor tx → mined → txid read back with getrawtransaction.
   the first green run). signet — the live stack grows the trail
   (`data/signet/<challenge-fingerprint>/payout-audit.jsonl`); anchors
   begin once coinbases mature (~block 101 on the private signet).
+
+## Known gaps
+
+- **signet sidecar sync**: the wallet/Qt Core nodes connect to
+  rbitcoin-node (`-connect=`, bf8a90e28) but the version handshake
+  never completes — `getpeerinfo` shows `version: 0`,
+  `synced_headers: -1`, and the sidecar stays at 0 blocks while the
+  pool chain advances. regtest does not show this (the audit demo's
+  wallet utxos prove regtest sidecar sync works), so it is
+  signet-specific. Consequence: the deterministic wallet rescans an
+  empty chain and `select_utxo` finds no anchor funding until this is
+  fixed. Hypothesis to check in rbitcoin-net: the inbound accept path
+  on the custom signet ("no outbound peers; serving only") stalls
+  before the version exchange; see peer.rs `accept_received_from_peer`
+  and the peers table `version: u32 /* 0 on the connecting
+  placeholder */`. Pragmatic fallback if the fix is long: bridge
+  blocks rbitcoin → sidecar with `submitblock` and rescan once.
