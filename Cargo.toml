@@ -16,6 +16,12 @@ libc = "0.2"
 # gnostr-hashrate.rs: share PoW is double-SHA256 (was dev-only while only
 # the sample-hash-rate example needed it; the live sidecar is a bin).
 sha2 = "0.10"
+# jobs/: real Bitcoin primitives for the payout/audit pipeline — all
+# resolve to versions already in Cargo.lock via the stratum apps, so no
+# new external crates are introduced. The toy's DefaultHasher stand-ins
+# (SipHash, non-cryptographic) are gone; these are the real algorithms.
+bitcoin = "0.32"
+secp256k1 = "0.28"
 
 [dev-dependencies]
 ratatui = "0.30"

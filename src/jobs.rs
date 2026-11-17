@@ -14,6 +14,8 @@ use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+pub mod crypto;
+
 /// Core's `MAX_OP_RETURN_RELAY` policy limit: the maximum payload an
 /// OP_RETURN output carries under standardness rules. The audit anchor
 /// is size-gated by this from day one so oversized records fail loudly
