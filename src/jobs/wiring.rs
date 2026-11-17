@@ -268,9 +268,12 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
             Some(w) => format!("/wallet/{w}"),
             None => String::new(),
         };
+        // No -f: Core answers application errors as HTTP 500 WITH a
+        // JSON-RPC error body — curl -f would discard the body (the
+        // actual message) and leave only exit 22.
         match crate::util::run_diagnosed("curl", &[
             "--disable",
-            "-sf",
+            "-s",
             "-m",
             "5",
             "-X",
