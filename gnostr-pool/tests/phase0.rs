@@ -6,7 +6,20 @@
 
 use std::time::Duration;
 
-use gnostr_pool::{PoolNode, ShareAnnouncement, TOPIC_SHARES};
+use gnostr_pool::{
+    pool_repo_config_json, PoolNode, ShareAnnouncement, TOPIC_SHARES,
+};
+
+/// Deterministic test config: the pool default minus mDNS. With mDNS on,
+/// the two in-process nodes discover and dial each other concurrently with
+/// the test's explicit connect, and the racing TLS handshakes fail the
+/// dial (clientHello where serverHello is expected). The test dials
+/// explicitly, so discovery serves no purpose here.
+fn test_repo_config() -> serde_json::Value {
+    let mut cfg = pool_repo_config_json();
+    cfg["Discovery"]["MDNS"]["Enabled"] = false.into();
+    cfg
+}
 
 fn temp_repo(tag: &str) -> String {
     let dir = std::env::temp_dir().join(format!(
@@ -36,12 +49,16 @@ async fn connect(a: &PoolNode, b: &PoolNode) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn phase0_pubsub_and_dag_roundtrip() {
-    let coordinator = PoolNode::start(&temp_repo("coordinator"))
-        .await
-        .expect("coordinator node");
-    let miner = PoolNode::start(&temp_repo("miner"))
-        .await
-        .expect("miner node");
+    let coordinator = PoolNode::start_with_config(
+        &temp_repo("coordinator"),
+        &test_repo_config(),
+    )
+    .await
+    .expect("coordinator node");
+    let miner =
+        PoolNode::start_with_config(&temp_repo("miner"), &test_repo_config())
+            .await
+            .expect("miner node");
 
     connect(&miner, &coordinator).await;
 

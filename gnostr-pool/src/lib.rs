@@ -295,6 +295,32 @@ impl PoolNode {
         .map_err(|e| Error::Join(e.to_string()))?
     }
 
+    /// Starts a node on a FRESH repo initialized with an explicit config
+    /// instead of [`pool_repo_config_json`]. For deterministic tests and
+    /// isolated deployments; fails if the repo already exists (kubo init
+    /// refuses to overwrite a config). The pool default keeps mDNS on so
+    /// LAN meshes self-discover — tests that dial explicitly must disable
+    /// it: two in-process nodes discovering each other via mDNS dial
+    /// concurrently with the test's own connect, and the racing TLS
+    /// handshakes fail the dial (clientHello where serverHello is
+    /// expected).
+    pub async fn start_with_config(
+        repo_path: &str,
+        config: &serde_json::Value,
+    ) -> Result<Self> {
+        let repo_path = repo_path.to_string();
+        let config = config.to_string();
+        tokio::task::spawn_blocking(move || {
+            gnostr_pool_ffi::init_repo_with_config(&repo_path, &config)?;
+            let node = gnostr_pool_ffi::Node::start(&repo_path, true)?;
+            Ok::<_, Error>(PoolNode {
+                node: Arc::new(node),
+            })
+        })
+        .await
+        .map_err(|e| Error::Join(e.to_string()))?
+    }
+
     /// Wraps an existing node handle.
     pub fn from_node(node: gnostr_pool_ffi::Node) -> Self {
         PoolNode {
