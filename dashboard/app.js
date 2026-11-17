@@ -5,21 +5,58 @@
 
 "use strict";
 
+// The pool topic bases (unscoped legacy form). The wire topics are
+// chain-scoped — gnostr-pool/<kind>/v1/<chain> — and poolTopics() appends
+// the chain learned from OUR OWN agent string (the dashboard node stamps
+// gnostr/pool/v1/<chain> on /api/v0/id), so the page follows the mesh it
+// belongs to even when nothing has heartbeated yet.
 const POOL_TOPICS = [
     "gnostr-pool/shares/v1",
     "gnostr-pool/templates/v1",
     "gnostr-pool/blocks/v1",
     "gnostr-pool/control/v1",
     "gnostr-pool/mempool/v1",
+    "gnostr-pool/hashrate/v1",
 ];
 
+// Topic colors keyed by KIND, not the full topic name: the chain suffix
+// varies (and the private --protocol namespace replaces v1 with a key),
+// so exact-string keys would always miss on a scoped mesh.
 const TOPIC_COLORS = {
-    "gnostr-pool/shares/v1": "#00e676",
-    "gnostr-pool/templates/v1": "#00b0ff",
-    "gnostr-pool/blocks/v1": "#ffab40",
-    "gnostr-pool/control/v1": "#e040fb",
-    "gnostr-pool/mempool/v1": "#ffd740",
+    "shares": "#00e676",
+    "templates": "#00b0ff",
+    "blocks": "#ffab40",
+    "control": "#e040fb",
+    "mempool": "#ffd740",
+    "hashrate": "#7c4dff",
+    "transactions": "#18ffff",
 };
+
+// The chain component of our own agent string
+// (kubo/<ver>[/<commit>]/gnostr/pool/v1[/<chain>]); "" on legacy nodes.
+function agentChain() {
+    const m = ((state.self && state.self.AgentVersion) || "")
+        .match(/\/gnostr\/pool\/v1\/([^/]+)$/);
+    return m ? m[1] : "";
+}
+
+// The wire topics for THIS mesh: the bases plus the chain suffix.
+function poolTopics() {
+    const c = agentChain();
+    return poolTopics().map((t) => (c ? t + "/" + c : t));
+}
+
+// The topic kind — "shares" for gnostr-pool/shares/v1, .../v1/regtest and
+// the private gnostr-pool/shares/<key> forms alike; the string itself for
+// anything unrecognized.
+function topicKind(t) {
+    const m = t.match(/^gnostr-pool\/(\w+)(?:\/|$)/);
+    return m && TOPIC_COLORS[m[1]] ? m[1] : t;
+}
+
+function topicColor(t) {
+    return TOPIC_COLORS[topicKind(t)] || THEME.dim;
+}
 
 // Theme: canvas drawing reads the same CSS custom properties the page uses,
 // so the graphs follow the system light/dark scheme (prefers-color-scheme)
@@ -247,7 +284,11 @@ function shortPeer(id) {
 }
 
 function shortTopic(t) {
-    return t.replace(/^gnostr-pool\//, "").replace(/\/v1$/, "");
+    // "gnostr-pool/shares/v1/testnet5" -> "shares"; the private
+    // gnostr-pool/shares/<key> form shortens to "shares/<key>".
+    return t.replace(/^gnostr-pool\//, "")
+        .replace(/\/v1\/[^/]+$/, "/v1")
+        .replace(/\/v1$/, "");
 }
 
 // Kubo encodes pubsub topic names and message fields as binary: base64url
@@ -553,7 +594,7 @@ async function refreshTopics() {
             const a = document.createElement("a");
             a.href = "topics.html?topic=" + encodeURIComponent(t);
             a.textContent = t;
-            a.style.color = TOPIC_COLORS[t] || "";
+            a.style.color = topicColor(t) || "";
             a.title = "open in Topic Mesh";
             li.appendChild(a);
             ul.appendChild(li);
@@ -875,7 +916,7 @@ function renderPeers() {
                     (protos.length > 8 ? " +" + (protos.length - 8) + " more" : "") + "</dd>" : "") +
                 (topics.length
                     ? "<dt>Topics</dt><dd>" + topics.sort().map((t) =>
-                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+                        "<span class='topic-tag' style='color:" + (topicColor(t) || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
                 (m
                     ? "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
                       (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s <span class='gaps'>self-reported</span></dd>" : "") +
@@ -980,7 +1021,7 @@ function renderStalePeers() {
                 "<dt>Agent</dt><dd>" + ((d && d.agent) || f.agent || "—") + "</dd>" +
                 (topics.length
                     ? "<dt>Topics</dt><dd>" + topics.map((t) =>
-                        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
+                        "<span class='topic-tag' style='color:" + (topicColor(t) || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
                 "<dt>Heartbeat</dt><dd class='clock-bad'>stale — " + fmtAgo(Date.now() - seen.getTime()) + "</dd>" +
                 "</dl>";
             group.appendChild(body);
@@ -998,14 +1039,14 @@ async function refreshTopicMesh() {
     let focused = false;
     // Query all topics in parallel — five sequential round trips were the
     // visible first-load delay on the network view.
-    const results = await Promise.all(POOL_TOPICS.map(async (topic) => {
+    const results = await Promise.all(poolTopics().map(async (topic) => {
         try {
             const res = await apiJson("/pubsub/peers?arg=" + encodeTopic(topic));
             return res.Strings || [];
         } catch { return []; }
     }));
     if (box) box.innerHTML = "";
-    POOL_TOPICS.forEach((topic, i) => {
+    poolTopics().forEach((topic, i) => {
         const peers = results[i];
         state.topicPeers[topic] = peers;
         // Last-known membership per peer: stale peers keep their topics so
@@ -1020,7 +1061,7 @@ async function refreshTopicMesh() {
         const row = document.createElement("div");
         row.className = "topic-row" + (topic === focusTopic ? " topic-focus" : "");
         row.dataset.topic = topic;
-        const color = TOPIC_COLORS[topic] || THEME.dim;
+        const color = topicColor(topic);
         row.innerHTML =
             "<div class='topic-name' style='color:" + color + "'>" + topic + "</div>" +
             "<div class='topic-peers'>" +
@@ -1143,7 +1184,7 @@ async function refreshTopology() {
                 const [sw, bw, ...topicResults] = await Promise.all([
                     peerApi(n.api, "/swarm/peers"),
                     peerApi(n.api, "/stats/bw").catch(() => null),
-                    ...POOL_TOPICS.map((t) =>
+                    ...poolTopics().map((t) =>
                         peerApi(n.api, "/pubsub/peers?arg=" + encodeTopic(t)).catch(() => null)),
                 ]);
                 if (bw) {
@@ -1159,7 +1200,7 @@ async function refreshTopology() {
                     edge(pid, sp.Peer);
                     enqueue(sp.Peer, sp.Addr);
                 }
-                POOL_TOPICS.forEach((topic, i) => {
+                poolTopics().forEach((topic, i) => {
                     const tp = topicResults[i];
                     for (const member of (tp && tp.Strings) || []) {
                         if (isStale(member)) continue;
@@ -1263,7 +1304,7 @@ function drawMesh() {
         }
         let offset = -((topics.length - 1) / 2);
         topics.forEach((t) => {
-            ctx.strokeStyle = TOPIC_COLORS[t] || THEME.border;
+            ctx.strokeStyle = topicColor(t) || THEME.border;
             ctx.lineWidth = hot ? 2.4 : 1.6;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
@@ -1390,7 +1431,7 @@ function openMeshDetail(id) {
         if (e.a === id || e.b === id) Object.keys(e.topics).forEach((t) => topics.add(t));
     });
     el("md-topics").innerHTML = [...topics].sort().map((t) =>
-        "<span class='topic-tag' style='color:" + (TOPIC_COLORS[t] || THEME.dim) + "'>" +
+        "<span class='topic-tag' style='color:" + (topicColor(t) || THEME.dim) + "'>" +
         shortTopic(t) + "</span>").join(" ") || "—";
     const m = state.miners[id];
     const vs = verifiedScore(id);
@@ -1679,7 +1720,7 @@ function renderFeed() {
         const msgs = groups[topic];
         if (!msgs || !msgs.length) continue;
         const open = !!feedOpen[topic];
-        const color = TOPIC_COLORS[topic] || THEME.dim;
+        const color = topicColor(topic);
         const group = document.createElement("div");
         group.className = "msg-group" + (open ? " open" : "");
         group.dataset.topic = topic;
@@ -2081,33 +2122,47 @@ if (VIEW === "local") {
     poll(refreshBandwidth, 2000);
     poll(refreshPins, 5000);
     poll(refreshTopics, 5000);
-    // Heartbeats on the control topic feed the miners panel; the templates
-    // topic feeds the Block Template card.
-    streamTopic("gnostr-pool/control/v1");
-    streamTopic("gnostr-pool/templates/v1");
 } else if (VIEW === "mempool") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
-    streamTopic("gnostr-pool/mempool/v1");
 } else if (VIEW === "topics") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
     poll(refreshTopicMesh, 4000);
 } else if (VIEW === "messages") {
-    // Every pool topic streams into the message feed; fetchSelf drives the
-    // connection status light.
+    // fetchSelf drives the connection status light.
     poll(fetchSelf, 15000);
-    POOL_TOPICS.forEach(streamTopic);
 } else if (VIEW === "peers") {
     // The foldable peer cards; heartbeats (control topic) supply the node
     // names behind the role icons.
     poll(fetchSelf, 15000);
     poll(refreshPeers, 3000);
-    streamTopic("gnostr-pool/control/v1");
 } else {
     poll(fetchSelf, 30000);
     poll(refreshPeers, 3000);
     poll(refreshTopicMesh, 4000);
     poll(refreshTopology, 5000);
-    POOL_TOPICS.forEach(streamTopic);
 }
+
+// Open the pubsub/sub streams for this view. The streams must join the
+// CHAIN-SCOPED topics (the mesh speaks gnostr-pool/<kind>/v1/<chain>), so
+// the chain is learned first — from our own agent string, which the
+// coordinator stamped when it spawned this node; a pubsub/sub on the
+// legacy unscoped name would join the node to a topic the mesh never
+// uses. fetchSelf resolves before any stream opens.
+function startStreams() {
+    // null = every pool topic; undefined = this view polls only.
+    const byKind = {
+        local: ["control", "templates"],
+        mempool: ["mempool"],
+        messages: null,
+        peers: ["control"],
+        network: null,
+    };
+    const kinds = byKind[VIEW];
+    if (kinds === undefined) return;
+    const all = poolTopics();
+    (kinds === null ? all : all.filter((t) => kinds.includes(topicKind(t))))
+        .forEach(streamTopic);
+}
+fetchSelf().then(startStreams);
