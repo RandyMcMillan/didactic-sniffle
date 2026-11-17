@@ -157,8 +157,12 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         ],
     )
     .and_then(|r| {
-        // Normalize to the hex string (some builds return JSON).
-        let t = r.trim().trim_matches('"');
+        // Envelope -> result -> the raw hex string.
+        serde_json::from_str::<serde_json::Value>(&r).ok()
+            .and_then(|v| v["result"].as_str().map(String::from))
+    })
+    .and_then(|raw| {
+        let t = raw.trim().trim_matches('"');
         if t.len() % 2 == 0
             && t.chars().all(|c| c.is_ascii_hexdigit())
             && t.len() >= 20
@@ -174,7 +178,7 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         &["signrawtransactionwithwallet", &raw],
     )
     .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
-    .and_then(|v| v["hex"].as_str().map(String::from))
+    .and_then(|v| v["result"]["hex"].as_str().map(String::from))
     .ok_or("signrawtransactionwithwallet failed")?;
     let out = super::submit::submit_with_retry(
         &[super::submit::Endpoint::Rpc {
@@ -198,7 +202,10 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
         .ok_or("no wallet node answered listunspent")?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("listunspent: {e}"))?;
-    let picked = v
+    // wallet_rpc returns the RAW JSON-RPC envelope ({"result": [...]})
+    // — chain::rpc unwraps .result for its callers, this path must do
+    // it itself.
+    let picked = v["result"]
         .as_array()
         .and_then(|arr| {
             arr.iter()
