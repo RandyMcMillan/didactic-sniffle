@@ -230,9 +230,11 @@ fn core_node_argv(
     ];
     if net == ChainNet::Signet {
         // Without this the node keeps the OFFICIAL signet challenge
-        // and rejects every private block the bridge submits.
-        v.push("-signetchallenge".into());
-        v.push(challenge.into());
+        // and rejects every private block the bridge submits. Core
+        // takes this one in = form only: a space-separated value dies
+        // with "Command line contains unexpected token" — unlike
+        // rbitcoin's space-separated --signet-challenge.
+        v.push(format!("-signetchallenge={challenge}"));
     }
     v
 }
@@ -2022,10 +2024,13 @@ mod tests {
     }
 
     /// Custom signet: the Core-shaped nodes only accept blocks that
-    /// satisfy the pool's OP_TRUE challenge — without
-    /// -signetchallenge they keep the OFFICIAL signet challenge and
-    /// submitblock rejects every private block ("block does not meet
-    /// signet challenge" class). Other networks never carry the flag.
+    /// satisfy the pool's challenge — without -signetchallenge they
+    /// keep the OFFICIAL signet challenge and submitblock rejects
+    /// every private block ("block does not meet signet challenge"
+    /// class). Core takes this arg in = form only (a space-separated
+    /// value dies with "unexpected token"), unlike rbitcoin's
+    /// space-separated --signet-challenge. Other networks never carry
+    /// the flag.
     #[test]
     fn core_nodes_carry_the_signet_challenge_on_signet() {
         let core = core_node_argv(
@@ -2036,11 +2041,11 @@ mod tests {
             18643,
             SIGNET_CHALLENGE_OP_TRUE,
         );
-        let pos = core
-            .windows(2)
-            .position(|w| w == ["-signetchallenge", SIGNET_CHALLENGE_OP_TRUE])
-            .expect("signet core argv must carry the challenge it was given");
-        assert!(pos > 0);
+        assert!(
+            core.iter()
+                .any(|a| a == &format!("-signetchallenge={SIGNET_CHALLENGE_OP_TRUE}")),
+            "signet core argv must carry the challenge it was given (= form)"
+        );
 
         // Threading: the official default surfaces verbatim too.
         let core = core_node_argv(
@@ -2052,8 +2057,8 @@ mod tests {
             SIGNET_CHALLENGE_DEFAULT,
         );
         assert!(core
-            .windows(2)
-            .any(|w| w == ["-signetchallenge", SIGNET_CHALLENGE_DEFAULT]));
+            .iter()
+            .any(|a| a == &format!("-signetchallenge={SIGNET_CHALLENGE_DEFAULT}")));
 
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             let core = core_node_argv(
