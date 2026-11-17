@@ -152,9 +152,14 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
                 "[{{\"txid\":\"{}\",\"vout\":{}}}]",
                 input.0, input.1
             ),
+            // The fee is 1000 sats: enough for standard mempool
+            // admission on rbitcoin today. The zero-fee form (the
+            // miner's privilege, per the design) needs rbitcoin's
+            // local zero-fee admission knob — tracked work, see
+            // DECENTRALIZED_MINING_STRATEGY.md.
             &format!(
                 "{{\"data\":\"{script_hex}\",\"{change_addr}\":{:.8}}}",
-                input.2 as f64 / 1e8
+                (input.2 - 1_000) as f64 / 1e8
             ),
         ],
     )
