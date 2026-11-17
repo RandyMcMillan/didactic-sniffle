@@ -255,15 +255,47 @@ pub fn start(
         eprintln!(
             "dashboard on {port} is stale (agent '{agent}'), respawning"
         );
+        // Kill only a dashboard whose owner is dead — the same rule as
+        // ipfs_node::reap_orphans: a live owner is never touched.
+        // Otherwise we would murder a healthy dashboard owned by another
+        // live coordinator on this box; a live-owned agent mismatch
+        // (different --chain/--protocol run) attaches with a warning
+        // instead.
+        let mut owned_alive = false;
         if let Ok(pid) = std::fs::read_to_string(home.join("dashboard.pid"))
         {
-            if let Some(dpid) =
-                pid.lines().next().and_then(|l| l.trim().parse::<u32>().ok())
-            {
-                unsafe {
-                    libc::kill(dpid as i32, libc::SIGTERM);
+            let mut lines = pid.lines();
+            let dpid: Option<u32> =
+                lines.next().and_then(|l| l.trim().parse().ok());
+            let owner: Option<u32> =
+                lines.next().and_then(|l| l.trim().parse().ok());
+            owned_alive =
+                owner.is_some_and(crate::child_reaper::pid_alive);
+            if !owned_alive {
+                if let Some(d) = dpid {
+                    unsafe {
+                        libc::kill(d as i32, libc::SIGTERM);
+                    }
                 }
             }
+        }
+        if owned_alive {
+            eprintln!(
+                "dashboard on {port} is owned by a live process but its \
+                 agent ('{agent}') does not match this run — NOT killing \
+                 it; joining this cluster to it. Check that both runs use \
+                 the same --chain/--protocol."
+            );
+            for n in cluster {
+                swarm::connect_node(
+                    port,
+                    &format!(
+                        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
+                        n.swarm, n.peer
+                    ),
+                );
+            }
+            return;
         }
         for _ in 0..20 {
             if !util::port_in_use(port) {
