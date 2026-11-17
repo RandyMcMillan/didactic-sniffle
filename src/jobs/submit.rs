@@ -158,6 +158,34 @@ pub fn submit_with_retry_with(
     last
 }
 
+/// Drain a queue of raw transactions through the retry policy,
+/// reporting every outcome. The queue/result channels land in slice
+/// 2b's wiring; the core stays injectable for tests.
+pub fn run_service(
+    endpoints: &[Endpoint],
+    queue: &[String],
+    rounds: u32,
+    backoff: Duration,
+    report: &mut dyn FnMut(&Submission),
+) {
+    run_service_with(endpoints, queue, rounds, backoff, &submit_once, report)
+}
+
+/// Injectable core of [`run_service`]: same contract, scripted send.
+pub fn run_service_with(
+    endpoints: &[Endpoint],
+    queue: &[String],
+    rounds: u32,
+    backoff: Duration,
+    send: &dyn Fn(&Endpoint, &str) -> Submission,
+    report: &mut dyn FnMut(&Submission),
+) {
+    for raw in queue {
+        let out = submit_with_retry_with(endpoints, raw, rounds, backoff, send);
+        report(&out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,6 +199,31 @@ mod tests {
                 auth: None,
             },
         ]
+    }
+
+    #[test]
+    fn service_drains_the_queue_and_reports_each_result() {
+        let results: RefCell<Vec<bool>> = RefCell::new(Vec::new());
+        let send: &dyn Fn(&Endpoint, &str) -> Submission =
+            &|ep, hex| {
+                // Accept even-length hex, refuse odd — a deterministic
+                // stand-in for endpoint behavior.
+                let _ = ep;
+                if hex.len() % 2 == 0 {
+                    Submission::ok(ep, None)
+                } else {
+                    Submission::refused(ep, "odd hex")
+                }
+            };
+        run_service_with(
+            &endpoints(),
+            &["aabb".to_string(), "abc".to_string()],
+            1,
+            Duration::ZERO,
+            send,
+            &mut |s| results.borrow_mut().push(s.accepted),
+        );
+        assert_eq!(*results.borrow(), vec![true, false]);
     }
 
     #[test]

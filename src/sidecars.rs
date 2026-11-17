@@ -521,6 +521,26 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
     let Some(topic) = topics.transactions.clone() else {
         return;
     };
+    // Optional public/Slipstream-class REDUNDANT submission, opt-in per
+    // run: GNOSTR_TX_SUBMIT_URLS = comma-separated `url` or `url|auth`
+    // (the auth rides the Authorization header verbatim). The private
+    // rbitcoin path below remains the admission of record; the public
+    // endpoints get the same raw hex through the priority-retry core.
+    let public_endpoints: Vec<crate::jobs::submit::Endpoint> =
+        std::env::var("GNOSTR_TX_SUBMIT_URLS")
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.trim().is_empty())
+            .map(|entry| {
+                let mut it = entry.splitn(2, '|');
+                let url = it.next().unwrap_or("").trim().to_string();
+                let auth = it
+                    .next()
+                    .map(|a| a.trim().to_string())
+                    .filter(|a| !a.is_empty());
+                crate::jobs::submit::Endpoint::Http { url, auth }
+            })
+            .collect();
     std::thread::spawn(move || loop {
         let (mut sub, rx) = crate::pubsub::spawn_subscription(api, &topic);
         println!("tx bridge: private protocol transactions -> sendrawtransaction ({topic})");
@@ -534,6 +554,19 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
                 None => {
                     eprintln!("tx bridge: rbitcoin refused the transaction")
                 }
+            }
+            if !public_endpoints.is_empty() {
+                let mut report =
+                    |s: &crate::jobs::submit::Submission| {
+                        println!("tx bridge: public submit — {}", s.detail)
+                    };
+                crate::jobs::submit::run_service(
+                    &public_endpoints,
+                    &[hex.to_string()],
+                    2,
+                    Duration::from_secs(2),
+                    &mut report,
+                );
             }
         }
         let _ = sub.kill();
