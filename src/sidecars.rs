@@ -286,6 +286,32 @@ pub fn start_template_feed(
 /// heartbeats on the control topic, runs the Marzullo/BFT consensus, and
 /// writes the clock state to `<home>/<name>.clock` for the heartbeat to
 /// embed. Sidecar files and logs live under `home`.
+/// CLI args for the time-sync sidecar, built by one helper so the test
+/// can lock them against the binary's accepted flags (a flag the binary
+/// does not have — e.g. the --hashrate-topic mismatch from d12cf758b —
+/// kills every sidecar at startup with "unexpected argument" and its
+/// function silently never runs).
+fn time_sync_args(
+    api: u16,
+    name: &str,
+    peer: &str,
+    clock_file: &Path,
+    control_topic: &str,
+) -> Vec<String> {
+    vec![
+        "--api".into(),
+        api.to_string(),
+        "--name".into(),
+        name.into(),
+        "--peer".into(),
+        peer.into(),
+        "--clock-file".into(),
+        clock_file.to_string_lossy().into_owned(),
+        "--control-topic".into(),
+        control_topic.into(),
+    ]
+}
+
 pub fn start_time_sync(
     node: &MeshNode,
     home: &Path,
@@ -332,18 +358,13 @@ pub fn start_time_sync(
         Err(_) => return,
     };
     match Command::new(bin)
-        .args([
-            "--api",
-            &node.api.to_string(),
-            "--name",
+        .args(time_sync_args(
+            node.api,
             &node.name,
-            "--peer",
             &node.peer,
-            "--clock-file",
-            &home.join(format!("{}.clock", node.name)).to_string_lossy(),
-            "--control-topic",
+            &home.join(format!("{}.clock", node.name)),
             &topics.control,
-        ])
+        ))
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
         .spawn()
@@ -356,6 +377,55 @@ pub fn start_time_sync(
             node.name
         ),
     }
+}
+
+/// CLI args for the hashrate sidecar, built by one helper so the test
+/// can lock them against the binary's accepted flags (same contract as
+/// time_sync_args: a flag the binary does not have kills the sidecar at
+/// startup and its function silently never runs).
+fn hashrate_args(
+    api: u16,
+    ident: &str,
+    peer: &str,
+    clock_file: &Path,
+    control_topic: &str,
+    hashrate_topic: &str,
+    chain: &str,
+) -> Vec<String> {
+    vec![
+        "--api".into(),
+        api.to_string(),
+        "--name".into(),
+        ident.into(),
+        "--peer".into(),
+        peer.into(),
+        "--clock-file".into(),
+        clock_file.to_string_lossy().into_owned(),
+        "--control-topic".into(),
+        control_topic.into(),
+        "--hashrate-topic".into(),
+        hashrate_topic.into(),
+        "--chain".into(),
+        chain.into(),
+        "--workers".into(),
+        "2".into(),
+    ]
+}
+
+/// Debug-quorum extras for the hashrate sidecar: tiny windows so the
+/// verified quorum assembles in seconds. `bits` overrides the share
+/// target (GNOSTR_SHARE_BITS).
+fn hashrate_debug_args(bits: &str) -> Vec<String> {
+    vec![
+        "--share-bits".to_string(),
+        bits.to_string(),
+        "--window-secs".into(),
+        "4".into(),
+        "--lead-secs".into(),
+        "1".into(),
+        "--grace-secs".into(),
+        "1".into(),
+    ]
 }
 
 /// Launch the pool-verified hash-rate sidecar (docs/
@@ -400,22 +470,15 @@ pub fn start_hashrate(
         Err(_) => return,
     };
     match Command::new(bin)
-        .args([
-            "--api",
-            &node.api.to_string(),
-            "--name",
+        .args(hashrate_args(
+            node.api,
             ident,
-            "--peer",
             &node.peer,
-            "--clock-file",
-            &home.join(format!("{}.clock", node.name)).to_string_lossy(),
-            "--control-topic",
+            &home.join(format!("{}.clock", node.name)),
             &topics.control,
-            "--hashrate-topic",
             &topics.hashrate,
-            "--chain",
             chain,
-        ])
+        ))
         // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
         // chain::start_gui): cap grinding workers — one-per-core per miner
         // oversubscribes the box (miners x cores spinning threads), and
@@ -424,22 +487,12 @@ pub fn start_hashrate(
         // shares in seconds (~110 KH/s each in debug). GNOSTR_SHARE_BITS
         // overrides the debug share target (leading-zero bits) so the
         // quorum threshold can be tuned per run without a rebuild.
-        .args(["--workers", "2"])
         .args(if debug_quorum {
             let bits = std::env::var("GNOSTR_SHARE_BITS")
                 .ok()
                 .filter(|b| !b.trim().is_empty())
                 .unwrap_or_else(|| "8".into());
-            vec![
-                "--share-bits".to_string(),
-                bits,
-                "--window-secs".into(),
-                "4".into(),
-                "--lead-secs".into(),
-                "1".into(),
-                "--grace-secs".into(),
-                "1".into(),
-            ]
+            hashrate_debug_args(&bits)
         } else {
             Vec::new()
         })
@@ -487,4 +540,74 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
         eprintln!("tx bridge: subscription dropped; reconnecting");
         std::thread::sleep(Duration::from_secs(2));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every `--flag` the launchers pass must appear in the sidecar
+    /// binary's `--help`. A flag the binary does not have kills the
+    /// sidecar at startup with "unexpected argument" — and because the
+    /// failure lands in a per-node log file, the whole function silently
+    /// never runs. That is exactly the d12cf758b bug: the coordinator
+    /// passed --hashrate-topic to gnostr-time-sync (which has no such
+    /// flag), no BFT clock ever appeared, and the verified quorum could
+    /// not assemble.
+    fn assert_flags_accepted(bin_name: &str, args: &[String]) {
+        let bin = crate::util::target_dir(root()).join(format!("debug/{bin_name}"));
+        #[cfg(debug_assertions)]
+        if !bin.exists() {
+            // Same convenience as the launchers: build once, no-op after.
+            let _ = Command::new("cargo")
+                .args(["build", "-q", "--bin", bin_name])
+                .current_dir(root())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        if !bin.exists() {
+            eprintln!("skipping {bin_name} flag test: binary unavailable");
+            return;
+        }
+        let help = Command::new(&bin)
+            .arg("--help")
+            .output()
+            .unwrap_or_else(|e| panic!("run {bin_name} --help: {e}"));
+        assert!(help.status.success(), "{bin_name} --help failed");
+        let help = String::from_utf8_lossy(&help.stdout);
+        for flag in args.iter().filter(|a| a.starts_with("--")) {
+            assert!(
+                help.lines().any(|l| l.contains(flag.as_str())),
+                "{bin_name} does not accept {flag}\n--- --help ---\n{help}"
+            );
+        }
+    }
+
+    #[test]
+    fn time_sync_launcher_flags_match_the_binary() {
+        let args = time_sync_args(
+            5101,
+            "pool-1",
+            "12D3KooWtest",
+            Path::new("/tmp/pool-test.clock"),
+            "gnostr-pool/control/v1/regtest",
+        );
+        assert_flags_accepted("gnostr-time-sync", &args);
+    }
+
+    #[test]
+    fn hashrate_launcher_flags_match_the_binary() {
+        let mut args = hashrate_args(
+            5201,
+            "miner-1@abcd1234",
+            "12D3KooWtest",
+            Path::new("/tmp/pool-test.clock"),
+            "gnostr-pool/control/v1/regtest",
+            "gnostr-pool/hashrate/v1/regtest",
+            "regtest",
+        );
+        args.extend(hashrate_debug_args("8"));
+        assert_flags_accepted("gnostr-hashrate", &args);
+    }
 }
