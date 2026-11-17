@@ -545,10 +545,8 @@ pub fn run() {
         );
     }
     if args.dashboard {
-        // One line, URL at the end of the line by itself for copy-paste.
-        println!(
-            "pool dashboard:\nhttp://127.0.0.1:{DASHBOARD_PORT}/dashboard/"
-        );
+        // The bare URL on a line by itself — copy-paste friendly.
+        println!("http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
     }
     let btc_node =
         chain::ensure_chain_node(&paths::datadir(), net, private_pool);
