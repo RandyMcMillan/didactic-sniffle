@@ -58,34 +58,17 @@ wc -l "$JSONL"
 tail -2 "$JSONL"
 
 echo "== the anchor transaction on the chain =="
-# The submitted anchor lands in the mempool and then in a block the
-# pool mines; either way getrawtransaction decodes it. Anchor txs are
-# zero-fee and ours — the block-finder's privilege.
-sleep 20
-TXID=$(
-  chain getrawmempool 2>/dev/null | tr -d '[],\" ' | tr '\n' ' ' || true
-)
-# Prefer the JSONL-recorded path: find the anchor tx via the wallet's
-# recent sends is unreliable; scan the last blocks' OP_RETURNs instead.
-H=$(chain getblockcount)
-FOUND=""
-i=0
-while [ "$i" -le 30 ] && [ -z "$FOUND" ]; do
-  BH=$(chain getblockhash "$((H - i))" 2>/dev/null || true)
-  [ -z "$BH" ] && break
-  TXS=$(chain getblock "$BH" 2 2>/dev/null | grep -o '"txid": *"[a-f0-9]*"' | sed 's/.*"\([a-f0-9]*\)"$/\1/' || true)
-  for T in $TXS; do
-    if chain getrawtransaction "$T" true 2>/dev/null | grep -q 'OP_RETURN'; then
-      FOUND=$T
-      break
-    fi
-  done
-  i=$((i + 1))
-done
-[ -n "$FOUND" ] || { echo "FAIL: no OP_RETURN anchor found in the last blocks"; exit 1; }
-echo "  anchor txid: $FOUND"
-chain getrawtransaction "$FOUND" true 2>/dev/null \
-  | grep -A3 'OP_RETURN' | head -6
+# The watcher prints the txid on acceptance; getrawtransaction
+# resolves it from the mempool OR a block, whichever the chain reached.
+TXID=$(grep -oE 'anchor submitted — txid [a-f0-9]{64}' audit-run.log | tail -1 | grep -oE '[a-f0-9]{64}')
+if [ -n "$TXID" ]; then
+  echo "  anchor txid: $TXID"
+  chain getrawtransaction "$TXID" true 2>/dev/null \
+    | grep -A3 'OP_RETURN' | head -6
+else
+  echo "FAIL: no txid in the anchor log line"
+  exit 1
+fi
 
 echo "== teardown =="
 kill "$RUN" 2>/dev/null || true

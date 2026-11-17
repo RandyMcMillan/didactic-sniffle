@@ -200,7 +200,12 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         Duration::from_secs(3),
     );
     if out.accepted {
-        Ok(out.detail)
+        // The txid is the proof: getrawtransaction resolves it from
+        // the mempool OR a block, whichever the chain reached.
+        Ok(out
+            .txid
+            .map(|t| format!("txid {t}"))
+            .unwrap_or(out.detail))
     } else {
         Err(out.detail)
     }
