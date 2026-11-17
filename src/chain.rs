@@ -122,6 +122,87 @@ impl ChainNet {
     }
 }
 
+/// Full rbitcoin-node argv: the network selector plus listeners, cookie
+/// and SV2 template-provider keyfile. Network, datadir and listeners
+/// stay explicit on the command line (no conf file) so the node can
+/// never boot onto the wrong chain. Extracted so the launch shape is
+/// unit-testable without a node.
+fn rbitcoin_node_argv(
+    net: ChainNet,
+    data: &Path,
+    signet_block_time: u16,
+    private_pool: bool,
+    addnode: Option<String>,
+) -> Vec<String> {
+    let mut argv: Vec<String> = network_argv(net, signet_block_time);
+    argv.extend([
+        "--datadir".into(),
+        data.to_string_lossy().into_owned(),
+        "--rpc-listen".into(),
+        format!("127.0.0.1:{RPC_PORT}"),
+        "--rpc-cookie-file".into(),
+        data.join("rpc.cookie").to_string_lossy().into_owned(),
+        "--sv2-tp-listen".into(),
+        SV2_TP_ADDR.into(),
+        "--sv2-tp-authority-sec-file".into(),
+        data.join("sv2-authority.key")
+            .to_string_lossy()
+            .into_owned(),
+    ]);
+    // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
+    // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
+    // conf key is `connect` (repeatable outbound dial target).
+    if let Some(peer) = addnode {
+        if !peer.trim().is_empty() {
+            argv.push(format!("--connect={peer}"));
+        }
+    }
+    if private_pool {
+        // Private protocol pool: the mempool admits ONLY transactions
+        // the tx bridge feeds in (the protocol channel); p2p tx relay
+        // is refused and local txs are not announced to peers.
+        argv.push("--mempool-local-only=1".into());
+    }
+    // Zero-fee admission: the pool MINES its own anchors, and a miner
+    // may include zero-fee transactions (they never relay, so only the
+    // block-finder can). rbitcoin's floor of 0 admits any non-negative
+    // fee (meets_min_relay_fee_at).
+    argv.push("--min-relay-tx-fee".into());
+    argv.push("0".into());
+    argv
+}
+
+/// Core-shaped node argv (wallet sidecar and Qt node share it): same
+/// test-vector wallet policy, peering only with the chain node, never
+/// mining. `listen` differs (sidecar off, Qt on) and the ports/datadir
+/// are the caller's. Extracted so the launch shape is unit-testable
+/// without a node.
+fn core_node_argv(
+    net: ChainNet,
+    datadir: &Path,
+    listen: bool,
+    p2p_port: u16,
+    rpc_port: u16,
+) -> Vec<String> {
+    let v = vec![
+        format!("-chain={}", net.as_str()),
+        "-server=1".into(),
+        format!("-listen={}", u8::from(listen)),
+        format!("-datadir={}", datadir.display()),
+        format!("-rpcuser={RPC_USER}"),
+        format!("-rpcpassword={RPC_PASSWORD}"),
+        format!("-fallbackfee={FALLBACK_FEE}"),
+        // Zero-fee admission, same policy as rbitcoin-node above: the
+        // wallet/Qt nodes take the pool's zero-fee anchors through
+        // sendrawtransaction.
+        "-minrelaytxfee=0".into(),
+        format!("-port={p2p_port}"),
+        format!("-rpcport={rpc_port}"),
+        format!("-addnode=127.0.0.1:{}", net.p2p_port()),
+    ];
+    v
+}
+
 /// Network-dependent rbitcoin-node argv: the chain selector plus, for
 /// custom signet, the challenge and optional auto-mint interval.
 /// Extracted so the signet wiring is unit-testable without a node.
@@ -547,36 +628,14 @@ pub fn ensure_chain_node(
         }
         let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
             .expect("create rbitcoin-node.log");
-        // Network, datadir and listeners explicit on the command line (no
-        // conf file) so the node can never boot onto the wrong chain.
-        // rbitcoin has no -daemon; it stays our child and dies with us.
-        let mut argv: Vec<String> = network_argv(net, signet_block_time);
-        argv.extend([
-            "--datadir".into(),
-            data.to_string_lossy().into_owned(),
-            "--rpc-listen".into(),
-            format!("127.0.0.1:{RPC_PORT}"),
-            "--rpc-cookie-file".into(),
-            data.join("rpc.cookie").to_string_lossy().into_owned(),
-            "--sv2-tp-listen".into(),
-            SV2_TP_ADDR.into(),
-            "--sv2-tp-authority-sec-file".into(),
-            key_path.to_string_lossy().into_owned(),
-        ]);
-        // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
-        // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
-        // conf key is `connect` (repeatable outbound dial target).
-        if let Ok(peer) = std::env::var("GNOSTR_T5_ADDNODE") {
-            if !peer.trim().is_empty() {
-                argv.push(format!("--connect={peer}"));
-            }
-        }
-        if private_pool {
-            // Private protocol pool: the mempool admits ONLY transactions
-            // the tx bridge feeds in (the protocol channel); p2p tx relay
-            // is refused and local txs are not announced to peers.
-            argv.push("--mempool-local-only=1".into());
-        }
+        let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok();
+        let argv = rbitcoin_node_argv(
+            net,
+            &data,
+            signet_block_time,
+            private_pool,
+            addnode,
+        );
         let child = Command::new(&bin)
             .args(&argv)
             .stdout(logf.try_clone().expect("clone log fd"))
@@ -776,18 +835,13 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
                 argv.push(conf);
             }
         }
-        argv.extend([
-            format!("-chain={}", net.as_str()),
-            "-server=1".into(),
-            "-listen=0".into(),
-            format!("-datadir={}", data.display()),
-            format!("-rpcuser={RPC_USER}"),
-            format!("-rpcpassword={RPC_PASSWORD}"),
-            format!("-fallbackfee={FALLBACK_FEE}"),
-            format!("-port={WALLET_P2P_PORT}"),
-            format!("-rpcport={WALLET_RPC_PORT}"),
-            format!("-addnode=127.0.0.1:{}", net.p2p_port()),
-        ]);
+        argv.extend(core_node_argv(
+            net,
+            &data,
+            false,
+            WALLET_P2P_PORT,
+            WALLET_RPC_PORT,
+        ));
         let child = Command::new(&bin)
             .args(&argv)
             .stdout(logf.try_clone().expect("clone log fd"))
@@ -1257,18 +1311,13 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
                 qt_argv.push(conf);
             }
         }
-        qt_argv.extend([
-            format!("-chain={}", net.as_str()),
-            "-server=1".into(),
-            "-listen=1".into(),
-            format!("-datadir={qt_datadir}"),
-            format!("-rpcuser={RPC_USER}"),
-            format!("-rpcpassword={RPC_PASSWORD}"),
-            format!("-fallbackfee={FALLBACK_FEE}"),
-            format!("-port={QT_P2P_PORT}"),
-            format!("-rpcport={QT_RPC_PORT}"),
-            format!("-addnode=127.0.0.1:{}", net.p2p_port()),
-        ]);
+        qt_argv.extend(core_node_argv(
+            net,
+            Path::new(&qt_datadir),
+            true,
+            QT_P2P_PORT,
+            QT_RPC_PORT,
+        ));
         match qt_cmd
             .args(&qt_argv)
             .stdout(logf.try_clone().ok()?)
@@ -1698,6 +1747,42 @@ mod tests {
         // Other chains never carry signet flags.
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             assert_eq!(network_argv(net, 30), vec!["--network", net.as_str()]);
+        }
+    }
+
+    /// Zero-fee admission is the pool's whole-anchor story: the pool
+    /// MINES its anchors (zero-fee txs never relay, so only the
+    /// block-finder can include them), so every node it launches must
+    /// admit fee=0 — rbitcoin via --min-relay-tx-fee 0 (meets_min_
+    /// relay_fee_at with a 0 floor admits any non-negative fee), the
+    /// Core-shaped wallet/Qt nodes via -minrelaytxfee=0.
+    #[test]
+    fn zero_fee_admission_is_in_every_node_argv() {
+        let rb = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-signet"),
+            30,
+            false,
+            None,
+        );
+        let pos = rb
+            .windows(2)
+            .position(|w| w == ["--min-relay-tx-fee", "0"])
+            .expect("rbitcoin-node argv must carry --min-relay-tx-fee 0");
+        assert!(pos > 1, "fee policy follows the network selector");
+
+        for listen in [false, true] {
+            let core = core_node_argv(
+                ChainNet::Regtest,
+                Path::new("/tmp/pool-test-wallet"),
+                listen,
+                18646,
+                18643,
+            );
+            assert!(
+                core.iter().any(|a| a == "-minrelaytxfee=0"),
+                "core argv (listen={listen}) must admit zero fee"
+            );
         }
     }
 
