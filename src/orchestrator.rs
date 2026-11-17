@@ -623,9 +623,10 @@ pub fn run() {
     let _wallet_ok = chain::start_wallet_sidecar(net);
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
+        chain::start_tx_notes(args.tx_notes, &btc_node.chain);
     } else if args.tx_spam > 0.0 {
         eprintln!(
-            "note: --tx-spam is regtest-only; ignored on {}",
+            "note: --tx-spam/--tx-notes are regtest-only; ignored on {}",
             net.as_str()
         );
     }

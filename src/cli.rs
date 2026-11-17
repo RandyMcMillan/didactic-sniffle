@@ -100,6 +100,15 @@ pub struct Args {
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     pub tx_spam: f64,
 
+    /// (regtest) Alice/Bob/Charlie labeled flows every SECS seconds.
+    ///
+    /// Small cyclic sends between three demo wallets, every transaction
+    /// labeled "coinjoin Alice -> Bob · origin miner-N" via settxlabel
+    /// and a "from <name>" address label — so the GUI's transaction
+    /// list shows origins, not bare hashes. Testing aid; 0 = off.
+    #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
+    pub tx_notes: f64,
+
     /// Also launch a Bitcoin Qt node wired into this regtest network.
     #[arg(long, help_heading = "Gui")]
     pub gui: bool,

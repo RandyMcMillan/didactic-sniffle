@@ -983,6 +983,107 @@ pub fn start_tx_spam(secs: f64, chain: &str) {
 }
 
 // ---------------------------------------------------------------------------
+// --tx-notes labeled-flow demo (regtest only)
+// ---------------------------------------------------------------------------
+
+/// The demo wallets: Alice, Bob, Charlie send to each other in a cycle
+/// so the GUI's transaction list shows labeled flows — "coinjoin
+/// Alice -> Bob", origin miner attached — instead of bare hashes.
+pub const TX_NOTE_WALLETS: [&str; 3] = ["alice", "bob", "charlie"];
+
+/// The (from, to) pair the demo walks, one step per tick.
+fn note_flow(tick: u64) -> (&'static str, &'static str) {
+    const FLOWS: [(&str, &str); 6] = [
+        ("alice", "bob"),
+        ("alice", "charlie"),
+        ("bob", "alice"),
+        ("bob", "charlie"),
+        ("charlie", "alice"),
+        ("charlie", "bob"),
+    ];
+    FLOWS[(tick as usize) % FLOWS.len()]
+}
+
+/// The note every leg carries: the flow, the origin miner, the window
+/// bucket — one line that answers "where did this come from".
+fn note_text(from: &str, to: &str, origin: &str, tick: u64) -> String {
+    format!(
+        "coinjoin {from} -> {to} · origin {origin} · leg {}",
+        tick + 1
+    )
+}
+
+/// Small cyclic sends between Alice/Bob/Charlie, every transaction
+/// labeled on both sides: the receiving address is pre-labeled "from
+/// <name>" in the destination wallet (the GUI then renders the origin
+/// on the incoming transaction as it lands), and the sent transaction
+/// itself carries the full note via `settxlabel` (Core 25+). Regtest
+/// only; a testing aid for following flows in the GUI and
+/// listtransactions. Wallets are created (or loaded) and funded once
+/// from miner-hd.
+pub fn start_tx_notes(secs: f64, chain: &str) {
+    if secs <= 0.0 || chain != "regtest" {
+        return;
+    }
+    if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
+        eprintln!("note: --tx-notes needs the wallet sidecar — off");
+        return;
+    }
+    for w in TX_NOTE_WALLETS {
+        if wbtc(Some(w), &["getwalletinfo"]).is_none() {
+            let _ = wbtc(None, &["createwallet", w]);
+            let _ = wbtc(Some(w), &["loadwallet", w]);
+        }
+        let funded = wbtc(Some(w), &["getbalance"])
+            .and_then(|b| b.parse::<f64>().ok())
+            .map(|b| b > 0.5)
+            .unwrap_or(false);
+        if !funded {
+            let addr = wbtc(Some(w), &["getnewaddress"]);
+            if let Some(a) = addr {
+                let _ = wbtc(
+                    Some("miner-hd"),
+                    &["sendtoaddress", &a, "2.0", "", "", "true"],
+                );
+            }
+        }
+    }
+    println!(
+        "--tx-notes: Alice/Bob/Charlie labeled flows every {secs}s"
+    );
+    std::thread::spawn(move || {
+        let mut tick = 0u64;
+        loop {
+            let (from, to) = note_flow(tick);
+            let origin = format!("miner-{}", (tick % 5) + 1);
+            let note = note_text(from, to, &origin, tick);
+            let addr = wbtc(Some(to), &["getnewaddress"]);
+            if let Some(a) = &addr {
+                // Receiving side: label before the tx lands so the GUI
+                // shows the origin automatically (same pattern as
+                // tx-spam).
+                let _ = wbtc(
+                    Some(to),
+                    &["setlabel", a, &format!("from {from}")],
+                );
+            }
+            let sent = addr.and_then(|a| {
+                wbtc(
+                    Some(from),
+                    &["sendtoaddress", &a, "0.001", "", "", "true"],
+                )
+            });
+            if let Some(txid) = sent {
+                let _ = wbtc(Some(from), &["settxlabel", &txid, &note]);
+                println!("--tx-notes: {note} — {txid}");
+            }
+            tick += 1;
+            std::thread::sleep(Duration::from_secs_f64(secs));
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
 // --gui: Qt node for watching the miner-N reward wallets
 // ---------------------------------------------------------------------------
 
@@ -1739,5 +1840,23 @@ mod tests {
         let accts = accounts(&[("miner-1@a", "addr1"), ("miner-2@b", "addr2")]);
         let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
         assert!(rates.is_empty());
+    }
+
+    /// The tx-notes demo walks every (from, to) pair exactly once per
+    /// six ticks, and the note names the flow and the origin miner.
+    #[test]
+    fn tx_notes_cycle_covers_all_directed_pairs() {
+        let mut seen = std::collections::BTreeSet::new();
+        for tick in 0..6 {
+            let flow = super::note_flow(tick);
+            assert!(super::TX_NOTE_WALLETS.contains(&flow.0), "{flow:?}");
+            assert!(super::TX_NOTE_WALLETS.contains(&flow.1), "{flow:?}");
+            assert_ne!(flow.0, flow.1);
+            assert!(seen.insert(flow), "duplicate flow {flow:?}");
+        }
+        assert_eq!(seen.len(), 6, "all directed pairs in one cycle");
+        let note = super::note_text("alice", "bob", "miner-3", 41);
+        assert!(note.contains("alice -> bob"), "{note}");
+        assert!(note.contains("miner-3"), "{note}");
     }
 }
