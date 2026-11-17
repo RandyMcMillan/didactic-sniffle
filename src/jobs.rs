@@ -17,6 +17,7 @@ use std::thread::JoinHandle;
 pub mod audit;
 pub mod crypto;
 pub mod payout;
+pub mod submit;
 pub mod trail;
 pub mod wiring;
 

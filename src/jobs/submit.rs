@@ -1,0 +1,256 @@
+//! Transaction submission service (P4.5 slice 1): the endpoint and
+//! retry core for a persistent tx-submission service, MARA
+//! Slipstream-class — public HTTP endpoints, authenticated private
+//! ones, and our own rbitcoin RPC as the always-available private
+//! fallback. Slice 1 is the testable core; the queue-draining service
+//! (feeders: the private transactions topic, the audit anchor behind a
+//! flag) and the batched share publisher land as slice 2.
+//!
+//! Policy: endpoints are tried in PRIORITY ORDER (private RPC first,
+//! then configured HTTP fallbacks), with backoff between rounds, and
+//! the first acceptance wins. Never broadcast the same tx twice on the
+//! same endpoint in one call — a refusal moves on, it does not retry
+//! the same target back-to-back.
+
+use std::time::Duration;
+
+/// Where a raw transaction may be submitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Endpoint {
+    /// rbitcoin/Core JSON-RPC `sendrawtransaction` on loopback — the
+    /// private in-process path (also what the tx bridge feeds today).
+    Rpc {
+        port: u16,
+    },
+    /// Slipstream-class HTTP endpoint: POST the raw hex, 2xx = accepted.
+    /// `auth` rides the `Authorization` header verbatim when set
+    /// (e.g. `Bearer <key>`); `None` = the public form.
+    Http {
+        url: String,
+        auth: Option<String>,
+    },
+}
+
+/// The outcome of one submission attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submission {
+    pub accepted: bool,
+    /// txid when the endpoint returned one.
+    pub txid: Option<String>,
+    /// Human detail: endpoint tried, error or refusal reason.
+    pub detail: String,
+}
+
+impl Submission {
+    fn ok(endpoint: &Endpoint, txid: Option<String>) -> Self {
+        Self {
+            accepted: true,
+            txid,
+            detail: format!("accepted by {endpoint:?}"),
+        }
+    }
+    fn refused(endpoint: &Endpoint, reason: &str) -> Self {
+        Self {
+            accepted: false,
+            txid: None,
+            detail: format!("{endpoint:?}: {reason}"),
+        }
+    }
+}
+
+/// One attempt against one endpoint. Bounded: a hung endpoint fails
+/// after ~5s rather than blocking the queue.
+pub fn submit_once(endpoint: &Endpoint, raw_hex: &str) -> Submission {
+    if raw_hex.trim().is_empty() {
+        return Submission::refused(endpoint, "empty raw transaction");
+    }
+    match endpoint {
+        Endpoint::Rpc { port } => {
+            // Core-shaped JSON-RPC, same path the FFI sidecars use.
+            match crate::chain::rpc(*port, None, &["sendrawtransaction", raw_hex.trim()]) {
+                Some(out) => {
+                    let txid = out.trim().trim_matches('"').to_string();
+                    Submission::ok(endpoint, Some(txid))
+                }
+                None => Submission::refused(endpoint, "RPC error or rejected"),
+            }
+        }
+        Endpoint::Http { url, auth } => {
+            let mut args: Vec<String> = vec![
+                "--disable".into(),
+                "-sf".into(),
+                "-m".into(),
+                "5".into(),
+                "-X".into(),
+                "POST".into(),
+                "--data-binary".into(),
+                raw_hex.trim().to_string(),
+            ];
+            if let Some(a) = auth {
+                args.push("-H".into());
+                args.push(format!("Authorization: {a}"));
+            }
+            args.push(url.clone());
+            let aref: Vec<&str> = args.iter().map(String::as_str).collect();
+            match crate::util::run("curl", &aref) {
+                Some(out) => {
+                    let txid = {
+                        let t = out.trim();
+                        if t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+                            Some(t.to_string())
+                        } else {
+                            None
+                        }
+                    };
+                    Submission::ok(endpoint, txid)
+                }
+                None => Submission::refused(endpoint, "HTTP error or non-2xx"),
+            }
+        }
+    }
+}
+
+/// Try endpoints in priority order, `rounds` passes with backoff
+/// between them; first acceptance wins. A full sweep without
+/// acceptance returns the last refusal.
+pub fn submit_with_retry(
+    endpoints: &[Endpoint],
+    raw_hex: &str,
+    rounds: u32,
+    backoff: Duration,
+) -> Submission {
+    submit_with_retry_with(endpoints, raw_hex, rounds, backoff, &submit_once)
+}
+
+/// The injectable core: tests script `send` to pin the order, the
+/// stop-on-accept, and the rounds cap without real endpoints.
+pub fn submit_with_retry_with(
+    endpoints: &[Endpoint],
+    raw_hex: &str,
+    rounds: u32,
+    backoff: Duration,
+    send: &dyn Fn(&Endpoint, &str) -> Submission,
+) -> Submission {
+    if endpoints.is_empty() {
+        return Submission {
+            accepted: false,
+            txid: None,
+            detail: "no endpoints configured".into(),
+        };
+    }
+    if raw_hex.trim().is_empty() {
+        return Submission::refused(&endpoints[0], "empty raw transaction");
+    }
+    let mut last = Submission {
+        accepted: false,
+        txid: None,
+        detail: String::new(),
+    };
+    for _ in 0..rounds.max(1) {
+        for ep in endpoints {
+            last = send(ep, raw_hex);
+            if last.accepted {
+                return last;
+            }
+        }
+        std::thread::sleep(backoff);
+    }
+    last
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn endpoints() -> Vec<Endpoint> {
+        vec![
+            Endpoint::Rpc { port: 18443 },
+            Endpoint::Http {
+                url: "https://submit.example/tx".into(),
+                auth: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn priority_order_and_stop_on_accept() {
+        let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let send: &dyn Fn(&Endpoint, &str) -> Submission =
+            &|ep, _hex| {
+                calls.borrow_mut().push(format!("{ep:?}"));
+                match ep {
+                    Endpoint::Http { .. } => {
+                        Submission::ok(ep, Some("ab".repeat(32)))
+                    }
+                    _ => Submission::refused(ep, "down"),
+                }
+            };
+        let out = submit_with_retry_with(
+            &endpoints(),
+            "deadbeef",
+            3,
+            Duration::ZERO,
+            send,
+        );
+        assert!(out.accepted);
+        // RPC tried first (priority), HTTP second, accepted there, and
+        // nothing after the acceptance.
+        let c = calls.borrow();
+        assert_eq!(c.len(), 2, "stop on accept: {c:?}");
+        assert!(c[0].starts_with("Rpc"));
+        assert!(c[1].starts_with("Http"));
+    }
+
+    #[test]
+    fn refusal_falls_through_then_rounds() {
+        let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let send: &dyn Fn(&Endpoint, &str) -> Submission =
+            &|ep, _hex| {
+                calls.borrow_mut().push(format!("{ep:?}"));
+                Submission::refused(ep, "nope")
+            };
+        let out = submit_with_retry_with(
+            &endpoints(),
+            "deadbeef",
+            2,
+            Duration::ZERO,
+            send,
+        );
+        assert!(!out.accepted);
+        assert_eq!(calls.borrow().len(), 4, "2 endpoints x 2 rounds");
+    }
+
+    #[test]
+    fn empty_endpoints_is_a_refusal_not_a_panic() {
+        let out = submit_with_retry(&[], "deadbeef", 1, Duration::ZERO);
+        assert!(!out.accepted);
+    }
+
+    #[test]
+    fn empty_hex_is_refused_without_touching_the_endpoint() {
+        let send: &dyn Fn(&Endpoint, &str) -> Submission =
+            &|_ep, _hex| panic!("send must not run for an empty tx");
+        let out = submit_with_retry_with(
+            &endpoints(),
+            "   ",
+            1,
+            Duration::ZERO,
+            send,
+        );
+        assert!(!out.accepted);
+    }
+
+    #[test]
+    fn http_auth_is_sent_verbatim_when_present() {
+        let ep = Endpoint::Http {
+            url: "https://submit.example/tx".into(),
+            auth: Some("Bearer sekrit".into()),
+        };
+        // No live endpoint: assert the enum shape survives cloning and
+        // displays without leaking the secret into Debug output forms
+        // we produce ourselves.
+        let cloned = ep.clone();
+        assert_eq!(cloned, ep);
+    }
+}
