@@ -46,6 +46,14 @@ pub struct TrailConfig {
 pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let jsonl = cfg.home.join("payout-audit.jsonl");
+        // GNOSTR_ANCHOR_SUBMIT=1 opts into the on-chain form: the pool
+        // MINES its anchors as zero-fee transactions (a miner's
+        // privilege — zero-fee txs do not relay, so only the
+        // block-finder ever includes them). One anchor per found
+        // block: submit only when the tip moved since the last one.
+        let submit_enabled =
+            std::env::var("GNOSTR_ANCHOR_SUBMIT").as_deref() == Ok("1");
+        let mut last_submitted_tip: Option<String> = None;
         loop {
             std::thread::sleep(Duration::from_secs(10));
             let Some(run) = collect_run(&cfg) else {
@@ -53,42 +61,164 @@ pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
             };
             // De-dupe: the JSONL's last commitment decides. Same
             // commitment -> same window+state already recorded.
-            if last_commitment(&jsonl).as_deref() == Some(run.commitment_hex.as_str())
-            {
-                continue;
-            }
-            for leg in &run.output.set.legs {
+            let fresh = last_commitment(&jsonl).as_deref()
+                != Some(run.commitment_hex.as_str());
+            if fresh {
+                for leg in &run.output.set.legs {
+                    crate::pubsub::publish(
+                        cfg.api,
+                        &cfg.control_topic,
+                        &leg_json(leg),
+                    );
+                }
                 crate::pubsub::publish(
                     cfg.api,
                     &cfg.control_topic,
-                    &leg_json(leg),
+                    &run.output.record,
                 );
             }
-            crate::pubsub::publish(
-                cfg.api,
-                &cfg.control_topic,
-                &run.output.record,
-            );
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&jsonl)
-            {
-                use std::io::Write;
-                let _ = f.write_all(run.output.record.as_bytes());
-                let _ = f.write_all(b"\n");
-                println!(
-                    "audit trail: window {} anchored (commitment {})",
-                    run.output.anchor.window, run.commitment_hex,
-                );
+            let submitted = submit_enabled
+                && fresh
+                && should_submit_tip(&last_submitted_tip, &run.tip);
+            if submitted {
+                match submit_anchor(&run) {
+                    Ok(detail) => {
+                        last_submitted_tip = Some(run.tip.clone());
+                        println!("audit trail: anchor submitted — {detail}");
+                    }
+                    Err(e) => {
+                        eprintln!("audit trail: anchor submit failed: {e}")
+                    }
+                }
+            }
+            if fresh {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&jsonl)
+                {
+                    use std::io::Write;
+                    let _ = f.write_all(run.output.record.as_bytes());
+                    let _ = f.write_all(b"\n");
+                    println!(
+                        "audit trail: window {} anchored (commitment {})",
+                        run.output.anchor.window, run.commitment_hex,
+                    );
+                }
             }
         }
     })
 }
 
+/// The per-found-block throttle: submit only when the tip advanced
+/// past the last submitted anchor.
+fn should_submit_tip(last: &Option<String>, tip: &str) -> bool {
+    last.as_deref() != Some(tip)
+}
+
+/// Build and submit the zero-fee anchor transaction. The anchor output
+/// is the watcher's OP_RETURN script (76 bytes, inside the 80-byte
+/// envelope); the input comes from the demo wallet on whichever node
+/// answers (Qt first, sidecar fallback — both track this chain), the
+/// change returns to the same wallet, and the fee is ZERO — inclusion
+/// is the pool's own mining privilege, not a purchase.
+fn submit_anchor(run: &CollectedRun) -> Result<String, String> {
+    let script_hex = super::audit::anchor_script(&run.output.anchor)
+        .map(|s| {
+            s.as_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        })?;
+    let input = select_utxo()?;
+    let change_addr = wallet_rpc(&["getnewaddress"])
+        .ok_or("no wallet node answered getnewaddress")?;
+    let raw = wallet_rpc(&[
+        "createrawtransaction",
+        &format!(
+            "[{{\"txid\":\"{}\",\"vout\":{}}}]",
+            input.0, input.1
+        ),
+        &format!(
+            "{{\"data\":\"{script_hex}\",\"{change_addr}\":{}}}",
+            input.2
+        ),
+    ])
+    .and_then(|r| {
+        // Normalize to the hex string (some builds return JSON).
+        let t = r.trim().trim_matches('"');
+        if t.len() % 2 == 0
+            && t.chars().all(|c| c.is_ascii_hexdigit())
+            && t.len() >= 20
+        {
+            Some(t.to_string())
+        } else {
+            None
+        }
+    })
+    .ok_or("createrawtransaction failed")?;
+    let signed = wallet_rpc(&["signrawtransactionwithwallet", &raw])
+        .and_then(|r| {
+            serde_json::from_str::<serde_json::Value>(&r).ok()
+        })
+        .and_then(|v| v["hex"].as_str().map(String::from))
+        .ok_or("signrawtransactionwithwallet failed")?;
+    let out = super::submit::submit_with_retry(
+        &[super::submit::Endpoint::Rpc {
+            port: crate::chain::RPC_PORT,
+        }],
+        &signed,
+        2,
+        Duration::from_secs(3),
+    );
+    if out.accepted {
+        Ok(out.detail)
+    } else {
+        Err(out.detail)
+    }
+}
+
+/// A confirmed wallet UTXO big enough to matter, from whichever demo
+/// wallet node answers: (txid, vout, amount_sats).
+fn select_utxo() -> Result<(String, u32, u64), String> {
+    let text = wallet_rpc(&["listunspent", "1"])
+        .ok_or("no wallet node answered listunspent")?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("listunspent: {e}"))?;
+    v.as_array()
+        .and_then(|arr| {
+            arr.iter()
+                .filter_map(|u| {
+                    Some((
+                        u["txid"].as_str()?.to_string(),
+                        u["vout"].as_u64()? as u32,
+                        (u["amount"].as_f64()? * 1e8).round() as u64,
+                    ))
+                })
+                .filter(|(_, _, sats)| *sats >= 1_000)
+                .max_by_key(|(_, _, sats)| *sats)
+        })
+        .ok_or_else(|| "no spendable utxo in the demo wallets".into())
+}
+
+/// RPC against the demo wallet nodes: Qt GUI node first (it holds the
+/// miner reward accounts), wallet sidecar fallback. Same chain, same
+/// credentials — the demo's pleb/pleb cookie pair on fixed ports.
+fn wallet_rpc(args: &[&str]) -> Option<String> {
+    const QT: u16 = 18543;
+    const SIDECAR: u16 = 18643;
+    for port in [QT, SIDECAR] {
+        if let Some(out) = crate::chain::rpc(port, None, args) {
+            return Some(out);
+        }
+    }
+    None
+}
+
 struct CollectedRun {
     output: super::trail::AuditOutput,
     commitment_hex: String,
+    tip: String,
 }
 
 /// Gather one auditable run from the current files; None when the
@@ -127,6 +257,7 @@ fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
     Some(CollectedRun {
         output,
         commitment_hex,
+        tip: input.tip,
     })
 }
 
@@ -270,5 +401,17 @@ mod tests {
         assert_eq!(d[31], 0xab);
         assert!(decode32("abcd").is_none());
         assert!(decode32(&"zz".repeat(32)).is_none());
+    }
+
+    /// The per-found-block throttle: submit on a new tip, never twice
+    /// for the same one.
+    #[test]
+    fn anchor_submit_throttles_to_new_tips() {
+        let tip = "ab".repeat(32);
+        assert!(should_submit_tip(&None, &tip));
+        let last = Some(tip.clone());
+        assert!(!should_submit_tip(&last, &tip));
+        let next = "cd".repeat(32);
+        assert!(should_submit_tip(&last, &next));
     }
 }
