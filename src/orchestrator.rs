@@ -381,60 +381,65 @@ pub fn start_mining_stack(
         "coinbase: pool-verified split; mining holds until the quorum is verified"
     );
     let first_pool_api = nodes.first().map(|n| n.api);
-    let mut pool = pool_server::start_pool_server(
-        None,
-        first_pool_api,
-        &topics.shares,
-        &paths::ipfs_home(),
-        paths::debug_quorum(),
-    )
-    .expect("gnostr-pool-server failed to start");
-    // Watchdog: a pool-server death after a successful start otherwise
-    // goes unnoticed — the coordinator parks forever, the cpu miners hit
-    // connection-refused on 3333 and exit, and the quorum never verifies.
-    // Surface the exit loudly (status + a pointer to the log) so the next
-    // kill leaves evidence instead of a silent stall.
-    let pool_pid = pool.id();
-    std::thread::spawn(move || {
-        let status = pool.wait();
-        eprintln!(
-            "gnostr-pool-server EXITED after startup ({status:?}) — \
-             mining is down; check pool_server.log and restart the \
-             coordinator"
-        );
-    });
-    // Listener watchdog: the process can ALSO survive while its sv2
-    // listener goes dark (observed twice tonight: alive process, dead
-    // accept socket, nothing in the log), which parks the stack at
-    // "quorum unverified" forever — the death watchdog never fires
-    // because the process lives. Probe the sv2 port; if it stays dark
-    // across two checks, SIGTERM the pool server so the death watchdog
-    // reports it loudly and the operator restarts. An in-process
-    // listener restart inside pleblottery is the follow-up; this keeps
-    // the failure loud in the meantime.
-    std::thread::spawn(move || {
-        let mut dark = 0u8;
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-            if crate::util::port_in_use(pool_server::SV2_LISTEN_PORT) {
-                dark = 0;
-                continue;
-            }
-            dark += 1;
-            if dark >= 2 {
-                eprintln!(
-                    "pool server sv2 listener on {} lost (process alive) \
-                     — killing the pool server to trigger the watchdog; \
-                     RESTART the coordinator",
-                    pool_server::SV2_LISTEN_PORT,
-                );
-                unsafe {
-                    libc::kill(pool_pid as i32, libc::SIGTERM);
+    // Pool-server SUPERVISOR: the stratum listener dies silently inside
+    // the vendored crates (upstream issue — the accept loop is not in
+    // this tree), and the process can also survive with its sv2 port
+    // dark. One loop owns the whole lifecycle: spawn, probe the port,
+    // notice death, RESPAWN — mining resumes within a minute instead of
+    // parking until an operator restart. Every transition is loud.
+    {
+        let shares_topic = topics.shares.clone();
+        let ipfs_home = paths::ipfs_home();
+        let debug_quorum = paths::debug_quorum();
+        std::thread::spawn(move || loop {
+            let mut pool = match pool_server::start_pool_server(
+                None,
+                first_pool_api,
+                &shares_topic,
+                &ipfs_home,
+                debug_quorum,
+            ) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!(
+                        "pool server spawn failed ({e}); retrying in 30s"
+                    );
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    continue;
                 }
-                break;
+            };
+            let pid = pool.id();
+            let mut dark = 0u8;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(30));
+                if crate::util::port_in_use(pool_server::SV2_LISTEN_PORT) {
+                    dark = 0;
+                } else {
+                    dark += 1;
+                    if dark >= 2 {
+                        eprintln!(
+                            "pool server sv2 listener on {} lost (process \
+                             alive) — SIGTERM and respawn",
+                            pool_server::SV2_LISTEN_PORT,
+                        );
+                        unsafe {
+                            libc::kill(pid as i32, libc::SIGTERM);
+                        }
+                        break;
+                    }
+                }
+                if let Ok(Some(status)) = pool.try_wait() {
+                    eprintln!(
+                        "gnostr-pool-server exited ({status:?}) — \
+                         respawning in 5s; see pool_server.log"
+                    );
+                    break;
+                }
             }
-        }
-    });
+            let _ = pool.wait();
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        });
+    }
     pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
     // The audit trail (jobs pipeline, P4): each new verified split
