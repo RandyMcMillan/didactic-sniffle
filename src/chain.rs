@@ -889,7 +889,104 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
         None,
         &["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"],
     );
+    if net == ChainNet::Signet {
+        // The p2p path stalls on this network (see start_signet_block_
+        // bridge); carry blocks over RPC instead.
+        start_signet_block_bridge();
+    }
     ensure_hd_wallet()
+}
+
+/// Heights to fetch from the chain node so the sidecar reaches the
+/// pool tip: everything above the sidecar's current height. None when
+/// caught up (or the pool has no blocks yet). Pure for testing.
+fn bridge_target(
+    local_tip: u64,
+    pool_tip: u64,
+) -> Option<std::ops::RangeInclusive<u64>> {
+    if pool_tip == 0 || local_tip >= pool_tip {
+        None
+    } else {
+        Some(local_tip + 1..=pool_tip)
+    }
+}
+
+/// Signet-only block bridge (TEST_MATRIX known gaps): rbitcoin serves
+/// the private signet, but its inbound version handshake stalls
+/// against Core on this network — regtest syncs fine (transport v2,
+/// version 70016 observed), so it is signet-specific — and the
+/// wallet/Qt sidecars never receive a single block. Bridge the pool's
+/// blocks over RPC: poll the chain node for new tips and submitblock
+/// each to the sidecar, then rescan the demo wallets once so the
+/// descriptors the import already activated pick up the coinbases
+/// they missed. Idempotent across restarts: submitblock answers
+/// "duplicate" for known blocks, and the rescan is range-bounded to
+/// the bridged chain.
+fn start_signet_block_bridge() {
+    std::thread::spawn(|| {
+        let mut rescanned = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let local: u64 = match wbtc(None, &["getblockcount"])
+                .and_then(|s| s.trim().parse().ok())
+            {
+                Some(h) => h,
+                None => continue, // sidecar still booting (or gone)
+            };
+            let pool_tip: u64 = match btc(&["getblockcount"])
+                .and_then(|s| s.trim().parse().ok())
+            {
+                Some(h) => h,
+                None => continue, // chain node not answering
+            };
+            if let Some(range) = bridge_target(local, pool_tip) {
+                let first = *range.start();
+                let last = *range.end();
+                for h in range {
+                    let hash = match btc(&["getblockhash", &h.to_string()]) {
+                        Some(hash) => hash.trim().to_string(),
+                        None => break,
+                    };
+                    let hex = match btc(&["getblock", &hash, "0"]) {
+                        Some(hex) => hex.trim().to_string(),
+                        None => break,
+                    };
+                    // null = accepted, "duplicate" = already known; both
+                    // fine. A rejection string lands in the return and
+                    // the next tick simply retries the same height.
+                    let _ = rpc(WALLET_RPC_PORT, None, &["submitblock", &hex]);
+                }
+                println!(
+                    "signet bridge: carried blocks {first}..={last} to the sidecar"
+                );
+            }
+            if !rescanned && pool_tip > 0 && local >= pool_tip {
+                // Caught up: make every loaded demo wallet rescan the
+                // now-complete chain so the coinbases become spendable.
+                let wallets: Vec<String> = wbtc(None, &["listwallets"])
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .and_then(|v: serde_json::Value| {
+                        v["result"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|w| w.as_str().map(String::from))
+                                    .collect()
+                            })
+                    })
+                    .unwrap_or_default();
+                for w in wallets {
+                    let _ = rpc(
+                        WALLET_RPC_PORT,
+                        Some(&w),
+                        &["rescanblockchain", "0"],
+                    );
+                }
+                println!("signet bridge: wallets rescanned over the bridged chain");
+                rescanned = true;
+            }
+        }
+    });
 }
 
 /// Create/load `miner-hd` and make sure it owns the demo payout key:
@@ -1813,6 +1910,20 @@ mod tests {
                 "-addnode would also sync the public signet (more work)"
             );
         }
+    }
+
+    /// The signet bridge carries exactly the blocks the sidecar is
+    /// missing: everything above its tip, nothing when caught up.
+    #[test]
+    fn bridge_target_carries_only_the_missing_blocks() {
+        assert_eq!(bridge_target(0, 0), None, "pool has no blocks yet");
+        assert_eq!(bridge_target(5, 5), None, "caught up");
+        assert_eq!(bridge_target(9, 5), None, "sidecar ahead: nothing to do");
+        let r = bridge_target(0, 3).expect("genesis-only sidecar, pool at 3");
+        assert_eq!((*r.start(), *r.end()), (1, 3));
+        assert_eq!(r.count(), 3);
+        let r = bridge_target(100, 103).expect("three new blocks");
+        assert_eq!(r.count(), 3, "no refetch of known blocks");
     }
 
     /// Custom-signet stores are namespaced by challenge fingerprint —
