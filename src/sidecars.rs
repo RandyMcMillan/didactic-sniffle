@@ -343,8 +343,6 @@ pub fn start_time_sync(
             &home.join(format!("{}.clock", node.name)).to_string_lossy(),
             "--control-topic",
             &topics.control,
-            "--hashrate-topic",
-            &topics.hashrate,
         ])
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
