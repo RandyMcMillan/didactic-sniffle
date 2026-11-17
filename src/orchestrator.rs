@@ -519,9 +519,12 @@ pub fn run() {
     log::debug!("build: {BUILD_ID}");
     // Per-network default datadir: ./data/<chain> (./data/regtest,
     // ./data/testnet5, …) so networks never share a store or fight over
-    // the RPC port's chain identity. --datadir overrides.
+    // the RPC port's chain identity. Custom signet namespaces a level
+    // deeper, by challenge fingerprint — the same per-challenge isolation
+    // Bitcoin Core uses, so two custom signets never share a store.
+    // --datadir overrides.
     let datadir = if args.datadir == std::path::PathBuf::from("./data") {
-        std::path::PathBuf::from(format!("./data/{}", args.net().as_str()))
+        std::path::PathBuf::from(format!("./data/{}", chain::chain_subdir(args.net())))
     } else {
         args.datadir.clone()
     };

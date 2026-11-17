@@ -138,6 +138,64 @@ fn network_argv(net: ChainNet, signet_block_time: u16) -> Vec<String> {
     v
 }
 
+/// The default data subdirectory for a network: the chain name, except
+/// custom signet which namespaces one level deeper by challenge
+/// fingerprint — the same per-challenge isolation Bitcoin Core uses for
+/// `-signetchallenge` data dirs, so two custom signets never share a
+/// store even if both are "signet".
+pub fn chain_subdir(net: ChainNet) -> String {
+    match net {
+        ChainNet::Regtest => "regtest".into(),
+        ChainNet::Testnet5 => "testnet5".into(),
+        ChainNet::Signet => {
+            format!("signet/{}", signet_challenge_fingerprint())
+        }
+    }
+}
+
+/// Full SHA-256 of the signet challenge script bytes, hex-encoded —
+/// the fingerprint a custom-signet datadir is namespaced by. Distinct
+/// challenges (OP_TRUE test signet, a real multisig signet, …) get
+/// distinct stores; same challenge, same store, on every machine.
+pub fn signet_challenge_fingerprint() -> String {
+    let bytes = hex_decode(SIGNET_CHALLENGE_OP_TRUE)
+        .expect("SIGNET_CHALLENGE_OP_TRUE is valid hex");
+    fingerprint(&bytes)
+}
+
+/// Hex of the SHA-256 of `data` — the fingerprint form used for
+/// challenge-keyed directories. Full digest, never truncated.
+pub fn fingerprint(data: &[u8]) -> String {
+    let digest = crate::jobs::crypto::sha256(data);
+    let mut s = String::with_capacity(64);
+    for b in digest {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
+/// Minimal even-length hex decoder (the challenge is 1+ bytes; no
+/// external hex dep for one call site).
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let bytes = hex.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks(2) {
+        out.push((val(pair[0])? << 4) | val(pair[1])?);
+    }
+    Some(out)
+}
+
 /// BIP39 test-vector HD account key at m/44'/1'/0' — the demo wallet that
 /// owns the regtest bootstrap coinbases. Same key material as
 /// examples/fill_mempool.rs and pleblottery; never real funds. NOTE:
@@ -551,7 +609,7 @@ pub fn ensure_chain_node(
              its rbitcoin-node), or give this run its own store with \
              --datadir ./data/{}.",
             net.as_str(),
-            net.as_str(),
+            chain_subdir(net),
         );
         std::process::exit(1);
     }
@@ -1513,6 +1571,40 @@ mod tests {
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             assert_eq!(network_argv(net, 30), vec!["--network", net.as_str()]);
         }
+    }
+
+    /// Custom-signet stores are namespaced by challenge fingerprint —
+    /// the Bitcoin Core rule for -signetchallenge data dirs — so two
+    /// custom signets never share a store. The fingerprint is the full
+    /// SHA-256 of the challenge script bytes, hex.
+    #[test]
+    fn signet_datadir_is_namespaced_by_challenge_fingerprint() {
+        assert_eq!(chain_subdir(ChainNet::Regtest), "regtest");
+        assert_eq!(chain_subdir(ChainNet::Testnet5), "testnet5");
+
+        let fp = signet_challenge_fingerprint();
+        assert_eq!(fp.len(), 64, "full sha256 hex, never truncated");
+        assert_eq!(
+            chain_subdir(ChainNet::Signet),
+            format!("signet/{fp}")
+        );
+
+        // The fingerprint is the sha256 of the RAW challenge bytes:
+        // OP_TRUE (0x51). Distinct challenges must give distinct dirs.
+        assert_eq!(fp, fingerprint(&[0x51]));
+        let other = fingerprint(b"OP_TRUE OP_RETURN <deadbeef>");
+        assert_ne!(fp, other);
+        let subdir = chain_subdir(ChainNet::Signet);
+        let (head, _) = subdir.split_once('/').expect("signet/<fp> shape");
+        assert_eq!(head, "signet");
+    }
+
+    #[test]
+    fn hex_decode_roundtrips() {
+        assert_eq!(hex_decode("51"), Some(vec![0x51]));
+        assert_eq!(hex_decode("deadBEEF"), Some(vec![0xde, 0xad, 0xbe, 0xef]));
+        assert_eq!(hex_decode("5"), None);
+        assert_eq!(hex_decode("zz"), None);
     }
 
     /// A pool scores file: miner ident -> {hashrate, ts}.
