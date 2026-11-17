@@ -243,6 +243,8 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
             ),
             "--data-binary",
             &body,
+            "-H",
+            "content-type: application/json",
             &format!("http://127.0.0.1:{port}{path}"),
         ]);
         if out.is_some() {
