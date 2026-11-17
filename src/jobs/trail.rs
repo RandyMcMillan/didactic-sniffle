@@ -10,6 +10,7 @@ use bitcoin::script::ScriptBuf;
 
 use super::audit::{anchor_commitment, anchor_record, Anchor};
 use super::crypto::{sha256, JobKey};
+use super::entity::{entities_root, group_legs, EntityRecord};
 use super::payout::{build_payout_set, PayoutLeg, PayoutSet};
 
 /// Everything the caller knows about one verified window.
@@ -33,13 +34,18 @@ pub struct AuditInput {
 /// The full artifact set for one window.
 pub struct AuditOutput {
     pub set: PayoutSet,
+    /// Per-entity self-audit records (E3): one per miner, legs grouped
+    /// and canonically ordered. The commitment carries their root.
+    pub entities: Vec<EntityRecord>,
     pub anchor: Anchor,
     pub record: String,
     pub commitment: [u8; 32],
 }
 
 /// Build every artifact for one verified split. Deterministic: same
-/// input -> same bytes, on both machines.
+/// input -> same bytes, on both machines. Entities group by miner name;
+/// a caller wanting SV2 cohort grouping re-groups the returned legs
+/// itself (entity::group_legs takes the grouping as a parameter).
 pub fn run_audit_once(
     input: &AuditInput,
     key_for: &dyn Fn(&str) -> JobKey,
@@ -54,15 +60,18 @@ pub fn run_audit_once(
     accounts.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
     let set = build_payout_set(&accounts, key_for, prevout_script)?;
+    let entities = group_legs(&set.legs, input.window, &|leg| leg.miner.clone());
     let anchor = Anchor {
         window: input.window,
         scores_digest: sha256(input.scores_material.as_bytes()),
         split_digest: canonical_split_digest(&accounts),
+        entities_digest: entities_root(&entities),
     };
     Ok(AuditOutput {
         record: anchor_record(&anchor, &input.chain, &input.tip),
         commitment: anchor_commitment(&anchor, &input.chain, &input.tip),
         set,
+        entities,
         anchor,
     })
 }
@@ -83,15 +92,19 @@ fn canonical_split_digest(accounts: &[(String, String, u64)]) -> [u8; 32] {
 }
 
 /// One leg as gossip JSON (fixed key order — the same bytes every time).
+/// `sighash_all` is included: it is the whole-set digest both
+/// coordinators must agree on, and entity records round-trip through
+/// this form (entity::open_record parses it back).
 pub fn leg_json(leg: &PayoutLeg) -> String {
     format!(
         "{{\"type\":\"payout\",\"miner\":\"{}\",\"address\":\"{}\",\
-         \"amount_sats\":{},\"pubkey\":\"{}\",\"sighash_single\":\"{}\",\
-         \"signature\":\"{}\"}}",
+         \"amount_sats\":{},\"pubkey\":\"{}\",\"sighash_all\":\"{}\",\
+         \"sighash_single\":\"{}\",\"signature\":\"{}\"}}",
         leg.miner,
         leg.address,
         leg.amount_sats,
         leg.pubkey,
+        leg.sighash_all,
         leg.sighash_single,
         leg.signature_single,
     )
@@ -141,6 +154,7 @@ mod tests {
         assert_eq!(a.record, b.record);
         assert_eq!(a.commitment, b.commitment);
         assert_eq!(a.set, b.set);
+        assert_eq!(a.entities, b.entities, "per-entity records are deterministic");
     }
 
     #[test]

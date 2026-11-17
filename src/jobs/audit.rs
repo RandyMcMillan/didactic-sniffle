@@ -17,18 +17,24 @@ use super::MAX_OP_RETURN_PAYLOAD;
 
 /// One anchor's digests. `scores_digest` commits to the pools' attested
 /// scores for the window; `split_digest` to the coinbase outputs the
-/// consensus split produced from them.
+/// consensus split produced from them; `entities_digest` to the sorted
+/// per-entity self-audit record hashes (E3 — the aggregation references
+/// hashes, never payloads).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Anchor {
     pub window: u64,
     pub scores_digest: [u8; 32],
     pub split_digest: [u8; 32],
+    pub entities_digest: [u8; 32],
 }
 
 /// The on-chain form: OP_RETURN <window:8 BE> <scores:32> <split:32> —
 /// 76 bytes total (single-byte direct-push opcodes), comfortably inside
 /// Core's 80-byte OP_RETURN standardness envelope. The gate is enforced
-/// anyway so a future field change fails loud.
+/// anyway so a future field change fails loud. `entities_digest`
+/// deliberately stays OFF the chain: the entity root rides in the
+/// record and the cross-machine commitment, and the script must not
+/// grow a fourth push past the envelope.
 pub fn anchor_script(anchor: &Anchor) -> Result<ScriptBuf, String> {
     let win = anchor.window.to_be_bytes();
     let win_pb: &PushBytes = win
@@ -71,10 +77,12 @@ pub fn anchor_record(
 ) -> String {
     format!(
         "{{\"chain\":\"{chain}\",\"window\":{},\"scores_digest\":\"{}\",\
-         \"split_digest\":\"{}\",\"tip\":\"{tip}\",\"anchor\":\"{}\"}}",
+         \"split_digest\":\"{}\",\"entities_digest\":\"{}\",\
+         \"tip\":\"{tip}\",\"anchor\":\"{}\"}}",
         anchor.window,
         hex(&anchor.scores_digest),
         hex(&anchor.split_digest),
+        hex(&anchor.entities_digest),
         hex(&anchor_script(anchor).map(|s| s.into_bytes()).unwrap_or_default()),
     )
 }
@@ -82,14 +90,18 @@ pub fn anchor_record(
 /// The digest a coordinator commits to when cross-checking anchors
 /// across the mesh: SHA-256 over the canonical record WITHOUT the
 /// anchor script field (both sides derive the script from the same
-/// state; committing to it would be circular).
+/// state; committing to it would be circular). Covers the entity root:
+/// two coordinators must agree on every per-entity record hash, not
+/// just the pooled scores/split.
 pub fn anchor_commitment(anchor: &Anchor, chain: &str, tip: &str) -> [u8; 32] {
     let canonical = format!(
         "{{\"chain\":\"{chain}\",\"window\":{},\"scores_digest\":\"{}\",\
-         \"split_digest\":\"{}\",\"tip\":\"{tip}\"}}",
+         \"split_digest\":\"{}\",\"entities_digest\":\"{}\",\
+         \"tip\":\"{tip}\"}}",
         anchor.window,
         hex(&anchor.scores_digest),
         hex(&anchor.split_digest),
+        hex(&anchor.entities_digest),
     );
     sha256(canonical.as_bytes())
 }
@@ -107,6 +119,7 @@ mod tests {
             window: 42,
             scores_digest: sha256(b"window-42 scores"),
             split_digest: sha256(b"window-42 split"),
+            entities_digest: sha256(b"window-42 entities"),
         }
     }
 
@@ -150,6 +163,14 @@ mod tests {
             c1,
             anchor_commitment(&f, "testnet5", "aa".repeat(32).as_str()),
             "chain change must change the commitment"
+        );
+
+        let mut other_entities = f;
+        other_entities.entities_digest = sha256(b"a different entity set");
+        assert_ne!(
+            c1,
+            anchor_commitment(&other_entities, "signet", "aa".repeat(32).as_str()),
+            "the per-entity root is part of the commitment (E3)"
         );
     }
 

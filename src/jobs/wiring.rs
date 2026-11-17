@@ -565,6 +565,7 @@ fn last_commitment(jsonl: &Path) -> Option<String> {
         window: v["window"].as_u64()?,
         scores_digest: decode32(v["scores_digest"].as_str()?)?,
         split_digest: decode32(v["split_digest"].as_str()?)?,
+        entities_digest: decode32(v["entities_digest"].as_str()?)?,
     };
     let c = super::audit::anchor_commitment(
         &anchor,
@@ -585,6 +586,7 @@ fn last_anchor(jsonl: &Path) -> Option<super::audit::Anchor> {
         window: v["window"].as_u64()?,
         scores_digest: decode32(v["scores_digest"].as_str()?)?,
         split_digest: decode32(v["split_digest"].as_str()?)?,
+        entities_digest: decode32(v["entities_digest"].as_str()?)?,
     })
 }
 
@@ -675,6 +677,7 @@ mod tests {
             window: 42,
             scores_digest: super::super::crypto::sha256(b"scores"),
             split_digest: super::super::crypto::sha256(b"split"),
+            entities_digest: super::super::crypto::sha256(b"entities"),
         };
         let record = super::super::audit::anchor_record(
             &anchor,
