@@ -72,8 +72,15 @@ pub fn build_payout_set(
     let mut legs = Vec::with_capacity(n);
     for (i, (miner, addr, sats)) in accounts.iter().enumerate() {
         let key = key_for(miner);
-        let all = payout_sighash(i, n, &prevout_script, &outputs, SighashFlag::All);
-        let single = payout_sighash(i, n, &prevout_script, &outputs, SighashFlag::Single);
+        let all =
+            payout_sighash(i, n, &prevout_script, &outputs, SighashFlag::All);
+        let single = payout_sighash(
+            i,
+            n,
+            &prevout_script,
+            &outputs,
+            SighashFlag::Single,
+        );
         let sig = key.sign_der(&single);
         legs.push(PayoutLeg {
             miner: miner.clone(),
@@ -85,7 +92,10 @@ pub fn build_payout_set(
             signature_single: hex(&sig),
         });
     }
-    Ok(PayoutSet { prevout_script, legs })
+    Ok(PayoutSet {
+        prevout_script,
+        legs,
+    })
 }
 
 /// Parse a demo (test-network) address to its locking script. Tries
@@ -150,31 +160,54 @@ mod tests {
         // All digest is its own (input i's copy of the whole-set
         // commitment) — they must differ per leg and agree across
         // builds for the same leg (covered by a == b above).
-        assert!(a.legs.windows(2).all(|w| w[0].sighash_all != w[1].sighash_all));
+        assert!(a
+            .legs
+            .windows(2)
+            .all(|w| w[0].sighash_all != w[1].sighash_all));
     }
 
     #[test]
     fn each_single_sighash_differs_per_leg_and_verifies() {
         let accounts = fixture_accounts();
-        let set = build_payout_set(&accounts, &key_for, script("pool-input")).unwrap();
+        let set = build_payout_set(&accounts, &key_for, script("pool-input"))
+            .unwrap();
         assert_ne!(set.legs[0].sighash_single, set.legs[1].sighash_single);
         for (i, leg) in set.legs.iter().enumerate() {
             let mut digest = [0u8; 32];
             let bytes: Vec<u8> = (0..32)
-                .map(|j| u8::from_str_radix(&leg.sighash_single[2 * j..2 * j + 2], 16).unwrap())
+                .map(|j| {
+                    u8::from_str_radix(
+                        &leg.sighash_single[2 * j..2 * j + 2],
+                        16,
+                    )
+                    .unwrap()
+                })
                 .collect();
             digest.copy_from_slice(&bytes);
             let key = key_for(&leg.miner);
             let der: Vec<u8> = (0..leg.signature_single.len() / 2)
-                .map(|j| u8::from_str_radix(&leg.signature_single[2 * j..2 * j + 2], 16).unwrap())
+                .map(|j| {
+                    u8::from_str_radix(
+                        &leg.signature_single[2 * j..2 * j + 2],
+                        16,
+                    )
+                    .unwrap()
+                })
                 .collect();
-            assert!(key.verify_der(&digest, &der), "leg {i} signature must verify");
+            assert!(
+                key.verify_der(&digest, &der),
+                "leg {i} signature must verify"
+            );
         }
     }
 
     #[test]
     fn rejects_zero_amount_and_mainnet_address() {
-        let bad = vec![("miner-1".into(), "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77".into(), 0)];
+        let bad = vec![(
+            "miner-1".into(),
+            "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77".into(),
+            0,
+        )];
         assert!(build_payout_set(&bad, &key_for, script("x")).is_err());
 
         let mainnet = vec![(
@@ -190,10 +223,14 @@ mod tests {
     #[test]
     fn payout_set_visual_proof() {
         let accounts = fixture_accounts();
-        let set = build_payout_set(&accounts, &key_for, script("pool-input")).unwrap();
+        let set = build_payout_set(&accounts, &key_for, script("pool-input"))
+            .unwrap();
         println!("\n=== payout set: {} legs ===", set.legs.len());
         for (i, leg) in set.legs.iter().enumerate() {
-            println!("leg {i} ({}) : {} sats -> {}", leg.miner, leg.amount_sats, leg.address);
+            println!(
+                "leg {i} ({}) : {} sats -> {}",
+                leg.miner, leg.amount_sats, leg.address
+            );
             println!("  pubkey   : {}", leg.pubkey);
             println!("  All (in {i}) : {}", leg.sighash_all);
             println!("  Single[{i}]  : {}", leg.sighash_single);

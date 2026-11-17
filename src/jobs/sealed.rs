@@ -44,8 +44,7 @@ pub fn seal(
     let secp = Secp256k1::new();
     let ephemeral = SecretKey::new(&mut rand::rngs::OsRng);
     let ephemeral_pub = PublicKey::from_secret_key(&secp, &ephemeral);
-    let shared = SharedSecret::new(recipient, &ephemeral)
-        .secret_bytes();
+    let shared = SharedSecret::new(recipient, &ephemeral).secret_bytes();
     let key = derive_key(&shared, recipient, window);
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
     let iv: [u8; 12] = rand::Rng::gen(&mut rand::rngs::OsRng);
@@ -76,8 +75,8 @@ pub fn open(
 ) -> Result<Vec<u8>, String> {
     let ephemeral_pub = PublicKey::from_slice(&env.ephemeral_pubkey)
         .map_err(|e| format!("bad ephemeral pubkey: {e}"))?;
-    let shared = SharedSecret::new(&ephemeral_pub, recipient_secret)
-        .secret_bytes();
+    let shared =
+        SharedSecret::new(&ephemeral_pub, recipient_secret).secret_bytes();
     let key = derive_key(&shared, recipient, env.window);
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
     let aad = env.window.to_be_bytes();
@@ -174,16 +173,28 @@ mod tests {
     fn sealed_visual_proof() {
         let (sk, pk) = keypair();
         let env = seal(&pk, 1794930536, fixture_leg().as_bytes()).unwrap();
-        let eph: String =
-            env.ephemeral_pubkey.iter().map(|b| format!("{b:02x}")).collect();
+        let eph: String = env
+            .ephemeral_pubkey
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         let ct: String =
             env.ciphertext.iter().map(|b| format!("{b:02x}")).collect();
         println!("\n=== sealed audit envelope (window {}) ===", env.window);
         println!("plaintext leg : {}", fixture_leg());
         println!("ephemeral key : {eph}");
-        println!("iv            : {}", env.iv.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        println!(
+            "iv            : {}",
+            env.iv
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
         println!("ciphertext    : {ct}");
-        println!("envelope size : {} bytes (fits one non-standard OP_RETURN)", 33 + 12 + env.ciphertext.len());
+        println!(
+            "envelope size : {} bytes (fits one non-standard OP_RETURN)",
+            33 + 12 + env.ciphertext.len()
+        );
         let round = open(&sk, &pk, &env).unwrap();
         println!("open OK       : {}", String::from_utf8_lossy(&round));
     }

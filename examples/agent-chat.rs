@@ -180,8 +180,8 @@ fn parse_args() -> Args {
     let mut public = false;
     let mut repo = std::env::var("AGENT_CHAT_REPO")
         .unwrap_or_else(|_| "./.gnostr/agent-chat".into());
-    let mut chain = std::env::var("AGENT_CHAT_CHAIN")
-        .unwrap_or_else(|_| "regtest".into());
+    let mut chain =
+        std::env::var("AGENT_CHAT_CHAIN").unwrap_or_else(|_| "regtest".into());
     let mut say = None;
     let mut linger: u64 = 10;
     let mut cmd = None;
@@ -512,8 +512,7 @@ fn main() {
                         continue;
                     }
                     let ident = v["pool"].as_str().unwrap_or("?").to_string();
-                    let chain =
-                        v["chain"].as_str().unwrap_or("?").to_string();
+                    let chain = v["chain"].as_str().unwrap_or("?").to_string();
                     let is_new = {
                         let mut p = pools.lock().unwrap();
                         p.insert(

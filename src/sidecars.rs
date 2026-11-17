@@ -566,10 +566,9 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
                 }
             }
             if !public_endpoints.is_empty() {
-                let mut report =
-                    |s: &crate::jobs::submit::Submission| {
-                        println!("tx bridge: public submit — {}", s.detail)
-                    };
+                let mut report = |s: &crate::jobs::submit::Submission| {
+                    println!("tx bridge: public submit — {}", s.detail)
+                };
                 crate::jobs::submit::run_service(
                     &public_endpoints,
                     &[hex.to_string()],
@@ -598,7 +597,8 @@ mod tests {
     /// flag), no BFT clock ever appeared, and the verified quorum could
     /// not assemble.
     fn assert_flags_accepted(bin_name: &str, args: &[String]) {
-        let bin = crate::util::target_dir(root()).join(format!("debug/{bin_name}"));
+        let bin =
+            crate::util::target_dir(root()).join(format!("debug/{bin_name}"));
         #[cfg(debug_assertions)]
         if !bin.exists() {
             // Same convenience as the launchers: build once, no-op after.

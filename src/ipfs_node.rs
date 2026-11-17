@@ -200,10 +200,7 @@ fn ipfs_node_init(
         (vec!["Swarm", "RelayService", "Enabled"], false.into()),
         // Identify as a pool node on /api/v0/id and libp2p identify,
         // chain included: kubo/<ver>[/<commit>]/gnostr/pool/v1/<chain>.
-        (
-            vec!["Version", "AgentSuffix"],
-            agent_suffix(chain).into(),
-        ),
+        (vec!["Version", "AgentSuffix"], agent_suffix(chain).into()),
         // Allow the dashboard page to query this node's API cross-origin.
         (
             vec!["API", "HTTPHeaders", "Access-Control-Allow-Origin"],

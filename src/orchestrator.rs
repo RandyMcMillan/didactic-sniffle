@@ -289,12 +289,7 @@ pub fn cluster_mesh(
         sidecars::subscribe_pool_topics(&n.handle, subs, topics);
     }
     for n in &all {
-        sidecars::start_time_sync(
-            n,
-            &paths::ipfs_home(),
-            topics,
-            all.len(),
-        );
+        sidecars::start_time_sync(n, &paths::ipfs_home(), topics, all.len());
         // Pool-verified hash rate: miners measure in BFT-timed windows;
         // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
         let ident = ident_of(n);
@@ -548,7 +543,10 @@ pub fn run() {
     // Bitcoin Core uses, so two custom signets never share a store.
     // --datadir overrides.
     let datadir = if args.datadir == std::path::PathBuf::from("./data") {
-        std::path::PathBuf::from(format!("./data/{}", chain::chain_subdir(args.net())))
+        std::path::PathBuf::from(format!(
+            "./data/{}",
+            chain::chain_subdir(args.net())
+        ))
     } else {
         args.datadir.clone()
     };

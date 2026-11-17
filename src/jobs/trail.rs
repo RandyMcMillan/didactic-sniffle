@@ -60,7 +60,8 @@ pub fn run_audit_once(
     accounts.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
     let set = build_payout_set(&accounts, key_for, prevout_script)?;
-    let entities = group_legs(&set.legs, input.window, &|leg| leg.miner.clone());
+    let entities =
+        group_legs(&set.legs, input.window, &|leg| leg.miner.clone());
     let anchor = Anchor {
         window: input.window,
         scores_digest: sha256(input.scores_material.as_bytes()),
@@ -149,41 +150,52 @@ mod tests {
 
     #[test]
     fn audit_output_is_deterministic_across_runs() {
-        let a = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
-        let b = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        let a =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        let b =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
         assert_eq!(a.record, b.record);
         assert_eq!(a.commitment, b.commitment);
         assert_eq!(a.set, b.set);
-        assert_eq!(a.entities, b.entities, "per-entity records are deterministic");
+        assert_eq!(
+            a.entities, b.entities,
+            "per-entity records are deterministic"
+        );
     }
 
     #[test]
     fn account_collection_order_does_not_change_the_split() {
         let mut shuffled = fixture();
         shuffled.accounts.reverse();
-        let a = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
-        let b = run_audit_once(&shuffled, &key_for, script("pool-input")).unwrap();
+        let a =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        let b =
+            run_audit_once(&shuffled, &key_for, script("pool-input")).unwrap();
         assert_eq!(a.commitment, b.commitment, "sorted canonicalization");
         assert_eq!(a.record, b.record);
     }
 
     #[test]
     fn tip_and_chain_are_committed() {
-        let base = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        let base =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
         let mut other_tip = fixture();
         other_tip.tip = "cd".repeat(32);
-        let o = run_audit_once(&other_tip, &key_for, script("pool-input")).unwrap();
+        let o =
+            run_audit_once(&other_tip, &key_for, script("pool-input")).unwrap();
         assert_ne!(base.commitment, o.commitment);
 
         let mut other_chain = fixture();
         other_chain.chain = "testnet5".into();
-        let o = run_audit_once(&other_chain, &key_for, script("pool-input")).unwrap();
+        let o = run_audit_once(&other_chain, &key_for, script("pool-input"))
+            .unwrap();
         assert_ne!(base.commitment, o.commitment);
     }
 
     #[test]
     fn leg_json_is_fixed_key_order() {
-        let out = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        let out =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
         let j = leg_json(&out.set.legs[0]);
         assert!(j.starts_with("{\"type\":\"payout\",\"miner\":\""), "{j}");
         assert!(j.contains("\"amount_sats\":"));
@@ -192,16 +204,30 @@ mod tests {
     /// Visual proof: the whole artifact set for a fixture window.
     #[test]
     fn audit_trail_visual_proof() {
-        let out = run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
-        println!("\n=== audit trail: window {} ({}) ===", out.anchor.window, fixture().chain);
+        let out =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        println!(
+            "\n=== audit trail: window {} ({}) ===",
+            out.anchor.window,
+            fixture().chain
+        );
         println!("legs: {}", out.set.legs.len());
         for leg in &out.set.legs {
-            println!("  {} : {} sats -> {}", leg.miner, leg.amount_sats, leg.address);
+            println!(
+                "  {} : {} sats -> {}",
+                leg.miner, leg.amount_sats, leg.address
+            );
             println!("    single sighash: {}", leg.sighash_single);
             println!("    signature     : {}", leg.signature_single);
         }
         println!("record     : {}", out.record);
-        println!("commitment : {}", out.commitment.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        println!(
+            "commitment : {}",
+            out.commitment
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
         for leg in &out.set.legs {
             println!("gossip     : {}", leg_json(leg));
         }

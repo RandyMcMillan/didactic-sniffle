@@ -30,7 +30,8 @@ pub const PAYOUT_SUBSIDY_SATS: u64 = 5_000_000_000;
 /// part of the sighash, so it must never vary run to run.
 fn prevout_script() -> bitcoin::script::ScriptBuf {
     use bitcoin::script::{Builder, PushBytes};
-    let tag: &PushBytes = b"gnostr-pool payout".as_slice().try_into().expect("tag");
+    let tag: &PushBytes =
+        b"gnostr-pool payout".as_slice().try_into().expect("tag");
     Builder::new().push_int(1).push_slice(tag).into_script()
 }
 
@@ -99,9 +100,7 @@ pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
                 }
             }
             if submit_enabled {
-                if let (Some(tip), Some(anchor)) =
-                    (tip, last_anchor(&jsonl))
-                {
+                if let (Some(tip), Some(anchor)) = (tip, last_anchor(&jsonl)) {
                     if should_submit_tip(&last_submitted_tip, &tip) {
                         match submit_anchor(&anchor) {
                             Ok(detail) => {
@@ -150,8 +149,9 @@ pub fn seal_legs(
     legs.iter()
         .filter_map(|leg| {
             let pk = pubkey_for(&leg.miner, &leg.address)?;
-            let env = super::sealed::seal(&pk, window, leg_json(leg).as_bytes())
-                .ok()?;
+            let env =
+                super::sealed::seal(&pk, window, leg_json(leg).as_bytes())
+                    .ok()?;
             let mut payload = env.ephemeral_pubkey.to_vec();
             payload.extend_from_slice(&env.iv);
             payload.extend_from_slice(&env.ciphertext);
@@ -161,7 +161,10 @@ pub fn seal_legs(
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect(),
-                payload_hex: payload.iter().map(|b| format!("{b:02x}")).collect(),
+                payload_hex: payload
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
             })
         })
         .collect()
@@ -171,10 +174,7 @@ pub fn seal_legs(
 /// wallet that owns their address (Qt node first, sidecar fallback;
 /// the wallet is named after the miner). None when no loaded wallet
 /// owns the address — that miner is simply not sealed.
-fn miner_pubkey(
-    miner: &str,
-    address: &str,
-) -> Option<secp256k1::PublicKey> {
+fn miner_pubkey(miner: &str, address: &str) -> Option<secp256k1::PublicKey> {
     let resp = wallet_rpc(Some(miner), &["getaddressinfo", address])?;
     let v: serde_json::Value = serde_json::from_str(&resp).ok()?;
     let hex = v["result"]["pubkey"].as_str()?;
@@ -189,13 +189,12 @@ fn miner_pubkey(
 /// change returns to the same wallet, and the fee is ZERO — inclusion
 /// is the pool's own mining privilege, not a purchase.
 fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
-    let script_hex = super::audit::anchor_script(anchor)
-        .map(|s| {
-            s.as_bytes()
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        })?;
+    let script_hex = super::audit::anchor_script(anchor).map(|s| {
+        s.as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    })?;
     let input = select_utxo()?;
     let change_addr = wallet_rpc(Some("miner-hd"), &["getnewaddress"])
         .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
@@ -232,10 +231,7 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         Some("miner-hd"),
         &[
             "createrawtransaction",
-            &format!(
-                "[{{\"txid\":\"{}\",\"vout\":{}}}]",
-                input.0, input.1
-            ),
+            &format!("[{{\"txid\":\"{}\",\"vout\":{}}}]", input.0, input.1),
             // The fee is 1000 sats: enough for standard mempool
             // admission on rbitcoin today. The zero-fee form (the
             // miner's privilege, per the design) needs rbitcoin's
@@ -262,20 +258,16 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         None => {
             let err = serde_json::from_str::<serde_json::Value>(&raw_resp)
                 .ok()
-                .and_then(|v| {
-                    v["error"]["message"].as_str().map(String::from)
-                })
+                .and_then(|v| v["error"]["message"].as_str().map(String::from))
                 .unwrap_or_else(|| "unknown".into());
             return Err(format!("createrawtransaction failed: {err}"));
         }
     };
-    let signed = wallet_rpc(
-        Some("miner-hd"),
-        &["signrawtransactionwithwallet", &raw],
-    )
-    .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
-    .and_then(|v| v["result"]["hex"].as_str().map(String::from))
-    .ok_or("signrawtransactionwithwallet failed")?;
+    let signed =
+        wallet_rpc(Some("miner-hd"), &["signrawtransactionwithwallet", &raw])
+            .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
+            .and_then(|v| v["result"]["hex"].as_str().map(String::from))
+            .ok_or("signrawtransactionwithwallet failed")?;
     let out = super::submit::submit_with_retry(
         &[super::submit::Endpoint::Rpc {
             port: crate::chain::RPC_PORT,
@@ -287,10 +279,7 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
     if out.accepted {
         // The txid is the proof: getrawtransaction resolves it from
         // the mempool OR a block, whichever the chain reached.
-        Ok(out
-            .txid
-            .map(|t| format!("txid {t}"))
-            .unwrap_or(out.detail))
+        Ok(out.txid.map(|t| format!("txid {t}")).unwrap_or(out.detail))
     } else {
         Err(out.detail)
     }
@@ -306,26 +295,24 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
     // wallet_rpc returns the RAW JSON-RPC envelope ({"result": [...]})
     // — chain::rpc unwraps .result for its callers, this path must do
     // it itself.
-    let picked = v["result"]
-        .as_array()
-        .and_then(|arr| {
-            arr.iter()
-                .filter_map(|u| {
-                    Some((
-                        u["txid"].as_str()?.to_string(),
-                        u["vout"].as_u64()? as u32,
-                        (u["amount"].as_f64()? * 1e8).round() as u64,
-                    ))
-                })
-                .filter(|(_, _, sats)| *sats >= 1_000)
-                .max_by_key(|(_, _, sats)| *sats)
-        });
+    let picked = v["result"].as_array().and_then(|arr| {
+        arr.iter()
+            .filter_map(|u| {
+                Some((
+                    u["txid"].as_str()?.to_string(),
+                    u["vout"].as_u64()? as u32,
+                    (u["amount"].as_f64()? * 1e8).round() as u64,
+                ))
+            })
+            .filter(|(_, _, sats)| *sats >= 1_000)
+            .max_by_key(|(_, _, sats)| *sats)
+    });
     if picked.is_none() {
         // Debug visibility: the demo showed this branch firing with a
         // live sidecar answering probes — record what the wallet
         // actually said and the chain height at that moment.
-        let height = crate::chain::btc(&["getblockcount"])
-            .unwrap_or_else(|| "?".into());
+        let height =
+            crate::chain::btc(&["getblockcount"]).unwrap_or_else(|| "?".into());
         eprintln!(
             "trail debug: select_utxo empty — listunspent={} height={height}",
             &text[..text.len().min(200)]
@@ -377,25 +364,28 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
         // No -f: Core answers application errors as HTTP 500 WITH a
         // JSON-RPC error body — curl -f would discard the body (the
         // actual message) and leave only exit 22.
-        match crate::util::run_diagnosed("curl", &[
-            "--disable",
-            "-s",
-            "-m",
-            "5",
-            "-X",
-            "POST",
-            "--user",
-            &format!(
-                "{}:{}",
-                crate::chain::RPC_USER,
-                crate::chain::RPC_PASSWORD
-            ),
-            "--data-binary",
-            &body,
-            "-H",
-            "content-type: application/json",
-            &format!("http://127.0.0.1:{port}{path}"),
-        ]) {
+        match crate::util::run_diagnosed(
+            "curl",
+            &[
+                "--disable",
+                "-s",
+                "-m",
+                "5",
+                "-X",
+                "POST",
+                "--user",
+                &format!(
+                    "{}:{}",
+                    crate::chain::RPC_USER,
+                    crate::chain::RPC_PASSWORD
+                ),
+                "--data-binary",
+                &body,
+                "-H",
+                "content-type: application/json",
+                &format!("http://127.0.0.1:{port}{path}"),
+            ],
+        ) {
             Ok(out) => return Some(out),
             Err(e) => log::trace!("wallet_rpc :{port}{path} {args:?}: {e}"),
         }
@@ -413,14 +403,13 @@ struct CollectedRun {
 /// state is incomplete (no split yet, no scores, no tip). Every skip
 /// is trace-logged — a silent watcher is the hardest thing to debug.
 fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
-    let split_text = std::fs::read_to_string(
-        crate::chain::coinbase_outputs_path(&cfg.home),
-    )
-    .map_err(|e| {
-        log::trace!("trail: no split file yet ({e})");
-        e
-    })
-    .ok()?;
+    let split_text =
+        std::fs::read_to_string(crate::chain::coinbase_outputs_path(&cfg.home))
+            .map_err(|e| {
+                log::trace!("trail: no split file yet ({e})");
+                e
+            })
+            .ok()?;
     let split: serde_json::Value = serde_json::from_str(&split_text)
         .map_err(|e| {
             log::trace!("trail: split file unreadable ({e})");
@@ -522,9 +511,7 @@ fn canonical_scores(home: &Path) -> Option<(String, u64)> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .map(|n| {
-                    n.starts_with("pool-") && n.ends_with(".scores")
-                })
+                .map(|n| n.starts_with("pool-") && n.ends_with(".scores"))
                 .unwrap_or(false)
         })
         .collect();
@@ -630,10 +617,10 @@ mod tests {
     #[test]
     fn split_accounts_rejects_empty_and_shapeless() {
         assert!(split_accounts(&serde_json::json!({"outputs": []})).is_none());
-        assert!(
-            split_accounts(&serde_json::json!({"outputs": [{"miner": 1}]}))
-                .is_none()
-        );
+        assert!(split_accounts(
+            &serde_json::json!({"outputs": [{"miner": 1}]})
+        )
+        .is_none());
     }
 
     #[test]
@@ -663,10 +650,8 @@ mod tests {
     /// carries window+digests, no tip).
     #[test]
     fn last_anchor_recovers_the_recorded_anchor() {
-        let dir = std::env::temp_dir().join(format!(
-            "trail-anchor-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir()
+            .join(format!("trail-anchor-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let jsonl = dir.join("payout-audit.jsonl");
@@ -696,11 +681,8 @@ mod tests {
     /// numbers — Core rejects string-typed params with a bare 500.
     #[test]
     fn wallet_rpc_body_types_createrawtransaction_params() {
-        let inputs = format!(
-            "[{{\"txid\":\"{}\",\"vout\":{}}}]",
-            "ab".repeat(32),
-            0
-        );
+        let inputs =
+            format!("[{{\"txid\":\"{}\",\"vout\":{}}}]", "ab".repeat(32), 0);
         let outputs = format!(
             "{{\"data\":\"{}\",\"{}\":{:.8}}}",
             "6a08".to_string() + &"00".repeat(36),
@@ -725,7 +707,10 @@ mod tests {
             "outputs must be an object, got {}",
             params[1]
         );
-        assert_eq!(params[1]["bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh"], 50.0);
+        assert_eq!(
+            params[1]["bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh"],
+            50.0
+        );
     }
 
     /// seal_legs: one sealed output per miner, unique ephemeral keys,
@@ -756,10 +741,11 @@ mod tests {
                     signature_single: "ef".repeat(70),
                 })
                 .collect();
-        let resolver =
-            |miner: &str, _addr: &str| -> Option<PublicKey> {
-                secrets.get(miner).map(|sk| PublicKey::from_secret_key(&secp, sk))
-            };
+        let resolver = |miner: &str, _addr: &str| -> Option<PublicKey> {
+            secrets
+                .get(miner)
+                .map(|sk| PublicKey::from_secret_key(&secp, sk))
+        };
         let sealed = super::seal_legs(&legs, 7, &resolver);
         assert_eq!(sealed.len(), 2, "the nokey miner is skipped");
 
@@ -787,8 +773,8 @@ mod tests {
             };
             let sk = &secrets[&legs[i].miner];
             let pk = PublicKey::from_secret_key(&secp, sk);
-            let opened = super::super::sealed::open(sk, &pk, &env)
-                .expect("owner opens");
+            let opened =
+                super::super::sealed::open(sk, &pk, &env).expect("owner opens");
             assert!(String::from_utf8_lossy(&opened).contains(&legs[i].miner));
         }
     }

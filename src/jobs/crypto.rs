@@ -221,7 +221,8 @@ mod tests {
         let h3 = payout_sighash(0, n, &spk_input, &changed, SighashFlag::All);
         assert_ne!(h1, h3, "any output change must change the digest");
 
-        let h_single = payout_sighash(1, n, &spk_input, &outs, SighashFlag::Single);
+        let h_single =
+            payout_sighash(1, n, &spk_input, &outs, SighashFlag::Single);
         assert_ne!(h1, h_single, "flag change must change the digest");
     }
 
@@ -235,7 +236,13 @@ mod tests {
         // little-endian memory image), not the last byte.
         let spk_input = spk("pool-input");
         let outs = fixture_outputs();
-        let h = payout_sighash(outs.len(), outs.len() + 1, &spk_input, &outs, SighashFlag::Single);
+        let h = payout_sighash(
+            outs.len(),
+            outs.len() + 1,
+            &spk_input,
+            &outs,
+            SighashFlag::Single,
+        );
         let mut one = [0u8; 32];
         one[0] = 1;
         assert_eq!(h, one);
@@ -255,13 +262,17 @@ mod tests {
             crate::chain::ChainNet::Testnet5,
         ] {
             let net_name = net.as_str();
-            println!("\n=== network: {net_name} (p2p {}, payout {}) ===",
-                net.p2p_port(), net.payout_addr());
+            println!(
+                "\n=== network: {net_name} (p2p {}, payout {}) ===",
+                net.p2p_port(),
+                net.payout_addr()
+            );
 
             // Deterministic job key for a miner/window on this network.
             let miner = "miner-1";
             let window = 42u64;
-            let key = JobKey::from_seed(&format!("{miner}:{window}:{net_name}"));
+            let key =
+                JobKey::from_seed(&format!("{miner}:{window}:{net_name}"));
             let pubkey_hex: String = key
                 .public_key_compressed()
                 .iter()
@@ -274,8 +285,20 @@ mod tests {
             let spk_input = spk("pool-input");
             let outs = fixture_outputs();
             let index = 1usize;
-            let all = payout_sighash(index, outs.len(), &spk_input, &outs, SighashFlag::All);
-            let single = payout_sighash(index, outs.len(), &spk_input, &outs, SighashFlag::Single);
+            let all = payout_sighash(
+                index,
+                outs.len(),
+                &spk_input,
+                &outs,
+                SighashFlag::All,
+            );
+            let single = payout_sighash(
+                index,
+                outs.len(),
+                &spk_input,
+                &outs,
+                SighashFlag::Single,
+            );
             println!("sighash All    [{}] : {}", index, hex(&all));
             println!("sighash Single [{}] : {}", index, hex(&single));
 
@@ -285,7 +308,13 @@ mod tests {
             println!("verify          : {}", key.verify_der(&single, &sig));
 
             // The quirk vector, per network.
-            let quirk = payout_sighash(outs.len(), outs.len() + 1, &spk_input, &outs, SighashFlag::Single);
+            let quirk = payout_sighash(
+                outs.len(),
+                outs.len() + 1,
+                &spk_input,
+                &outs,
+                SighashFlag::Single,
+            );
             println!("quirk (i>=outs) : {}", hex(&quirk));
 
             // The audit anchor payload this window would carry.

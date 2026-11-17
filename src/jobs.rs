@@ -114,9 +114,13 @@ impl Pool {
                         Ok(Command::Process(task)) => {
                             let (success, summary) = execute(task.payload);
                             if success {
-                                stats.tasks_processed.fetch_add(1, Ordering::SeqCst);
+                                stats
+                                    .tasks_processed
+                                    .fetch_add(1, Ordering::SeqCst);
                             } else {
-                                stats.tasks_failed.fetch_add(1, Ordering::SeqCst);
+                                stats
+                                    .tasks_failed
+                                    .fetch_add(1, Ordering::SeqCst);
                             }
                             let result = TaskResult {
                                 task_id: task.id,
@@ -128,7 +132,9 @@ impl Pool {
                                 // Results full: the consumer is gone or
                                 // drowning. Drop the result rather than
                                 // block a worker forever.
-                                stats.tasks_failed.fetch_add(1, Ordering::SeqCst);
+                                stats
+                                    .tasks_failed
+                                    .fetch_add(1, Ordering::SeqCst);
                             }
                         }
                         Ok(Command::Shutdown) => break,
@@ -152,7 +158,9 @@ impl Pool {
         if !self.running.load(Ordering::Acquire) {
             return Err("pool is shut down");
         }
-        self.sender.send(Command::Process(task)).map_err(|_| "queue closed")
+        self.sender
+            .send(Command::Process(task))
+            .map_err(|_| "queue closed")
     }
 
     pub fn poll_results(&self) -> Vec<TaskResult> {
@@ -213,7 +221,9 @@ fn execute(payload: TaskType) -> (bool, String) {
             }
             (
                 true,
-                format!("audit anchor accepted for window {window} ({len} bytes)"),
+                format!(
+                    "audit anchor accepted for window {window} ({len} bytes)"
+                ),
             )
         }
     }
@@ -309,13 +319,14 @@ mod tests {
         .unwrap();
         pool.shutdown();
         assert_eq!(pool.stats().active_workers.load(Ordering::SeqCst), 0);
-        assert!(pool.submit(Task {
-            id: 2,
-            payload: TaskType::AuditAnchor {
-                window: 2,
-                metadata_payload: "late".into(),
-            },
-        })
-        .is_err());
+        assert!(pool
+            .submit(Task {
+                id: 2,
+                payload: TaskType::AuditAnchor {
+                    window: 2,
+                    metadata_payload: "late".into(),
+                },
+            })
+            .is_err());
     }
 }

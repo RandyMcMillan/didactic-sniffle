@@ -244,17 +244,12 @@ pub fn start(
             for n in cluster {
                 swarm::connect_node(
                     port,
-                    &format!(
-                        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-                        n.swarm, n.peer
-                    ),
+                    &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
                 );
             }
             return;
         }
-        eprintln!(
-            "dashboard on {port} is stale (agent '{agent}'), respawning"
-        );
+        eprintln!("dashboard on {port} is stale (agent '{agent}'), respawning");
         // Kill only a dashboard whose owner is dead — the same rule as
         // ipfs_node::reap_orphans: a live owner is never touched.
         // Otherwise we would murder a healthy dashboard owned by another
@@ -262,15 +257,13 @@ pub fn start(
         // (different --chain/--protocol run) attaches with a warning
         // instead.
         let mut owned_alive = false;
-        if let Ok(pid) = std::fs::read_to_string(home.join("dashboard.pid"))
-        {
+        if let Ok(pid) = std::fs::read_to_string(home.join("dashboard.pid")) {
             let mut lines = pid.lines();
             let dpid: Option<u32> =
                 lines.next().and_then(|l| l.trim().parse().ok());
             let owner: Option<u32> =
                 lines.next().and_then(|l| l.trim().parse().ok());
-            owned_alive =
-                owner.is_some_and(crate::child_reaper::pid_alive);
+            owned_alive = owner.is_some_and(crate::child_reaper::pid_alive);
             if !owned_alive {
                 if let Some(d) = dpid {
                     unsafe {
@@ -289,10 +282,7 @@ pub fn start(
             for n in cluster {
                 swarm::connect_node(
                     port,
-                    &format!(
-                        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-                        n.swarm, n.peer
-                    ),
+                    &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
                 );
             }
             return;

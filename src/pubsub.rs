@@ -88,7 +88,9 @@ pub fn publish(api: u16, topic: &str, payload: &str) {
         "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
         encode_topic(topic)
     );
-    let form = reqwest::blocking::multipart::Form::new()
-        .part("file", reqwest::blocking::multipart::Part::text(payload.to_string()));
+    let form = reqwest::blocking::multipart::Form::new().part(
+        "file",
+        reqwest::blocking::multipart::Part::text(payload.to_string()),
+    );
     let _ = client().post(&url).multipart(form).send();
 }

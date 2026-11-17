@@ -70,11 +70,7 @@ pub fn anchor_script(anchor: &Anchor) -> Result<ScriptBuf, String> {
 /// gossip form. Fixed key order; the only variable strings are hashes
 /// and the tip (64-hex each), so the record is reproducible byte for
 /// byte on every coordinator that saw the same window.
-pub fn anchor_record(
-    anchor: &Anchor,
-    chain: &str,
-    tip: &str,
-) -> String {
+pub fn anchor_record(anchor: &Anchor, chain: &str, tip: &str) -> String {
     format!(
         "{{\"chain\":\"{chain}\",\"window\":{},\"scores_digest\":\"{}\",\
          \"split_digest\":\"{}\",\"entities_digest\":\"{}\",\
@@ -83,7 +79,9 @@ pub fn anchor_record(
         hex(&anchor.scores_digest),
         hex(&anchor.split_digest),
         hex(&anchor.entities_digest),
-        hex(&anchor_script(anchor).map(|s| s.into_bytes()).unwrap_or_default()),
+        hex(&anchor_script(anchor)
+            .map(|s| s.into_bytes())
+            .unwrap_or_default()),
     )
 }
 
@@ -134,7 +132,11 @@ mod tests {
         assert_eq!(bytes.len(), 1 + 1 + 8 + 1 + 32 + 1 + 32);
         // Inside the 80-byte standardness envelope (payload 75).
         assert!(bytes.len() - 1 <= MAX_OP_RETURN_PAYLOAD);
-        assert!(s.to_string().starts_with("OP_RETURN"), "asm: {}", s.to_string());
+        assert!(
+            s.to_string().starts_with("OP_RETURN"),
+            "asm: {}",
+            s.to_string()
+        );
     }
 
     #[test]
@@ -144,7 +146,8 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("{\"chain\":\"signet\",\"window\":42,"));
         assert!(a.contains("\"tip\":\""));
-        let other = anchor_record(&fixture(), "testnet5", "ab".repeat(32).as_str());
+        let other =
+            anchor_record(&fixture(), "testnet5", "ab".repeat(32).as_str());
         assert_ne!(a, other, "chain is part of the record");
     }
 
@@ -169,7 +172,11 @@ mod tests {
         other_entities.entities_digest = sha256(b"a different entity set");
         assert_ne!(
             c1,
-            anchor_commitment(&other_entities, "signet", "aa".repeat(32).as_str()),
+            anchor_commitment(
+                &other_entities,
+                "signet",
+                "aa".repeat(32).as_str()
+            ),
             "the per-entity root is part of the commitment (E3)"
         );
     }
@@ -184,7 +191,11 @@ mod tests {
         println!("\n=== audit anchor: window {} ===", f.window);
         println!("scores digest: {}", hex(&f.scores_digest));
         println!("split digest : {}", hex(&f.split_digest));
-        println!("anchor script ({} bytes): {}", script.len(), hex(script.as_bytes()));
+        println!(
+            "anchor script ({} bytes): {}",
+            script.len(),
+            hex(script.as_bytes())
+        );
         println!("script asm   : {}", script.to_string());
         println!("record       : {record}");
         println!(

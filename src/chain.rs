@@ -1079,9 +1079,7 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
             }
         }
     }
-    println!(
-        "--tx-notes: Alice/Bob/Charlie labeled flows every {secs}s"
-    );
+    println!("--tx-notes: Alice/Bob/Charlie labeled flows every {secs}s");
     std::thread::spawn(move || {
         let mut tick = 0u64;
         loop {
@@ -1093,10 +1091,8 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
                 // Receiving side: label before the tx lands so the GUI
                 // shows the origin automatically (same pattern as
                 // tx-spam).
-                let _ = wbtc(
-                    Some(to),
-                    &["setlabel", a, &format!("from {from}")],
-                );
+                let _ =
+                    wbtc(Some(to), &["setlabel", a, &format!("from {from}")]);
             }
             let sent = addr.and_then(|a| {
                 wbtc(
@@ -1716,10 +1712,7 @@ mod tests {
 
         let fp = signet_challenge_fingerprint();
         assert_eq!(fp.len(), 64, "full sha256 hex, never truncated");
-        assert_eq!(
-            chain_subdir(ChainNet::Signet),
-            format!("signet/{fp}")
-        );
+        assert_eq!(chain_subdir(ChainNet::Signet), format!("signet/{fp}"));
 
         // The fingerprint is the sha256 of the RAW challenge bytes:
         // OP_TRUE (0x51). Distinct challenges must give distinct dirs.

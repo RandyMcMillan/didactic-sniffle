@@ -57,8 +57,11 @@ pub fn group_legs(
         }
     }
     for r in &mut records {
-        r.legs
-            .sort_by(|a, b| a.address.cmp(&b.address).then(a.amount_sats.cmp(&b.amount_sats)));
+        r.legs.sort_by(|a, b| {
+            a.address
+                .cmp(&b.address)
+                .then(a.amount_sats.cmp(&b.amount_sats))
+        });
     }
     records.sort_by(|a, b| a.entity.cmp(&b.entity));
     records
@@ -116,8 +119,8 @@ pub fn open_record(
     env: &SealedEnvelope,
 ) -> Result<EntityRecord, String> {
     let plain = open(secret, recipient, env)?;
-    let v: serde_json::Value =
-        serde_json::from_slice(&plain).map_err(|e| format!("record json: {e}"))?;
+    let v: serde_json::Value = serde_json::from_slice(&plain)
+        .map_err(|e| format!("record json: {e}"))?;
     if v["type"].as_str() != Some("entity-record") {
         return Err("not an entity-record".into());
     }
@@ -130,8 +133,14 @@ pub fn open_record(
             address: leg["address"].as_str().unwrap_or_default().to_string(),
             amount_sats: leg["amount_sats"].as_u64().unwrap_or_default(),
             pubkey: leg["pubkey"].as_str().unwrap_or_default().to_string(),
-            sighash_all: leg["sighash_all"].as_str().unwrap_or_default().to_string(),
-            sighash_single: leg["sighash_single"].as_str().unwrap_or_default().to_string(),
+            sighash_all: leg["sighash_all"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            sighash_single: leg["sighash_single"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             // leg_json names this field "signature" — the DER sig over
             // sighash_single.
             signature_single: leg["signature"]
@@ -140,7 +149,11 @@ pub fn open_record(
                 .to_string(),
         });
     }
-    Ok(EntityRecord { entity, window, legs })
+    Ok(EntityRecord {
+        entity,
+        window,
+        legs,
+    })
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -249,14 +262,19 @@ mod tests {
     fn entities_visual_proof() {
         let by_miner = |l: &PayoutLeg| l.miner.clone();
         let records = group_legs(&fixture_legs(), 1794952461, &by_miner);
-        println!("\n=== entity audit records: window {} ===", records[0].window);
+        println!(
+            "\n=== entity audit records: window {} ===",
+            records[0].window
+        );
         for r in &records {
             println!("entity  : {}", r.entity);
             println!("  record : {}", record_json(r));
             println!("  digest : {}", hex(&record_digest(r)));
         }
         println!("entities root: {}", hex(&entities_root(&records)));
-        println!("the aggregation references these hashes — never the payloads");
+        println!(
+            "the aggregation references these hashes — never the payloads"
+        );
         let (sk, pk) = keypair();
         let env = seal_record(&records[0], &pk).unwrap();
         println!(
@@ -265,6 +283,10 @@ mod tests {
             33 + 12 + env.ciphertext.len()
         );
         let opened = open_record(&sk, &pk, &env).unwrap();
-        println!("owner reopen OK: entity {} ({} legs)", opened.entity, opened.legs.len());
+        println!(
+            "owner reopen OK: entity {} ({} legs)",
+            opened.entity,
+            opened.legs.len()
+        );
     }
 }

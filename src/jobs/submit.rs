@@ -19,16 +19,11 @@ use std::time::Duration;
 pub enum Endpoint {
     /// rbitcoin/Core JSON-RPC `sendrawtransaction` on loopback — the
     /// private in-process path (also what the tx bridge feeds today).
-    Rpc {
-        port: u16,
-    },
+    Rpc { port: u16 },
     /// Slipstream-class HTTP endpoint: POST the raw hex, 2xx = accepted.
     /// `auth` rides the `Authorization` header verbatim when set
     /// (e.g. `Bearer <key>`); `None` = the public form.
-    Http {
-        url: String,
-        auth: Option<String>,
-    },
+    Http { url: String, auth: Option<String> },
 }
 
 /// The outcome of one submission attempt.
@@ -67,7 +62,11 @@ pub fn submit_once(endpoint: &Endpoint, raw_hex: &str) -> Submission {
     match endpoint {
         Endpoint::Rpc { port } => {
             // Core-shaped JSON-RPC, same path the FFI sidecars use.
-            match crate::chain::rpc(*port, None, &["sendrawtransaction", raw_hex.trim()]) {
+            match crate::chain::rpc(
+                *port,
+                None,
+                &["sendrawtransaction", raw_hex.trim()],
+            ) {
                 Some(out) => {
                     let txid = out.trim().trim_matches('"').to_string();
                     Submission::ok(endpoint, Some(txid))
@@ -96,7 +95,9 @@ pub fn submit_once(endpoint: &Endpoint, raw_hex: &str) -> Submission {
                 Some(out) => {
                     let txid = {
                         let t = out.trim();
-                        if t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+                        if t.len() == 64
+                            && t.chars().all(|c| c.is_ascii_hexdigit())
+                        {
                             Some(t.to_string())
                         } else {
                             None
@@ -204,17 +205,16 @@ mod tests {
     #[test]
     fn service_drains_the_queue_and_reports_each_result() {
         let results: RefCell<Vec<bool>> = RefCell::new(Vec::new());
-        let send: &dyn Fn(&Endpoint, &str) -> Submission =
-            &|ep, hex| {
-                // Accept even-length hex, refuse odd — a deterministic
-                // stand-in for endpoint behavior.
-                let _ = ep;
-                if hex.len() % 2 == 0 {
-                    Submission::ok(ep, None)
-                } else {
-                    Submission::refused(ep, "odd hex")
-                }
-            };
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, hex| {
+            // Accept even-length hex, refuse odd — a deterministic
+            // stand-in for endpoint behavior.
+            let _ = ep;
+            if hex.len() % 2 == 0 {
+                Submission::ok(ep, None)
+            } else {
+                Submission::refused(ep, "odd hex")
+            }
+        };
         run_service_with(
             &endpoints(),
             &["aabb".to_string(), "abc".to_string()],
@@ -229,16 +229,15 @@ mod tests {
     #[test]
     fn priority_order_and_stop_on_accept() {
         let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let send: &dyn Fn(&Endpoint, &str) -> Submission =
-            &|ep, _hex| {
-                calls.borrow_mut().push(format!("{ep:?}"));
-                match ep {
-                    Endpoint::Http { .. } => {
-                        Submission::ok(ep, Some("ab".repeat(32)))
-                    }
-                    _ => Submission::refused(ep, "down"),
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
+            calls.borrow_mut().push(format!("{ep:?}"));
+            match ep {
+                Endpoint::Http { .. } => {
+                    Submission::ok(ep, Some("ab".repeat(32)))
                 }
-            };
+                _ => Submission::refused(ep, "down"),
+            }
+        };
         let out = submit_with_retry_with(
             &endpoints(),
             "deadbeef",
@@ -258,11 +257,10 @@ mod tests {
     #[test]
     fn refusal_falls_through_then_rounds() {
         let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
-        let send: &dyn Fn(&Endpoint, &str) -> Submission =
-            &|ep, _hex| {
-                calls.borrow_mut().push(format!("{ep:?}"));
-                Submission::refused(ep, "nope")
-            };
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
+            calls.borrow_mut().push(format!("{ep:?}"));
+            Submission::refused(ep, "nope")
+        };
         let out = submit_with_retry_with(
             &endpoints(),
             "deadbeef",
