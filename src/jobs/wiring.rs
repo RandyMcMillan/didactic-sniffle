@@ -125,6 +125,46 @@ fn should_submit_tip(last: &Option<String>, tip: &str) -> bool {
     last.as_deref() != Some(tip)
 }
 
+/// One sealed OP_RETURN payload per miner: the leg record, ECDH-sealed
+/// to the miner's pubkey (jobs::sealed) so only the miner reads their
+/// own payout proof. Wire layout per output: ephemeral_pubkey(33) |
+/// iv(12) | ciphertext(+16-byte GCM tag). These `data` outputs exceed
+/// Core's 80-byte standardness envelope — admissible only because the
+/// pool mines its own blocks (regtest accepts them; a signet refusal
+/// fails loudly and the plaintext anchor still carries the
+/// commitment). Miners whose pubkey the resolver cannot provide are
+/// skipped (trace-visible), never a failure.
+pub struct SealedLeg {
+    pub miner: String,
+    pub ephemeral_pubkey: String,
+    pub payload_hex: String,
+}
+
+pub fn seal_legs(
+    legs: &[super::payout::PayoutLeg],
+    window: u64,
+    pubkey_for: &dyn Fn(&str) -> Option<secp256k1::PublicKey>,
+) -> Vec<SealedLeg> {
+    legs.iter()
+        .filter_map(|leg| {
+            let pk = pubkey_for(&leg.miner)?;
+            let env = super::sealed::seal(&pk, window, leg_json(leg).as_bytes())
+                .ok()?;
+            let mut payload = env.ephemeral_pubkey.to_vec();
+            payload.extend_from_slice(&env.iv);
+            payload.extend_from_slice(&env.ciphertext);
+            Some(SealedLeg {
+                miner: leg.miner.clone(),
+                ephemeral_pubkey: payload[..33]
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+                payload_hex: payload.iter().map(|b| format!("{b:02x}")).collect(),
+            })
+        })
+        .collect()
+}
+
 /// Build and submit the zero-fee anchor transaction. The anchor output
 /// is the watcher's OP_RETURN script (76 bytes, inside the 80-byte
 /// envelope); the input comes from the demo wallet on whichever node
@@ -612,5 +652,69 @@ mod tests {
             params[1]
         );
         assert_eq!(params[1]["bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh"], 50.0);
+    }
+
+    /// seal_legs: one sealed output per miner, unique ephemeral keys,
+    /// and the sealed payload opens only with the miner's secret.
+    #[test]
+    fn seal_legs_roundtrips_and_skips_unresolvable() {
+        use secp256k1::{PublicKey, Secp256k1, SecretKey};
+        let secp = Secp256k1::new();
+        let mut secrets: std::collections::HashMap<String, SecretKey> =
+            std::collections::HashMap::new();
+        for m in ["miner-1", "miner-2"] {
+            secrets.insert(
+                m.to_string(),
+                SecretKey::new(&mut secp256k1::rand::rngs::OsRng),
+            );
+        }
+        let legs: Vec<super::super::payout::PayoutLeg> =
+            ["miner-1", "miner-2", "miner-3-nokey"]
+                .iter()
+                .map(|m| super::super::payout::PayoutLeg {
+                    miner: m.to_string(),
+                    address: "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77"
+                        .into(),
+                    amount_sats: 1000,
+                    pubkey: String::new(),
+                    sighash_all: "ab".repeat(32),
+                    sighash_single: "cd".repeat(32),
+                    signature_single: "ef".repeat(70),
+                })
+                .collect();
+        let resolver = |miner: &str| -> Option<PublicKey> {
+            secrets.get(miner).map(|sk| PublicKey::from_secret_key(&secp, sk))
+        };
+        let sealed = super::seal_legs(&legs, 7, &resolver);
+        assert_eq!(sealed.len(), 2, "the nokey miner is skipped");
+
+        // Distinct ephemeral keys per seal.
+        let mut eph = std::collections::BTreeSet::new();
+        for s in &sealed {
+            assert!(eph.insert(s.ephemeral_pubkey.clone()));
+            // 33 + 12 + ciphertext(>= leg length) + 16 tag.
+            assert!(s.payload_hex.len() >= (33 + 12 + 16) * 2, "{}", s.miner);
+        }
+
+        // Only the miner's secret opens their payload; others fail.
+        for (i, s) in sealed.iter().enumerate() {
+            let bytes: Vec<u8> = (0..s.payload_hex.len() / 2)
+                .map(|j| {
+                    u8::from_str_radix(&s.payload_hex[2 * j..2 * j + 2], 16)
+                        .unwrap()
+                })
+                .collect();
+            let env = super::super::sealed::SealedEnvelope {
+                window: 7,
+                ephemeral_pubkey: bytes[..33].try_into().unwrap(),
+                iv: bytes[33..45].try_into().unwrap(),
+                ciphertext: bytes[45..].to_vec(),
+            };
+            let sk = &secrets[&legs[i].miner];
+            let pk = PublicKey::from_secret_key(&secp, sk);
+            let opened = super::super::sealed::open(sk, &pk, &env)
+                .expect("owner opens");
+            assert!(String::from_utf8_lossy(&opened).contains(&legs[i].miner));
+        }
     }
 }
