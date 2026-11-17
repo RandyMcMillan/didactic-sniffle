@@ -274,6 +274,23 @@ pub fn chain_subdir(net: ChainNet, challenge: &str) -> String {
     }
 }
 
+/// The `-datadir` for a Core-shaped node (wallet sidecar, Qt). Core
+/// appends its chain subdir (`signet/`) to `-datadir` itself, and —
+/// checked in the in-tree Core source — does NOT namespace by
+/// challenge, so a second custom signet would reuse the same chain
+/// state. gnostr-pool applies the same `<base>/signet/<fingerprint>`
+/// rule it uses for its own datadir whenever the challenge is not
+/// Core's default. The official signet, regtest and testnet5 keep the
+/// plain base.
+fn core_datadir(base: &Path, net: ChainNet, challenge: &str) -> PathBuf {
+    if net == ChainNet::Signet && challenge != SIGNET_CHALLENGE_DEFAULT {
+        base.join("signet")
+            .join(signet_challenge_fingerprint(challenge))
+    } else {
+        base.to_path_buf()
+    }
+}
+
 /// Full SHA-256 of the signet challenge script bytes, hex-encoded —
 /// the fingerprint a custom-signet datadir is namespaced by. Distinct
 /// challenges (OP_TRUE test signet, a real multisig signet, …) get
@@ -855,7 +872,7 @@ pub fn start_wallet_sidecar(net: ChainNet, challenge: &str) -> bool {
             );
             return false;
         };
-        let data = wallet_data_dir();
+        let data = core_datadir(&wallet_data_dir(), net, challenge);
         // bitcoind answers -version, not -V.
         crate::util::log_sidecar_version(
             "sidecar bitcoind (wallet)",
@@ -1487,7 +1504,9 @@ pub fn start_gui(net: ChainNet, challenge: &str) -> Option<String> {
         Path::new(&qt_bin),
         "-version",
     );
-    let qt_datadir = qt_datadir();
+    let qt_datadir = core_datadir(Path::new(&qt_datadir()), net, challenge)
+        .to_string_lossy()
+        .to_string();
     // bitcoin-qt (unlike bitcoind -daemon) refuses a missing datadir.
     if let Err(e) = std::fs::create_dir_all(&qt_datadir) {
         eprintln!("warning: could not create Qt datadir {qt_datadir}: {e}");
@@ -2212,6 +2231,34 @@ mod tests {
                  Core chainparams.cpp found — const value stands alone"
             );
         }
+    }
+
+    /// Core-shaped node datadirs: plain base for the official signet
+    /// (and other chains); <base>/signet/<fp> for a custom challenge,
+    /// so two custom signets never share Core chain state (Core itself
+    /// does not namespace by challenge).
+    #[test]
+    fn core_datadir_is_namespaced_for_custom_signet() {
+        let base = Path::new("/tmp/pool-test-datadir");
+        assert_eq!(
+            core_datadir(base, ChainNet::Regtest, "51"),
+            base.to_path_buf()
+        );
+        assert_eq!(
+            core_datadir(base, ChainNet::Signet, SIGNET_CHALLENGE_DEFAULT),
+            base.to_path_buf(),
+            "official signet keeps the plain base"
+        );
+        let custom = core_datadir(base, ChainNet::Signet, "51");
+        assert_eq!(
+            custom,
+            base.join("signet").join(signet_challenge_fingerprint("51")),
+            "custom signet namespaces by challenge fingerprint"
+        );
+        assert_ne!(
+            core_datadir(base, ChainNet::Signet, "51"),
+            core_datadir(base, ChainNet::Signet, "52"),
+        );
     }
 
     /// Custom-signet stores are namespaced by challenge fingerprint —
