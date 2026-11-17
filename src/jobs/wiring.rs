@@ -86,12 +86,14 @@ pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
                         .open(&jsonl)
                     {
                         use std::io::Write;
-                        let _ =
-                            f.write_all(run.output.record.as_bytes());
+                        let line = record_line(&run);
+                        let _ = f.write_all(line.as_bytes());
                         let _ = f.write_all(b"\n");
                         println!(
-                            "audit trail: window {} anchored (commitment {})",
-                            run.output.anchor.window, run.commitment_hex,
+                            "audit trail: window {} anchored (commitment {}, {} sealed legs)",
+                            run.output.anchor.window,
+                            run.commitment_hex,
+                            run.sealed.len(),
                         );
                     }
                 }
@@ -143,11 +145,11 @@ pub struct SealedLeg {
 pub fn seal_legs(
     legs: &[super::payout::PayoutLeg],
     window: u64,
-    pubkey_for: &dyn Fn(&str) -> Option<secp256k1::PublicKey>,
+    pubkey_for: &dyn Fn(&str, &str) -> Option<secp256k1::PublicKey>,
 ) -> Vec<SealedLeg> {
     legs.iter()
         .filter_map(|leg| {
-            let pk = pubkey_for(&leg.miner)?;
+            let pk = pubkey_for(&leg.miner, &leg.address)?;
             let env = super::sealed::seal(&pk, window, leg_json(leg).as_bytes())
                 .ok()?;
             let mut payload = env.ephemeral_pubkey.to_vec();
@@ -163,6 +165,21 @@ pub fn seal_legs(
             })
         })
         .collect()
+}
+
+/// Resolve a miner's pubkey via getaddressinfo against the reward
+/// wallet that owns their address (Qt node first, sidecar fallback;
+/// the wallet is named after the miner). None when no loaded wallet
+/// owns the address — that miner is simply not sealed.
+fn miner_pubkey(
+    miner: &str,
+    address: &str,
+) -> Option<secp256k1::PublicKey> {
+    let resp = wallet_rpc(Some(miner), &["getaddressinfo", address])?;
+    let v: serde_json::Value = serde_json::from_str(&resp).ok()?;
+    let hex = v["result"]["pubkey"].as_str()?;
+    let bytes = decode32(hex)?;
+    secp256k1::PublicKey::from_slice(&bytes).ok()
 }
 
 /// Build and submit the zero-fee anchor transaction. The anchor output
@@ -184,6 +201,33 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
         .and_then(|v| v["result"].as_str().map(String::from))
         .ok_or("no wallet node answered getnewaddress")?;
+    // Sealed per-miner payloads recorded alongside this anchor ride
+    // into the same transaction: one extra OP_RETURN data output each.
+    let sealed_json: Vec<String> = std::fs::read_to_string(
+        &crate::paths::ipfs_home().join("payout-audit.jsonl"),
+    )
+    .ok()
+    .and_then(|text| {
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .last()
+            .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    })
+    .map(|v| {
+        v["sealed"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| s["payload"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .unwrap_or_default();
+    let sealed_outputs: String = sealed_json
+        .iter()
+        .map(|p| format!(",\"data\":\"{p}\""))
+        .collect();
     let raw_resp = wallet_rpc(
         Some("miner-hd"),
         &[
@@ -198,7 +242,8 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
             // local zero-fee admission knob — tracked work, see
             // DECENTRALIZED_MINING_STRATEGY.md.
             &format!(
-                "{{\"data\":\"{script_hex}\",\"{change_addr}\":{:.8}}}",
+                "{{\"data\":\"{script_hex}\"{sealed_outputs},\
+                 \"{change_addr}\":{:.8}}}",
                 (input.2 - 1_000) as f64 / 1e8
             ),
         ],
@@ -361,6 +406,7 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
 struct CollectedRun {
     output: super::trail::AuditOutput,
     commitment_hex: String,
+    sealed: Vec<SealedLeg>,
 }
 
 /// Gather one auditable run from the current files; None when the
@@ -411,10 +457,35 @@ fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    // Seal every leg to its miner's pubkey NOW (the resolver needs
+    // live wallets); the payloads persist in the JSONL line and ride
+    // into the on-chain anchor transaction at submit time.
+    let sealed = seal_legs(&output.set.legs, window, &miner_pubkey);
     Some(CollectedRun {
         output,
         commitment_hex,
+        sealed,
     })
+}
+
+/// The persisted JSONL line: the committed record (its fields back the
+/// cross-machine commitment) plus the sealed per-miner payloads OUTSIDE
+/// the commitment — they are private delivery, not consensus data.
+fn record_line(run: &CollectedRun) -> String {
+    let mut v: serde_json::Value =
+        serde_json::from_str(&run.output.record).unwrap_or_default();
+    v["sealed"] = serde_json::json!(run
+        .sealed
+        .iter()
+        .map(|s| {
+            serde_json::json!({
+                "miner": s.miner,
+                "ephemeral": s.ephemeral_pubkey,
+                "payload": s.payload_hex,
+            })
+        })
+        .collect::<Vec<_>>());
+    serde_json::to_string(&v).unwrap_or_else(|_| run.output.record.clone())
 }
 
 /// Split file (`coinbase_outputs.json`) -> (miner, address, sats).
@@ -682,9 +753,10 @@ mod tests {
                     signature_single: "ef".repeat(70),
                 })
                 .collect();
-        let resolver = |miner: &str| -> Option<PublicKey> {
-            secrets.get(miner).map(|sk| PublicKey::from_secret_key(&secp, sk))
-        };
+        let resolver =
+            |miner: &str, _addr: &str| -> Option<PublicKey> {
+                secrets.get(miner).map(|sk| PublicKey::from_secret_key(&secp, sk))
+            };
         let sealed = super::seal_legs(&legs, 7, &resolver);
         assert_eq!(sealed.len(), 2, "the nokey miner is skipped");
 
