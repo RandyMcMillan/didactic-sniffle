@@ -544,6 +544,15 @@ pub fn run() {
             "private protocol pool: rbitcoin takes transactions ONLY from the protocol channel (p2p tx relay refused)"
         );
     }
+    if args.dashboard {
+        // Bannered so the URL survives a wall of trace logging — grep for
+        // POOL DASHBOARD.
+        println!("============================================================");
+        println!(
+            "  POOL DASHBOARD  http://127.0.0.1:{DASHBOARD_PORT}/dashboard/"
+        );
+        println!("============================================================");
+    }
     let btc_node =
         chain::ensure_chain_node(&paths::datadir(), net, private_pool);
     let _wallet_ok = chain::start_wallet_sidecar(net);
