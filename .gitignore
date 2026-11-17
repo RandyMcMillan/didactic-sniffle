@@ -17,3 +17,5 @@ gemini-code-*
 /_data/
 /_data-wallet/
 /_data-t5/
+
+**.DS_Store
