@@ -89,6 +89,7 @@ function refreshTheme() {
         selfFill: v("--node-self-fill", "#00331a"),
         meshPeer: v("--mesh-peer", "#58a6ff"),
         chainForeign: v("--chain-foreign", "#f85149"),
+        machineForeign: v("--machine-foreign", "#ff9100"),
         edgeHot: v("--edge-hot", "#8b949e"),
         slew: v("--slew", "#ffd740"),
     };
@@ -152,6 +153,7 @@ const state = {
     chains: {},          // bitcoin network (from heartbeats) -> heartbeat count
     nodeChain: {},       // peerId -> chain from its heartbeats
     localChain: null,    // the chain THIS dashboard mines (own heartbeat)
+    localIdent: null,    // our own fingerprinted ident (own heartbeat)
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -1249,7 +1251,8 @@ function drawMeshLegend() {
     legend.innerHTML = Object.entries(TOPIC_COLORS)
         .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
         .join("") +
-        "<span><span class='swatch' style='background:var(--border)'></span>swarm link</span>";
+        "<span><span class='swatch' style='background:var(--border)'></span>swarm link</span>" +
+        "<span><span class='swatch' style='background:" + THEME.machineForeign + "'></span>remote machine</span>";
 }
 
 // Pool Mesh placeholder: the gnostr logo sits in the canvas, dimmed, until
@@ -1354,14 +1357,25 @@ function drawMesh() {
         // for a member of this mesh.
         const foreignChain = nodeChain && state.localChain &&
             nodeChain !== state.localChain;
+        // A node whose ident fingerprint differs from ours belongs to
+        // ANOTHER MACHINE of the same mesh: same chain, different pool of
+        // nodes. Dotted ring so the two machines read separately even
+        // when their short names collide (two "pool-1"s).
+        const nodeFp = (state.names[id] || "").split("@")[1] || null;
+        const localFp = state.localIdent
+            ? state.localIdent.split("@")[1]
+            : null;
+        const foreignMachine =
+            !foreignChain && !!nodeFp && !!localFp && nodeFp !== localFp;
         const inMesh = Object.values(state.edges).some(
             (e) => (e.a === id || e.b === id) && Object.keys(e.topics).length
         );
         ctx.fillStyle = isSelf ? THEME.selfFill : THEME.panel;
         ctx.strokeStyle = isSelf ? THEME.accent
             : foreignChain ? THEME.chainForeign
+            : foreignMachine ? THEME.machineForeign
             : inMesh ? THEME.meshPeer : THEME.border;
-        ctx.setLineDash(foreignChain ? [4, 3] : []);
+        ctx.setLineDash(foreignChain ? [4, 3] : foreignMachine ? [2, 3] : []);
         ctx.lineWidth = isSelf ? 3 : 2;
         ctx.beginPath();
         ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
@@ -1571,6 +1585,11 @@ function pushMessage(topic, msg) {
                 // Our own node's heartbeat: this is the chain being mined
                 // here — the badge should show THIS one, not the mesh mix.
                 state.localChain = obj.chain;
+                // Same for the machine identity: the fingerprint after '@'
+                // in our ident names every node of THIS machine, so the
+                // graph can tint nodes from other machines at a glance
+                // (two "pool-1"s then read as two different pools).
+                state.localIdent = obj.pool;
             }
             const isNew = !(obj.chain in state.chains);
             state.chains[obj.chain] = (state.chains[obj.chain] || 0) + 1;
