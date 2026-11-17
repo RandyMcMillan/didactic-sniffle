@@ -44,7 +44,11 @@ and a Core `bitcoind` wallet sidecar.
   `ipfs_node` + `swarm` (mesh node lifecycle), `sidecars` (heartbeats,
   feeds, sidecar launches), `pool_server` (pleblottery launcher + TP
   peering), `cpu_miner`, `dashboard`, `hashrate`, `time_sync`, `bft_time`,
-  `topics` (pubsub codec), `child_reaper`, `paths`, `util`.
+  `topics` (pubsub codec), `pubsub` (HTTP transport: streaming sub +
+  persistent-client publish), `jobs` (payout/audit pipeline: worker pool,
+  real Bitcoin crypto, signed payout legs, OP_RETURN anchors, the audit
+  trail watcher, and the Slipstream-class submission core),
+  `child_reaper`, `paths`, `util`.
 - `src/bin/` — thin CLIs over the library: `gnostr-pool-coordinator` (the
   demo orchestrator; clap name `gnostr-pool`), `gnostr-pool-dashboard`,
   `gnostr-hashrate`, `gnostr-time-sync`. A binary is a one-line call into

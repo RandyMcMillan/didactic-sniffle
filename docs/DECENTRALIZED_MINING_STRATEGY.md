@@ -80,6 +80,30 @@ Consequences:
 - Pool software serves templates and verifies shares — it never custody
   funds.
 
+## Auditing the split: the anchor trail
+
+Every verified split also becomes a **deterministic audit artifact**
+(`src/jobs/`): the split's (miner, address, weight) entries are scaled to
+the audit subsidy and signed into per-miner CoinJoin-style legs (input *i*
+binds output *i* by a real SIGHASH_SINGLE signature), and the window's
+scores and split are committed into an OP_RETURN anchor —
+`OP_RETURN <window:8> <scores:32> <split:32>`, 76 bytes, inside Core's
+80-byte standardness envelope. Same state, same bytes, on every
+coordinator: the SHA-256 commitment over the canonical record lets one
+machine prove to another that it computed the same split from the same
+attestations. Records append to `payout-audit.jsonl` (de-duplicated by
+commitment) and gossip on the control topic.
+
+The on-chain form is deliberate and cheap for a miner: a zero-fee
+anchor transaction can only be included by the pool that FINDS the
+block — zero-fee transactions do not relay, so block inclusion is
+exactly the miner's privilege. The planned form is one anchor per
+found block (not per window), submitted to our own node's mempool with
+zero-fee local admission and mined by the pool's own templates. Until
+that flag ships (`GNOSTR_ANCHOR_SUBMIT`), the trail is
+compute-log-gossip: verifiable by any mesh member, free, and already
+live — see `payout-audit.jsonl` on any coordinator.
+
 ## Topology and fault budget
 
 Spin-up mirrors the example: `--pools 3 --miners 5`, etc. Every miner runs the
