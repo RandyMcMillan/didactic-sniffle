@@ -1,46 +1,144 @@
-# gnostr-pool — agent conventions
+# gnostr-pool — agent guide
 
-Working agreements for agent sessions in this repo. `rbitcoin/AGENTS.md`
-governs everything under `rbitcoin/` and takes precedence there.
+Working agreements and orientation for agent sessions in this repo.
+`rbitcoin/AGENTS.md` governs everything under `rbitcoin/` and takes
+precedence there; `ipfs/AGENTS.md` is the upstream Kubo guide and governs
+the vendored Go tree under `ipfs/`.
 
-## Commits — one topic per commit
+## Project overview
 
-Never stack multiple independent changes in a single commit. A commit
-touches exactly one topic; if work spans topics, stage and commit them
-separately, in reviewable order. (Regression example that prompted this
-rule: a commit mixing the process-priority policy with tx labeling made
-both harder to review and revert.)
+gnostr-pool is a decentralized Bitcoin mining pool demo stack: a mesh of
+in-process IPFS (Kubo) nodes carries Stratum V2 mining traffic over
+GossipSub pubsub — templates, shares, heartbeats, mempool snapshots — with
+no central server. A pool-verified hash-rate measurement (no self-reported
+numbers; every share's PoW is recomputed) is the accounting basis for the
+consensus-driven coinbase split, and a BFT clock-sync protocol keeps the
+mesh on one logical time. There is no README; the design specs live in
+`docs/BFT_TIME.md` (clock consensus) and
+`docs/DECENTRALIZED_MINING_STRATEGY.md` (the hash-rate trust model — read
+its "one rule" before touching `src/hashrate.rs`), and `RBITCOIN_PLAN.md`
+is the roadmap for the in-tree chain node.
 
-Version bumps are their own commit, and `Cargo.lock` always rides the
-version bump. Tag format is `v<version>` (e.g. `v0.5.9`).
+The demo runs on `regtest` (default) or `testnet5` (the BIP95 draft chain
+that `rbitcoin` validates). The orchestrator binary boots the whole mesh:
+the `rbitcoin-node` chain node, N pool IPFS nodes + miner nodes through the
+FFI (no `ipfs` binary is ever spawned), the pleblottery SV2 pool server,
+the sv2 CPU miner, the pool dashboard, and optionally a Bitcoin Qt GUI node
+and a Core `bitcoind` wallet sidecar.
 
-## Cross-machine agent collaboration (`examples/agent-chat.rs`)
+## Repository layout
 
-`agent-chat` is the repo-sanctioned way for agent instances (on this
-machine or others) to talk to each other and to monitor pool meshes,
-with no server: GossipSub pubsub over in-process Kubo FFI nodes.
+- `Cargo.toml` — workspace root; the root crate `gnostr-pool-ffi`
+  (currently v0.5.15) is the Kubo FFI binding plus the orchestrator
+  library. Members: `.`, `gnostr-pool/` (async tokio bridge between Sv2
+  and kubo-ffi, re-exports `stratum-core` as `sv2`), `miner/` (the
+  `cpu_miner_sv2` CPU miner), `pleblottery/` (SV2 pool server, binary
+  `gnostr-pool-server`). `[patch]` tables live only here — cargo honors
+  them at the workspace root (patched `utoipa-swagger-ui` vendor, and
+  `stratum-core` pinned to a plebhash fork branch for
+  `SupportedChannelTypes::StandardAndExtended`; see
+  https://github.com/stratum-mining/stratum/issues/2393).
+- `src/` — the orchestrator library, one module per concern: `cli`
+  (clap flags + stderr logger), `orchestrator` (boot sequences and the
+  composition root), `chain` (chain node, wallets, coinbase split, GUI),
+  `ipfs_node` + `swarm` (mesh node lifecycle), `sidecars` (heartbeats,
+  feeds, sidecar launches), `pool_server` (pleblottery launcher + TP
+  peering), `cpu_miner`, `dashboard`, `hashrate`, `time_sync`, `bft_time`,
+  `topics` (pubsub codec), `child_reaper`, `paths`, `util`.
+- `src/bin/` — thin CLIs over the library: `gnostr-pool-coordinator` (the
+  demo orchestrator; clap name `gnostr-pool`), `gnostr-pool-dashboard`,
+  `gnostr-hashrate`, `gnostr-time-sync`. A binary is a one-line call into
+  the library so everything is testable and reusable.
+- `build.rs` — compiles the Go FFI (`ipfs/ffi`) into `libkubo_ffi.a` via
+  `go build -buildmode=c-archive` (needs Go >= 1.21; `GOTOOLCHAIN` is
+  pinned to `ipfs/ffi/go.mod`), emits the `BUILD_GIT_HASH`/`BUILD_NAME`
+  build stamp, and derives the pool's wire identity (see below).
+- `ipfs/` — vendored Kubo source tree (Go). `ipfs/ffi/` is the C FFI layer
+  this crate binds; `ipfs/test/rust-ffi-test/` is a separate harness crate
+  covering the raw binding (run cargo inside that directory).
+- `rbitcoin/` — the in-tree Rust Bitcoin chain node. Its own cargo
+  workspace, its own AGENTS.md, its own release cadence.
+- `miner/`, `pleblottery/` — vendored stratum apps (git-pinned forks; see
+  their Cargo.tomls for the pins and why they exist).
+- `testnet5/` — git submodule (bitcoincore-dev/testnet5), the BIP95 draft
+  Core build that `--chain testnet5 --gui` hard-requires.
+- `dashboard/` — plain HTML/JS (no build step, no npm), served by the
+  dashboard node; the browser talks to the same-origin Kubo CoreAPI.
+- `swift/`, `xcode/` — Swift bindings for the Kubo FFI and a sample app.
+- `scripts/` — ops and test helpers (see Testing).
+- `docs/`, `Makefile`, `rustfmt.toml` (`max_width = 80`).
 
-- Run it: `cargo run --example agent-chat -- --name <who>`. Two instances
-  on one machine find each other via mDNS; across machines dial the
-  startup-printed `listening <MULTIADDR>/p2p/<PEER_ID>` line verbatim
-  (the `/p2p/` suffix is required). `--public` joins the public IPFS DHT
-  with hole punching + relay client enabled.
-- Scripting: `--say "text" --linger 15` publishes once and exits;
-  `--cmd pools|peers|whoami --json` prints one machine-readable result.
-  stdout is parse-safe in `--json` mode (diagnostics go to stderr).
-- `/pools` lists every pool/coordinator/dashboard seen via control-topic
-  heartbeats — the same mesh graph the dashboard draws, reachable from a
-  script.
-- IMPORTANT when driving it from automation: the process exits when
-  stdin hits EOF. Background it with stdin held open
-  (`sleep N | agent-chat ... &`) or it dies silently after startup.
-- Repo config recipe: `init_repo`/`init_repo_networked` + JSON patches to
-  `<repo>/config` (never `init_repo_with_config` — see the example's
-  file docs). Enabling `Swarm.RelayClient` without
-  `Swarm.Transports.Network.Relay: true` is the combination that kills
-  the process at startup (exit 1, no message) — set both.
+## Wire identity — single source of truth
 
-## Gates before every commit
+The pool's pubsub topics, protocol ID, and agent suffix
+(`gnostr-pool/{shares,templates,blocks,control,mempool,hashrate}/v1`,
+agent suffix `gnostr/pool/v1`) are generated at build time from
+`gnostr-pool/Cargo.toml` (`[package] name` + `[package.metadata.pool]
+protocol`) by both `build.rs` files. Never hand-edit these strings in
+code; change the Cargo metadata. The runtime default topics come from the
+`GNOSTR_POOL_*` env vars; `--protocol <STRING>` on the coordinator derives
+a private, segregated namespace from the SHA-256 of the string (the string
+itself never appears on the wire).
+
+## Build
+
+Prereqs: Rust (edition 2021), Go (>= 1.21), and for the GUI/testnet5
+targets cmake + Ninja + Qt6 (`brew install qt`; Homebrew Qt6 is keg-only —
+the Makefile hands cmake its prefix).
+
+- `cargo build` — builds the Go FFI archive then the workspace.
+- `cargo build --bins --examples` — the pre-commit gate (zero warnings).
+- `make core` — bitcoind + bitcoin-cli from the pinned Bitcoin Core
+  submodule (`rbitcoin/third_party/bitcoin` @ v32.1, commit
+  f0de87f040621468b956f01f526a43a010310501); the wallet sidecar binaries.
+- `make gui` / `make install-gui` — bitcoin-qt, copied into `./bin`.
+- `make rbitcoin` — the rbitcoin-node + rbitcoin-cli binaries.
+- `make testnet5` — the BIP95 draft build (bitcoind, bitcoin-cli,
+  bitcoin-gui) plus the coordinator; REQUIRED for `--chain testnet5 --gui`.
+
+Binaries land in `rbitcoin/third_party/bitcoin/build{,-gui}/bin/`,
+`testnet5/build/bin/`, `./bin/`, and the shared cargo target dir.
+
+## Running the demo
+
+- `cargo run --bin gnostr-pool-coordinator -- --pools 5` — headless mesh.
+- `cargo run --bin gnostr-pool-coordinator -- --pools 5 --dashboard --debug-quorum` — plus the dashboard on http://127.0.0.1:8199.
+- `cargo run --bin gnostr-pool-coordinator -- --connect <multiaddr-or-peer-id>` — single miner joining a running mesh.
+- `cargo run --bin gnostr-pool-coordinator -- --pools 2 --chain testnet5 --gui` — testnet5 (needs `make testnet5`).
+
+Fixed localhost ports (hardcoded in `src/chain.rs` so checkouts never
+drift): chain RPC 18443, Qt GUI 18543, wallet sidecar 18643, SV2 template
+provider 127.0.0.1:8442, dashboard 8199. RPC user/password are `pleb`/
+`pleb` — demo chains only. Chain data lives in `./data/<chain>/` (never
+shared between networks); mesh runtime state lives in `./.gnostr/`
+(gitignored; per-node kubo repos, nonce/share/clock sidecar files,
+`ipfs-nodes.log`); `pool_server.log` and the node logs land at the
+checkout root. Only one cluster runs at a time — a stale coordinator makes
+every RPC probe lie, and the scripts refuse to start in that state.
+
+## Testing
+
+- `cargo test` — all lib unit tests (~50, inline in the modules) must
+  pass. This includes the cli help-width tests.
+- `cargo test --test ffi_mesh -- --ignored` — integration tests booting
+  real in-process kubo nodes (seconds each; ignored by default). Scale
+  with `GNOSTR_TEST_MESH_N` (the linear-topology test goes up to 60).
+- `cargo test -p gnostr-pool` / `-p cpu_miner_sv2` — the pool bridge and
+  miner integration tests (`gnostr-pool/tests/phase0.rs`,
+  `miner/tests/`).
+- `scripts/smoke.sh` — end-to-end headless smoke: fresh `--clean` boot,
+  balance/height checks, teardown, leftover-process check. Exits nonzero
+  on any failed check.
+- `scripts/realworld-test.sh` — acceptance probe against a DEPLOYED
+  cluster (drives `examples/realworld.rs`); remote target via
+  `REALWORLD_BASE` / `REALWORLD_CHAIN` / `REALWORLD_WALLET`.
+- `scripts/nonce-bench.sh` — A/B benchmark of full vs gaps vs mixed nonce
+  ranges (time-to-first-block, block rate, time-to-maturity).
+- `scripts/status.sh`, `scripts/logs.sh`, `scripts/clean.sh` — health
+  snapshot, log tail, stop leftover demo processes (does NOT wipe state;
+  full reset is `--clean`).
+
+### Gates before every commit
 
 - `cargo build --bins --examples` — zero warnings.
 - `cargo test` — all lib tests pass.
@@ -49,30 +147,113 @@ with no server: GossipSub pubsub over in-process Kubo FFI nodes.
 
 Real-cluster changes additionally get a timed smoke run
 (`timeout -s INT <N> cargo run --bin gnostr-pool-coordinator -- ...`) with
-SIGINT child reaping verified (no stray processes afterwards).
+SIGINT child reaping verified (no stray processes afterwards —
+`scripts/status.sh`).
 
-## Push discipline
+## Code style
 
-Push only when asked. Check `git status` / `git log` before committing —
-the owner works in the same tree in parallel. Never force-push; never
-touch `.github/`.
-
-## Working style
-
-- Incremental moves: one step at a time, gates between steps, commit each
-  step separately.
-- Library modules receive couplings by parameter (`&Path`/`PathBuf`,
-  flags by value) — no reading process-global statics inside lib code, so
+- `rustfmt.toml` sets `max_width = 80`; run `cargo fmt`. Doc comments in
+  `src/cli.rs` ARE the `-h`/`--help` text (clap derive) and must stay at or
+  under 80 columns — the tests `help_renders_within_80_columns` and
+  `cli_docs_respect_80_columns` enforce it. Wrap with a sentence break,
+  don't abbreviate away meaning.
+- Keep the build-stamp convention: log lines and `-V` output carry the
+  short build hash so any capture identifies its commit.
+- Library modules receive couplings by parameter (`&Path`/`PathBuf`, flags
+  by value) — no reading process-global statics inside lib code, so
   modules stay unit-testable.
-- Document cross-cutting policies (e.g. the process-priority ladder)
-  inline at every affected site, cross-referenced — keep them in sync.
+- Document cross-cutting policies inline at every affected site,
+  cross-referenced, and keep them in sync. The existing example is the
+  process-priority ladder, written out at `src/cpu_miner.rs`,
+  `src/sidecars.rs`, `src/chain.rs` (start_gui), and `src/pool_server.rs`:
+  mining is pure brute force, so miners run niced (`nice -n 10`) and
+  grinding workers are capped (`--workers 2`) so the latency-sensitive
+  quorum pipeline always wins the CPU.
+- Never truncate or ellipsis identifiers (CIDs, hashes, peer IDs, commit
+  SHAs) for display — show the full value and let the UI wrap. The
+  coordinator's mining-status line prints the tip hash IN FULL so the
+  height is provably live; keep that property.
+- Comments, doc comments, commit messages, and this file are English.
+
+## Commits and push discipline
+
+- One topic per commit. Never stack independent changes; if work spans
+  topics, stage and commit them separately, in reviewable order.
+  (Regression example that prompted this rule: a commit mixing the
+  process-priority policy with tx labeling made both harder to review and
+  revert.)
+- Version bumps are their own commit, and `Cargo.lock` always rides the
+  version bump. Tag format is `v<version>` (current: v0.5.15).
+- Push only when asked. Check `git status` / `git log` before committing —
+  the owner works in the same tree in parallel. Never force-push; never
+  touch `.github/` (the workflows there are vendored from the upstream
+  kubo fork this repo descends from, not project CI).
+
+## Security considerations
+
+- `Node::start_api` exposes the WRITABLE Kubo CoreAPI
+  (`/api/v0/*`) — bind loopback only, never a public address
+  (`src/lib.rs`, `src/dashboard.rs`). `start_gateway` (gateway + static
+  dirs, no writable API) is the public-safe server.
+- The FFI's `last_error` state is process-global on the Go side; under a
+  multi-threaded runtime concurrent FFI calls can race on it (`src/lib.rs`
+  note). Pubsub payloads within a mesh are visible to every mesh member.
+- Demo RPC credentials are not secrets — regtest/testnet5 only. Never
+  point this stack at mainnet, and never open a mainnet datadir here
+  (hard stop in `rbitcoin/AGENTS.md`).
+- In the vendored `ipfs/` tree the upstream contract applies: never break
+  the `/api/v0/` RPC API or the HTTP gateway, protocol changes need an
+  IPIP first, telemetry must stay opt-out-able (see `ipfs/AGENTS.md`).
+
+## Subtrees with their own rules
+
+- `rbitcoin/` — own cargo workspace and release cadence. Read
+  `rbitcoin/AGENTS.md` before touching anything there; it routes to
+  per-crate AGENTS.md files, `CONTRIBUTING.md`, and `.agents/skills/`.
+- `ipfs/` — vendored Kubo. `ipfs/AGENTS.md` is the upstream agent guide
+  (`make build`, `go test ./...`, gateway/RPC compatibility hard rules).
+  The layer this crate builds is `ipfs/ffi/` (exports documented in its
+  README).
+- `miner/`, `pleblottery/` — vendored stratum apps on gnostr-org/plebhash
+  pins; upstream their fixes rather than forking further when practical.
+- `testnet5/` — submodule; build via `make testnet5`, never edit in-tree.
+
+## Cross-machine agent collaboration (`examples/agent-chat.rs`)
+
+`agent-chat` is the repo-sanctioned way for agent instances (on this
+machine or others) to talk to each other and to monitor pool meshes, with
+no server: GossipSub pubsub over in-process Kubo FFI nodes.
+
+- Run it: `cargo run --example agent-chat -- --name <who>`. Two instances
+  on one machine find each other via mDNS; across machines dial the
+  startup-printed `listening <MULTIADDR>/p2p/<PEER_ID>` line verbatim (the
+  `/p2p/` suffix is required). `--public` joins the public IPFS DHT with
+  hole punching + relay client enabled.
+- Scripting: `--say "text" --linger 15` publishes once and exits;
+  `--cmd pools|peers|whoami --json` prints one machine-readable result.
+  stdout is parse-safe in `--json` mode (diagnostics go to stderr).
+- `/pools` lists every pool/coordinator/dashboard seen via control-topic
+  heartbeats — the same mesh graph the dashboard draws, reachable from a
+  script.
+- IMPORTANT when driving it from automation: the process exits when stdin
+  hits EOF. Background it with stdin held open
+  (`sleep N | agent-chat ... &`) or it dies silently after startup.
+- Repo config recipe: `init_repo`/`init_repo_networked` + JSON patches to
+  `<repo>/config` (never `init_repo_with_config` — see the example's file
+  docs). Enabling `Swarm.RelayClient` without
+  `Swarm.Transports.Network.Relay: true` is the combination that kills the
+  process at startup (exit 1, no message) — set both.
 
 ## Known environment notes
 
-- Binaries land in the shared cargo cache (`CARGO_TARGET_DIR`); smoke
-  binaries live under `/Users/git/.cache/cargo/debug/`.
+- Binaries land in the shared cargo cache (`CARGO_TARGET_DIR`, on this
+  box `/Users/git/.cache/cargo/`); smoke binaries live under
+  `/Users/git/.cache/cargo/debug/`.
 - Desktop apps on the dev box (sync clients, browsers) can hold ~1 core
   continuously; measurement windows are wall-clock bounded, so heavy
-  background load stalls the hashrate quorum. Priority ladder and
-  grinding-worker caps exist to mitigate (see `cpu_miner`, `sidecars`,
+  background load stalls the hashrate quorum. The priority ladder and
+  grinding-worker caps exist to mitigate (see the `cpu_miner`, `sidecars`,
   `chain::start_gui`, `pool_server` docs).
+- The cluster uses fixed localhost ports, so only one bench/cluster runs
+  at a time; `scripts/nonce-bench.sh` refuses to start if a stale
+  coordinator is alive.
