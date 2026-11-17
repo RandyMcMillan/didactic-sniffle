@@ -304,8 +304,18 @@ pub fn run_miner(args: &HashrateConfig) {
             }));
         }
 
-        // The window closes on consensus time, not wall time.
-        while clock.now() < window_end {
+        // The window closes on consensus time, not wall time — but the
+        // grind LENGTH is bounded by wall time too: with sparse BFT
+        // samples the logical clock advances in bursts (each new
+        // heartbeat can jump the Marzullo estimate seconds), and a
+        // jump landing between spawn and close used to kill the
+        // window instantly, leaving rounds with ~2 hashes. Consensus
+        // decides WHEN to open and stamps the shares; wall duration
+        // guarantees the workers their full window.
+        let opened = std::time::Instant::now();
+        let wall_limit =
+            Duration::from_secs_f64(args.window_secs + args.grace_secs);
+        while clock.now() < window_end && opened.elapsed() < wall_limit {
             std::thread::sleep(Duration::from_millis(50));
         }
         stop.store(true, Ordering::Relaxed);
