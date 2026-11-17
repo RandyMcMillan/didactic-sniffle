@@ -97,12 +97,26 @@ commitment) and gossip on the control topic.
 The on-chain form is deliberate and cheap for a miner: a zero-fee
 anchor transaction can only be included by the pool that FINDS the
 block — zero-fee transactions do not relay, so block inclusion is
-exactly the miner's privilege. The planned form is one anchor per
-found block (not per window), submitted to our own node's mempool with
-zero-fee local admission and mined by the pool's own templates. Until
-that flag ships (`GNOSTR_ANCHOR_SUBMIT`), the trail is
-compute-log-gossip: verifiable by any mesh member, free, and already
-live — see `payout-audit.jsonl` on any coordinator.
+exactly the miner's privilege. The pool exercises that privilege
+end to end: every node the coordinator launches admits fee 0
+(rbitcoin-node with `--min-relay-tx-fee 0`, the Core-shaped wallet
+and Qt nodes with `-minrelaytxfee=0`), and with `GNOSTR_ANCHOR_SUBMIT=1`
+the watcher submits one anchor per found block to the pool node's own
+mempool, paying zero fee — the change output returns the entire
+input. The end-to-end proof on regtest is `scripts/audit-trail.sh`:
+the anchor's txid is read back with `getrawtransaction`.
+
+Two privacy layers ride the same transaction. Each miner's (or SV2
+cohort's) complete record — every leg, canonically serialized — is
+ECDH-sealed to the entity's own pubkey and carried as an extra
+OP_RETURN `data` output (Core's `{"data":[...]}` array form): the
+pool transports ciphertext; only the entity reads its proof. The
+aggregation itself references hashes, never payloads: the window
+commitment covers the root of the sorted per-entity record digests,
+so two coordinators prove they sealed the same records without
+revealing them. The on-chain script stays 76 bytes regardless — the
+entity root lives in the JSONL record and the cross-machine
+commitment, not in the OP_RETURN.
 
 ## Topology and fault budget
 
