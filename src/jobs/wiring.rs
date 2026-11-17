@@ -184,7 +184,27 @@ fn miner_pubkey(miner: &str, address: &str) -> Option<secp256k1::PublicKey> {
     secp256k1::PublicKey::from_slice(&bytes).ok()
 }
 
-/// Build and submit the zero-fee anchor transaction. The anchor output
+/// The createrawtransaction outputs object: the anchor script as a
+/// data output, one data output per sealed entity record (Core's
+/// `{"data":[...]}` array form — duplicate "data" keys would collapse
+/// in the RPC parser), and the change carrying the remainder. Zero
+/// fee: the change returns the entire input — inclusion is the pool's
+/// own mining privilege (every launched node admits fee=0; see chain's
+/// zero-fee argv policy).
+fn anchor_outputs_json(
+    script_hex: &str,
+    sealed_payloads: &[String],
+    change_addr: &str,
+    input_sats: u64,
+) -> String {
+    let mut data = vec![format!("\"{script_hex}\"")];
+    data.extend(sealed_payloads.iter().map(|p| format!("\"{p}\"")));
+    format!(
+        "{{\"data\":[{}],\"{change_addr}\":{:.8}}}",
+        data.join(","),
+        input_sats as f64 / 1e8
+    )
+}
 /// is the watcher's OP_RETURN script (76 bytes, inside the 80-byte
 /// envelope); the input comes from the demo wallet on whichever node
 /// answers (Qt first, sidecar fallback — both track this chain), the
@@ -225,24 +245,16 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    let sealed_outputs: String = sealed_json
-        .iter()
-        .map(|p| format!(",\"data\":\"{p}\""))
-        .collect();
     let raw_resp = wallet_rpc(
         Some("miner-hd"),
         &[
             "createrawtransaction",
             &format!("[{{\"txid\":\"{}\",\"vout\":{}}}]", input.0, input.1),
-            // The fee is 1000 sats: enough for standard mempool
-            // admission on rbitcoin today. The zero-fee form (the
-            // miner's privilege, per the design) needs rbitcoin's
-            // local zero-fee admission knob — tracked work, see
-            // DECENTRALIZED_MINING_STRATEGY.md.
-            &format!(
-                "{{\"data\":\"{script_hex}\"{sealed_outputs},\
-                 \"{change_addr}\":{:.8}}}",
-                (input.2 - 1_000) as f64 / 1e8
+            &anchor_outputs_json(
+                &script_hex,
+                &sealed_json,
+                &change_addr,
+                input.2,
             ),
         ],
     )
@@ -679,6 +691,39 @@ mod tests {
         let recovered = last_anchor(&jsonl).expect("recovered");
         assert_eq!(recovered, anchor);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The anchor pays ZERO fee: the change output returns the entire
+    /// input. Inclusion is the pool's own mining privilege — every node
+    /// the pool launches admits fee=0 (chain::zero-fee argv policy).
+    #[test]
+    fn anchor_outputs_carry_zero_fee() {
+        let addr = "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
+        let out =
+            super::anchor_outputs_json("6a4c50", &[], addr, 5_000_000_000);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["data"], serde_json::json!(["6a4c50"]));
+        assert_eq!(
+            v[addr].as_f64().unwrap(),
+            50.0,
+            "zero fee: change == input, got {}",
+            v[addr]
+        );
+        // Sealed entity records ride as extra data outputs — Core's
+        // {"data":[...]} array form, never duplicate object keys (the
+        // RPC parser would collapse those).
+        let out = super::anchor_outputs_json(
+            "6a4c50",
+            &["deadbeef".to_string(), "cafe".to_string()],
+            addr,
+            5_000_000_000,
+        );
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            v["data"],
+            serde_json::json!(["6a4c50", "deadbeef", "cafe"])
+        );
+        assert_eq!(v[addr].as_f64().unwrap(), 50.0);
     }
 
     /// The RPC body types every createrawtransaction param correctly:
