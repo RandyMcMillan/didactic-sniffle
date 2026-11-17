@@ -917,6 +917,18 @@ fn bridge_target(
     }
 }
 
+/// Classify a submitblock RPC result: Ok when the block was accepted
+/// or already known ("duplicate"/"inconclusive"/empty); Err carries
+/// Core's rejection reason. Pure for testing.
+fn submit_outcome(result: Option<&str>) -> Result<(), String> {
+    match result.map(str::trim) {
+        None | Some("") | Some("null") | Some("duplicate") | Some("inconclusive") => {
+            Ok(())
+        }
+        Some(other) => Err(other.chars().take(120).collect()),
+    }
+}
+
 /// Signet-only block bridge (TEST_MATRIX known gaps): rbitcoin serves
 /// the private signet, but its inbound version handshake stalls
 /// against Core on this network — regtest syncs fine (transport v2,
@@ -948,6 +960,7 @@ fn start_signet_block_bridge() {
             if let Some(range) = bridge_target(local, pool_tip) {
                 let first = *range.start();
                 let last = *range.end();
+                let mut first_rejection: Option<String> = None;
                 for h in range {
                     let hash = match btc(&["getblockhash", &h.to_string()]) {
                         Some(hash) => hash.trim().to_string(),
@@ -957,14 +970,30 @@ fn start_signet_block_bridge() {
                         Some(hex) => hex.trim().to_string(),
                         None => break,
                     };
-                    // null = accepted, "duplicate" = already known; both
-                    // fine. A rejection string lands in the return and
-                    // the next tick simply retries the same height.
-                    let _ = rpc(WALLET_RPC_PORT, None, &["submitblock", &hex]);
+                    let r = rpc(WALLET_RPC_PORT, None, &["submitblock", &hex]);
+                    if let Err(e) = submit_outcome(r.as_deref()) {
+                        if first_rejection.is_none() {
+                            first_rejection = Some(e);
+                        }
+                        break;
+                    }
                 }
-                println!(
-                    "signet bridge: carried blocks {first}..={last} to the sidecar"
-                );
+                // Report against what actually stuck, not what we sent.
+                let now: u64 = wbtc(None, &["getblockcount"])
+                    .and_then(|s| s.trim().parse().ok())
+                    .unwrap_or(0);
+                match first_rejection {
+                    Some(reason) => eprintln!(
+                        "signet bridge: sidecar rejected block {first}..: {reason}"
+                    ),
+                    None if now >= last => println!(
+                        "signet bridge: carried blocks {first}..={last} to the sidecar"
+                    ),
+                    None => eprintln!(
+                        "signet bridge: sidecar at {now}, expected {last} \
+                         (blocks not sticking)"
+                    ),
+                }
             }
             if !rescanned && pool_tip > 0 && local >= pool_tip {
                 // Caught up: make every loaded demo wallet rescan the
@@ -1930,6 +1959,20 @@ mod tests {
         assert_eq!(r.count(), 3);
         let r = bridge_target(100, 103).expect("three new blocks");
         assert_eq!(r.count(), 3, "no refetch of known blocks");
+    }
+
+    /// submitblock result classification: accepted/duplicate/inconclusive
+    /// (and the empty/None transport forms) are fine; anything else is
+    /// Core's rejection reason, surfaced by the bridge.
+    #[test]
+    fn submit_outcome_accepts_and_rejects() {
+        assert!(submit_outcome(None).is_ok());
+        assert!(submit_outcome(Some("")).is_ok());
+        assert!(submit_outcome(Some(" null ")).is_ok());
+        assert!(submit_outcome(Some("duplicate")).is_ok());
+        assert!(submit_outcome(Some("inconclusive")).is_ok());
+        let e = submit_outcome(Some("bad-signet-blok")).unwrap_err();
+        assert!(e.contains("bad-signet"), "{e}");
     }
 
     /// Custom signet: the Core-shaped nodes only accept blocks that
