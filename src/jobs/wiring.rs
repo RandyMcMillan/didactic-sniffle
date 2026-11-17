@@ -141,6 +141,8 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         })?;
     let input = select_utxo()?;
     let change_addr = wallet_rpc(Some("miner-hd"), &["getnewaddress"])
+        .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
+        .and_then(|v| v["result"].as_str().map(String::from))
         .ok_or("no wallet node answered getnewaddress")?;
     let raw_resp = wallet_rpc(
         Some("miner-hd"),
