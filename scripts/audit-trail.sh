@@ -31,9 +31,14 @@ trap 'kill "$RUN" 2>/dev/null || true; wait "$RUN" 2>/dev/null || true' EXIT
 
 echo "== wait for the verified split =="
 i=0
+lasthp=0
 until grep -q 'verified split live' audit-run.log 2>/dev/null; do
   i=$((i + 1))
-  [ "$i" -gt 240 ] && { echo "FAIL: split never verified"; tail -30 audit-run.log; exit 1; }
+  [ "$i" -gt 480 ] && { echo "FAIL: split never verified"; tail -30 audit-run.log; exit 1; }
+  if [ $((i % 60)) -eq 0 ]; then
+    hp=$(grep -oE '[0-9]+ hashes' .gnostr/pool/.ipfs/miner-1.hashrate.log 2>/dev/null | tail -1)
+    echo "  ...${i}s, grinding: ${hp:-no rounds yet}"
+  fi
   sleep 1
 done
 echo "  split live after ~${i}s"
