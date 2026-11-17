@@ -131,19 +131,22 @@ fn submit_anchor(run: &CollectedRun) -> Result<String, String> {
                 .collect::<String>()
         })?;
     let input = select_utxo()?;
-    let change_addr = wallet_rpc(&["getnewaddress"])
+    let change_addr = wallet_rpc(Some("miner-hd"), &["getnewaddress"])
         .ok_or("no wallet node answered getnewaddress")?;
-    let raw = wallet_rpc(&[
-        "createrawtransaction",
-        &format!(
-            "[{{\"txid\":\"{}\",\"vout\":{}}}]",
-            input.0, input.1
-        ),
-        &format!(
-            "{{\"data\":\"{script_hex}\",\"{change_addr}\":{}}}",
-            input.2
-        ),
-    ])
+    let raw = wallet_rpc(
+        Some("miner-hd"),
+        &[
+            "createrawtransaction",
+            &format!(
+                "[{{\"txid\":\"{}\",\"vout\":{}}}]",
+                input.0, input.1
+            ),
+            &format!(
+                "{{\"data\":\"{script_hex}\",\"{change_addr}\":{}}}",
+                input.2
+            ),
+        ],
+    )
     .and_then(|r| {
         // Normalize to the hex string (some builds return JSON).
         let t = r.trim().trim_matches('"');
@@ -157,12 +160,13 @@ fn submit_anchor(run: &CollectedRun) -> Result<String, String> {
         }
     })
     .ok_or("createrawtransaction failed")?;
-    let signed = wallet_rpc(&["signrawtransactionwithwallet", &raw])
-        .and_then(|r| {
-            serde_json::from_str::<serde_json::Value>(&r).ok()
-        })
-        .and_then(|v| v["hex"].as_str().map(String::from))
-        .ok_or("signrawtransactionwithwallet failed")?;
+    let signed = wallet_rpc(
+        Some("miner-hd"),
+        &["signrawtransactionwithwallet", &raw],
+    )
+    .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
+    .and_then(|v| v["hex"].as_str().map(String::from))
+    .ok_or("signrawtransactionwithwallet failed")?;
     let out = super::submit::submit_with_retry(
         &[super::submit::Endpoint::Rpc {
             port: crate::chain::RPC_PORT,
@@ -181,7 +185,7 @@ fn submit_anchor(run: &CollectedRun) -> Result<String, String> {
 /// A confirmed wallet UTXO big enough to matter, from whichever demo
 /// wallet node answers: (txid, vout, amount_sats).
 fn select_utxo() -> Result<(String, u32, u64), String> {
-    let text = wallet_rpc(&["listunspent", "1"])
+    let text = wallet_rpc(Some("miner-hd"), &["listunspent", "1"])
         .ok_or("no wallet node answered listunspent")?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("listunspent: {e}"))?;
@@ -203,10 +207,11 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
 
 /// RPC against the demo wallet nodes: Qt GUI node first (it holds the
 /// miner reward accounts), wallet sidecar fallback. Both run the demo
-/// pleb/pleb pair on fixed ports — explicit Basic auth, NOT the main
-/// node's cookie path (that was the demo's first failure: the headless
-/// run's wallet sidecar rejected cookie auth from chain::rpc).
-fn wallet_rpc(args: &[&str]) -> Option<String> {
+/// pleb/pleb pair on fixed ports with explicit Basic auth (the cookie
+/// path is the main node's). Wallet calls POST to /wallet/<name> —
+/// Core serves wallet RPCs only there, which is exactly why a root-path
+/// listunspent answered "no wallet node" in the demo runs.
+fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
     const QT: u16 = 18543;
     const SIDECAR: u16 = 18643;
     let params = args[1..]
@@ -219,6 +224,10 @@ fn wallet_rpc(args: &[&str]) -> Option<String> {
         args[0], params,
     );
     for port in [QT, SIDECAR] {
+        let path = match wallet {
+            Some(w) => format!("/wallet/{w}"),
+            None => String::new(),
+        };
         let out = crate::util::run("curl", &[
             "--disable",
             "-sf",
@@ -227,10 +236,14 @@ fn wallet_rpc(args: &[&str]) -> Option<String> {
             "-X",
             "POST",
             "--user",
-            &format!("{}:{}", crate::chain::RPC_USER, crate::chain::RPC_PASSWORD),
+            &format!(
+                "{}:{}",
+                crate::chain::RPC_USER,
+                crate::chain::RPC_PASSWORD
+            ),
             "--data-binary",
             &body,
-            &format!("http://127.0.0.1:{port}/"),
+            &format!("http://127.0.0.1:{port}{path}"),
         ]);
         if out.is_some() {
             return out;
