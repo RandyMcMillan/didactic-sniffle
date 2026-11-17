@@ -8,6 +8,8 @@
 use clap::Parser;
 use std::path::PathBuf;
 
+use crate::chain::SIGNET_CHALLENGE_DEFAULT;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "gnostr-pool",
@@ -150,11 +152,33 @@ pub struct Args {
 
     /// Custom signet: mint a signed block every SECS (0 = off).
     ///
-    /// rbitcoin produces the block itself against the OP_TRUE challenge,
-    /// so the chain advances without a miner — the payout loop runs on a
-    /// schedule. Signet only; ignored on other chains.
+    /// rbitcoin produces the block itself against the signet challenge
+    /// (--signetchallenge), so the chain advances without a miner — the
+    /// payout loop runs on a schedule. Signet only; ignored on other
+    /// chains.
     #[arg(long, help_heading = "Chain", default_value_t = 0)]
     pub signet_block_time: u16,
+
+    /// Custom signet: the challenge script, hex. Default (hidden for
+    /// readability): Core's OFFICIAL signet challenge — the real
+    /// signet and its block signer; transcribed from the in-tree
+    /// Core's src/kernel/chainparams.cpp, guarded by
+    /// signet_default_challenge_matches_core_source. Pass 51 (OP_TRUE)
+    /// for the private signet the pool mints itself with
+    /// --signet-block-time — the pool holds no official-signet signer
+    /// keys and cannot mint against the default. Every launched node
+    /// (rbitcoin-node, wallet sidecar, Qt) validates blocks against
+    /// this, and the signet datadir is namespaced by its fingerprint,
+    /// so two signets never share a store. Signet only; ignored
+    /// elsewhere.
+    #[arg(
+        long,
+        help_heading = "Chain",
+        default_value = SIGNET_CHALLENGE_DEFAULT,
+        hide_default_value = true,
+        value_parser = crate::chain::valid_signet_challenge
+    )]
+    pub signetchallenge: String,
 
     /// Mesh node only, do not mine.
     #[arg(long, help_heading = "Lifecycle")]
@@ -353,5 +377,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// --signetchallenge defaults to Core's official signet challenge
+    /// (hidden from help for readability — the blob is ~140 chars), 51
+    /// selects the private mintable signet, and non-hex is rejected.
+    #[test]
+    fn signetchallenge_defaults_to_core_and_validates() {
+        use clap::Parser;
+        let args = Args::try_parse_from(["gnostr-pool-coordinator"]).unwrap();
+        assert_eq!(
+            args.signetchallenge,
+            crate::chain::SIGNET_CHALLENGE_DEFAULT
+        );
+        let args =
+            Args::try_parse_from(["x", "--signetchallenge", "51"]).unwrap();
+        assert_eq!(args.signetchallenge, "51");
+        assert!(Args::try_parse_from(["x", "--signetchallenge", "zz"]).is_err());
+        assert!(
+            Args::try_parse_from(["x", "--signetchallenge", "5"]).is_err(),
+            "odd-length hex"
+        );
     }
 }

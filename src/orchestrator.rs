@@ -545,7 +545,7 @@ pub fn run() {
     let datadir = if args.datadir == std::path::PathBuf::from("./data") {
         std::path::PathBuf::from(format!(
             "./data/{}",
-            chain::chain_subdir(args.net())
+            chain::chain_subdir(args.net(), &args.signetchallenge)
         ))
     } else {
         args.datadir.clone()
@@ -624,8 +624,9 @@ pub fn run() {
         net,
         private_pool,
         args.signet_block_time,
+        &args.signetchallenge,
     );
-    let _wallet_ok = chain::start_wallet_sidecar(net);
+    let _wallet_ok = chain::start_wallet_sidecar(net, &args.signetchallenge);
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
         chain::start_tx_notes(args.tx_notes, &btc_node.chain);
@@ -636,10 +637,21 @@ pub fn run() {
         );
     }
     if net == chain::ChainNet::Signet {
+        if args.signet_block_time > 0
+            && args.signetchallenge != chain::SIGNET_CHALLENGE_OP_TRUE
+        {
+            eprintln!(
+                "note: --signet-block-time mints blocks the pool signs \
+                 itself; the official signet challenge needs the \
+                 signer's keys, so minted blocks will NOT validate. \
+                 Use --signetchallenge 51 (OP_TRUE) for the private \
+                 mintable signet."
+            );
+        }
         chain::start_signet_minter(args.signet_block_time, net);
     }
     if args.gui {
-        chain::start_gui(net);
+        chain::start_gui(net, &args.signetchallenge);
     }
 
     let _ = std::fs::create_dir_all(paths::ipfs_home());

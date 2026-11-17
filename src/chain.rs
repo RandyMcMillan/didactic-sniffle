@@ -57,17 +57,41 @@ pub const TESTNET5_PAYOUT_ADDR: &str =
 /// (`HD_ACCOUNT_XPRV`) covers both. Never real funds.
 pub const SIGNET_PAYOUT_ADDR: &str = TESTNET5_PAYOUT_ADDR;
 
-/// Signet challenge for the demo's custom signet: the trivially-true
-/// script `OP_TRUE` (0x51). Anyone's block satisfies it, which is exactly
-/// what a private test signet wants — real consensus validation and
-/// block-production rules, zero ceremony. Hex form for rbitcoin's
-/// `--signet-challenge`.
+/// Default signet challenge: the OFFICIAL signet multisig from Bitcoin
+/// Core's chainparams (`SigNetParams`, the no-`-signetchallenge`
+/// branch) — 1-of-2 CHECKMULTISIG. This is what `--chain signet` joins
+/// by default: the real signet, with the real block signer. The hex
+/// below is transcribed from `src/kernel/chainparams.cpp` in the
+/// in-tree Core checkouts (testnet5/, rbitcoin/third_party/bitcoin/);
+/// the test `signet_default_challenge_matches_core_source` re-reads
+/// that file and fails on any drift. Pass `--signetchallenge 51`
+/// (OP_TRUE) for the private mintable signet the pool produces itself.
+pub const SIGNET_CHALLENGE_DEFAULT: &str = "512103ad5e0edad18cb1f0fc0d28a3d4f1f3e445640337489abb10404f2d1e086be430210359ef5021964fe22d6f8e05b2463c9540ce96883fe3b278760f048f5189f2e6c452ae";
+
+/// The private-signet preset: the trivially-true script `OP_TRUE`
+/// (0x51). Anyone's block satisfies it, which is exactly what a private
+/// test signet wants — real consensus validation and block-production
+/// rules, zero ceremony; the pool's `--signet-block-time` minter can
+/// produce these blocks itself (it holds no official-signet signer
+/// keys, so it CANNOT mint against [`SIGNET_CHALLENGE_DEFAULT`]).
 pub const SIGNET_CHALLENGE_OP_TRUE: &str = "51";
 
+/// Clap validator for --signetchallenge: non-empty, even-length hex.
+pub fn valid_signet_challenge(s: &str) -> Result<String, String> {
+    if s.is_empty() || s.len() % 2 != 0 {
+        return Err("signet challenge must be non-empty even-length hex".into());
+    }
+    if !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("signet challenge must be hex".into());
+    }
+    Ok(s.to_string())
+}
+
 /// Chain the cluster boots on: the local regtest, the BIP95 testnet5
-/// draft whose rules rbitcoin now validates end to end, or a custom
-/// signet (real consensus rules with an OP_TRUE challenge the pool can
-/// satisfy itself — rbitcoin can even mint blocks on a timer).
+/// draft whose rules rbitcoin now validates end to end, or signet —
+/// the OFFICIAL signet by default (Core's chainparams challenge), or
+/// a custom private signet via --signetchallenge (OP_TRUE, 51, is the
+/// mintable preset: the pool produces those blocks itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChainNet {
     Regtest,
@@ -133,8 +157,9 @@ fn rbitcoin_node_argv(
     signet_block_time: u16,
     private_pool: bool,
     addnode: Option<String>,
+    challenge: &str,
 ) -> Vec<String> {
-    let mut argv: Vec<String> = network_argv(net, signet_block_time);
+    let mut argv: Vec<String> = network_argv(net, signet_block_time, challenge);
     argv.extend([
         "--datadir".into(),
         data.to_string_lossy().into_owned(),
@@ -185,6 +210,7 @@ fn core_node_argv(
     listen: bool,
     p2p_port: u16,
     rpc_port: u16,
+    challenge: &str,
 ) -> Vec<String> {
     let mut v = vec![
         format!("-chain={}", net.as_str()),
@@ -206,7 +232,7 @@ fn core_node_argv(
         // Without this the node keeps the OFFICIAL signet challenge
         // and rejects every private block the bridge submits.
         v.push("-signetchallenge".into());
-        v.push(SIGNET_CHALLENGE_OP_TRUE.into());
+        v.push(challenge.into());
     }
     v
 }
@@ -214,11 +240,15 @@ fn core_node_argv(
 /// Network-dependent rbitcoin-node argv: the chain selector plus, for
 /// custom signet, the challenge and optional auto-mint interval.
 /// Extracted so the signet wiring is unit-testable without a node.
-fn network_argv(net: ChainNet, signet_block_time: u16) -> Vec<String> {
+fn network_argv(
+    net: ChainNet,
+    signet_block_time: u16,
+    challenge: &str,
+) -> Vec<String> {
     let mut v = vec!["--network".into(), net.as_str().into()];
     if net == ChainNet::Signet {
         v.push("--signet-challenge".into());
-        v.push(SIGNET_CHALLENGE_OP_TRUE.into());
+        v.push(challenge.into());
         if signet_block_time > 0 {
             v.push("--signet-block-time".into());
             v.push(signet_block_time.to_string());
@@ -232,12 +262,12 @@ fn network_argv(net: ChainNet, signet_block_time: u16) -> Vec<String> {
 /// fingerprint — the same per-challenge isolation Bitcoin Core uses for
 /// `-signetchallenge` data dirs, so two custom signets never share a
 /// store even if both are "signet".
-pub fn chain_subdir(net: ChainNet) -> String {
+pub fn chain_subdir(net: ChainNet, challenge: &str) -> String {
     match net {
         ChainNet::Regtest => "regtest".into(),
         ChainNet::Testnet5 => "testnet5".into(),
         ChainNet::Signet => {
-            format!("signet/{}", signet_challenge_fingerprint())
+            format!("signet/{}", signet_challenge_fingerprint(challenge))
         }
     }
 }
@@ -246,9 +276,9 @@ pub fn chain_subdir(net: ChainNet) -> String {
 /// the fingerprint a custom-signet datadir is namespaced by. Distinct
 /// challenges (OP_TRUE test signet, a real multisig signet, …) get
 /// distinct stores; same challenge, same store, on every machine.
-pub fn signet_challenge_fingerprint() -> String {
-    let bytes = hex_decode(SIGNET_CHALLENGE_OP_TRUE)
-        .expect("SIGNET_CHALLENGE_OP_TRUE is valid hex");
+pub fn signet_challenge_fingerprint(challenge: &str) -> String {
+    let bytes = hex_decode(challenge)
+        .unwrap_or_else(|| panic!("invalid signet challenge hex: {challenge}"));
     fingerprint(&bytes)
 }
 
@@ -615,6 +645,7 @@ pub fn ensure_chain_node(
     net: ChainNet,
     private_pool: bool,
     signet_block_time: u16,
+    challenge: &str,
 ) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
@@ -643,6 +674,7 @@ pub fn ensure_chain_node(
             signet_block_time,
             private_pool,
             addnode,
+            challenge,
         );
         let child = Command::new(&bin)
             .args(&argv)
@@ -685,7 +717,7 @@ pub fn ensure_chain_node(
              its rbitcoin-node), or give this run its own store with \
              --datadir ./data/{}.",
             net.as_str(),
-            chain_subdir(net),
+            chain_subdir(net, challenge),
         );
         std::process::exit(1);
     }
@@ -796,7 +828,7 @@ fn core_bin(name: &str, net: ChainNet) -> Option<String> {
 /// On testnet5 the binary must know the chain: point BITCOIND_BIN at a
 /// testnet5-capable build (e.g. the in-tree ./testnet5 build); stock Core
 /// v32 answers "Unknown chain testnet5" and dies.
-pub fn start_wallet_sidecar(net: ChainNet) -> bool {
+pub fn start_wallet_sidecar(net: ChainNet, challenge: &str) -> bool {
     if net == ChainNet::Testnet5
         && std::env::var("BITCOIND_BIN")
             .ok()
@@ -849,6 +881,7 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
             false,
             WALLET_P2P_PORT,
             WALLET_RPC_PORT,
+            challenge,
         ));
         let child = Command::new(&bin)
             .args(&argv)
@@ -922,9 +955,8 @@ fn bridge_target(
 /// Core's rejection reason. Pure for testing.
 fn submit_outcome(result: Option<&str>) -> Result<(), String> {
     match result.map(str::trim) {
-        None | Some("") | Some("null") | Some("duplicate") | Some("inconclusive") => {
-            Ok(())
-        }
+        None | Some("") | Some("null") | Some("duplicate")
+        | Some("inconclusive") => Ok(()),
         Some(other) => Err(other.chars().take(120).collect()),
     }
 }
@@ -1001,13 +1033,11 @@ fn start_signet_block_bridge() {
                 let wallets: Vec<String> = wbtc(None, &["listwallets"])
                     .and_then(|s| serde_json::from_str(&s).ok())
                     .and_then(|v: serde_json::Value| {
-                        v["result"]
-                            .as_array()
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(|w| w.as_str().map(String::from))
-                                    .collect()
-                            })
+                        v["result"].as_array().map(|a| {
+                            a.iter()
+                                .filter_map(|w| w.as_str().map(String::from))
+                                .collect()
+                        })
                     })
                     .unwrap_or_default();
                 for w in wallets {
@@ -1017,7 +1047,9 @@ fn start_signet_block_bridge() {
                         &["rescanblockchain", "0"],
                     );
                 }
-                println!("signet bridge: wallets rescanned over the bridged chain");
+                println!(
+                    "signet bridge: wallets rescanned over the bridged chain"
+                );
                 rescanned = true;
             }
         }
@@ -1309,7 +1341,7 @@ pub fn qt_datadir() -> String {
         .unwrap_or_else(|_| "./data-qt".to_string())
 }
 
-pub fn start_gui(net: ChainNet) -> Option<String> {
+pub fn start_gui(net: ChainNet, challenge: &str) -> Option<String> {
     // BITCOIN_QT_BIN wins; on testnet5 the in-tree t5 build is REQUIRED
     // (stock Core answers "Unknown chain testnet5" and dies, and a silent
     // fallback would open a regtest GUI against a testnet5 mesh). Missing
@@ -1451,6 +1483,7 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
             true,
             QT_P2P_PORT,
             QT_RPC_PORT,
+            challenge,
         ));
         match qt_cmd
             .args(&qt_argv)
@@ -1845,14 +1878,15 @@ mod tests {
         assert!(!ChainNet::Signet.bootstrap());
     }
 
-    /// Custom signet wiring: the OP_TRUE challenge and the optional
-    /// auto-mint interval appear only for signet, in a stable order —
-    /// this argv is what makes a private test signet come up with real
-    /// consensus rules and zero ceremony.
+    /// Custom signet wiring: the challenge and the optional auto-mint
+    /// interval appear only for signet, in a stable order — this argv
+    /// is what makes a private test signet come up with real consensus
+    /// rules and zero ceremony. The challenge is threaded, not global:
+    /// a distinct value must surface verbatim.
     #[test]
     fn signet_network_argv_carries_challenge_and_block_time() {
-        // Signet always carries the OP_TRUE challenge (51 hex).
-        let argv = network_argv(ChainNet::Signet, 0);
+        // Signet carries the challenge it was given (OP_TRUE shown).
+        let argv = network_argv(ChainNet::Signet, 0, SIGNET_CHALLENGE_OP_TRUE);
         assert_eq!(
             argv,
             vec![
@@ -1864,8 +1898,14 @@ mod tests {
         );
         assert_eq!(SIGNET_CHALLENGE_OP_TRUE, "51");
 
+        // Threading: any challenge surfaces verbatim.
+        let argv = network_argv(ChainNet::Signet, 0, "aabbcc");
+        assert!(argv
+            .windows(2)
+            .any(|w| w == ["--signet-challenge", "aabbcc"]));
+
         // A mint interval is appended when asked for.
-        let argv = network_argv(ChainNet::Signet, 30);
+        let argv = network_argv(ChainNet::Signet, 30, SIGNET_CHALLENGE_OP_TRUE);
         assert_eq!(
             argv,
             vec![
@@ -1880,7 +1920,10 @@ mod tests {
 
         // Other chains never carry signet flags.
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
-            assert_eq!(network_argv(net, 30), vec!["--network", net.as_str()]);
+            assert_eq!(
+                network_argv(net, 30, SIGNET_CHALLENGE_OP_TRUE),
+                vec!["--network", net.as_str()]
+            );
         }
     }
 
@@ -1898,6 +1941,7 @@ mod tests {
             30,
             false,
             None,
+            SIGNET_CHALLENGE_OP_TRUE,
         );
         let pos = rb
             .windows(2)
@@ -1912,6 +1956,7 @@ mod tests {
                 listen,
                 18646,
                 18643,
+                SIGNET_CHALLENGE_OP_TRUE,
             );
             assert!(
                 core.iter().any(|a| a == "-minrelaytxfee=0"),
@@ -1935,6 +1980,7 @@ mod tests {
                 listen,
                 18646,
                 18643,
+                SIGNET_CHALLENGE_DEFAULT,
             );
             assert!(
                 core.iter().any(|a| a == "-connect=127.0.0.1:38333"),
@@ -1988,12 +2034,26 @@ mod tests {
             false,
             18646,
             18643,
+            SIGNET_CHALLENGE_OP_TRUE,
         );
         let pos = core
             .windows(2)
             .position(|w| w == ["-signetchallenge", SIGNET_CHALLENGE_OP_TRUE])
-            .expect("signet core argv must carry -signetchallenge 51");
+            .expect("signet core argv must carry the challenge it was given");
         assert!(pos > 0);
+
+        // Threading: the official default surfaces verbatim too.
+        let core = core_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-wallet"),
+            false,
+            18646,
+            18643,
+            SIGNET_CHALLENGE_DEFAULT,
+        );
+        assert!(core
+            .windows(2)
+            .any(|w| w == ["-signetchallenge", SIGNET_CHALLENGE_DEFAULT]));
 
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             let core = core_node_argv(
@@ -2002,11 +2062,53 @@ mod tests {
                 false,
                 18646,
                 18643,
+                SIGNET_CHALLENGE_OP_TRUE,
             );
             assert!(
                 !core.iter().any(|a| a.starts_with("-signetchallenge")),
                 "{:?} must not carry a signet challenge",
                 net
+            );
+        }
+    }
+
+    /// The default challenge is transcribed from the in-tree Core's
+    /// chainparams; this test re-reads that source and fails on any
+    /// drift between what we hand rbitcoin-node (--signet-challenge)
+    /// and what Core validates (-signetchallenge). Skipped on machines
+    /// without the Core checkout (the const still pins the value).
+    #[test]
+    fn signet_default_challenge_matches_core_source() {
+        let candidates = [
+            "testnet5/src/kernel/chainparams.cpp",
+            "rbitcoin/third_party/bitcoin/src/kernel/chainparams.cpp",
+        ];
+        let mut checked = 0;
+        for path in candidates {
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            // The SigNetParams default branch: bin = "<hex>"_hex_v_u8;
+            // take the FIRST such assignment per file (the default —
+            // later ones are -signetchallenge overrides).
+            let hex: Option<String> = text.lines().find_map(|l| {
+                let l = l.trim();
+                let rest = l.strip_prefix("bin = \"")?;
+                let end = rest.find('"')?;
+                Some(rest[..end].to_string())
+            });
+            let Some(hex) = hex else { continue };
+            assert_eq!(
+                hex, SIGNET_CHALLENGE_DEFAULT,
+                "{path}: Core's default signet challenge drifted from \
+                 our SIGNET_CHALLENGE_DEFAULT — re-transcribe"
+            );
+            checked += 1;
+        }
+        if checked == 0 {
+            eprintln!(
+                "signet_default_challenge_matches_core_source: no in-tree \
+                 Core chainparams.cpp found — const value stands alone"
             );
         }
     }
@@ -2017,19 +2119,28 @@ mod tests {
     /// SHA-256 of the challenge script bytes, hex.
     #[test]
     fn signet_datadir_is_namespaced_by_challenge_fingerprint() {
-        assert_eq!(chain_subdir(ChainNet::Regtest), "regtest");
-        assert_eq!(chain_subdir(ChainNet::Testnet5), "testnet5");
+        assert_eq!(chain_subdir(ChainNet::Regtest, "51"), "regtest");
+        assert_eq!(chain_subdir(ChainNet::Testnet5, "51"), "testnet5");
 
-        let fp = signet_challenge_fingerprint();
+        let fp = signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE);
         assert_eq!(fp.len(), 64, "full sha256 hex, never truncated");
-        assert_eq!(chain_subdir(ChainNet::Signet), format!("signet/{fp}"));
+        assert_eq!(
+            chain_subdir(ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE),
+            format!("signet/{fp}")
+        );
 
         // The fingerprint is the sha256 of the RAW challenge bytes:
         // OP_TRUE (0x51). Distinct challenges must give distinct dirs.
         assert_eq!(fp, fingerprint(&[0x51]));
         let other = fingerprint(b"OP_TRUE OP_RETURN <deadbeef>");
         assert_ne!(fp, other);
-        let subdir = chain_subdir(ChainNet::Signet);
+        let official = chain_subdir(ChainNet::Signet, SIGNET_CHALLENGE_DEFAULT);
+        assert_ne!(
+            chain_subdir(ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE),
+            official,
+            "private and official signets never share a store"
+        );
+        let subdir = chain_subdir(ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE);
         let (head, _) = subdir.split_once('/').expect("signet/<fp> shape");
         assert_eq!(head, "signet");
     }
