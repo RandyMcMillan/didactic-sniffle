@@ -173,10 +173,12 @@ fn rbitcoin_node_argv(
 }
 
 /// Core-shaped node argv (wallet sidecar and Qt node share it): same
-/// test-vector wallet policy, peering only with the chain node, never
-/// mining. `listen` differs (sidecar off, Qt on) and the ports/datadir
-/// are the caller's. Extracted so the launch shape is unit-testable
-/// without a node.
+/// test-vector wallet policy, peering ONLY with the chain node
+/// (`-connect=` is restricted — `-addnode=` would also sync the public
+/// signet, which out-works the private OP_TRUE chain and leaves the
+/// wallet rescanned against the wrong blocks), never mining. `listen`
+/// differs (sidecar off, Qt on) and the ports/datadir are the caller's.
+/// Extracted so the launch shape is unit-testable without a node.
 fn core_node_argv(
     net: ChainNet,
     datadir: &Path,
@@ -198,7 +200,7 @@ fn core_node_argv(
         "-minrelaytxfee=0".into(),
         format!("-port={p2p_port}"),
         format!("-rpcport={rpc_port}"),
-        format!("-addnode=127.0.0.1:{}", net.p2p_port()),
+        format!("-connect=127.0.0.1:{}", net.p2p_port()),
     ];
     v
 }
@@ -828,7 +830,7 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
             }
         };
         // Like rbitcoin-node, the sidecar stays our child and dies with us.
-        // It only ever peers with the chain node (addnode) and never mines.
+        // It only ever peers with the chain node (-connect=) and never mines.
         let mut argv: Vec<String> = Vec::new();
         if net == ChainNet::Testnet5 {
             if let Some(conf) = testnet5_example_conf() {
@@ -1782,6 +1784,33 @@ mod tests {
             assert!(
                 core.iter().any(|a| a == "-minrelaytxfee=0"),
                 "core argv (listen={listen}) must admit zero fee"
+            );
+        }
+    }
+
+    /// The Core-shaped nodes must follow ONLY the pool's chain node:
+    /// -connect= (restricted) instead of -addnode= (additive). With
+    /// -addnode the sidecar also syncs the public signet, which carries
+    /// more work than the private OP_TRUE signet — the wallet then
+    /// rescans the WRONG chain, owns the payout address, and still sees
+    /// zero coinbase transactions (demo-found: txcount 0 at maturity).
+    #[test]
+    fn core_nodes_connect_only_to_the_chain_node() {
+        for listen in [false, true] {
+            let core = core_node_argv(
+                ChainNet::Signet,
+                Path::new("/tmp/pool-test-wallet"),
+                listen,
+                18646,
+                18643,
+            );
+            assert!(
+                core.iter().any(|a| a == "-connect=127.0.0.1:38333"),
+                "core argv (listen={listen}) must dial only the chain node"
+            );
+            assert!(
+                !core.iter().any(|a| a.starts_with("-addnode")),
+                "-addnode would also sync the public signet (more work)"
             );
         }
     }
