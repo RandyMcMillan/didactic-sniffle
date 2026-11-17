@@ -264,6 +264,15 @@ pub fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
         "curl",
         &[
             "-sf",
+            // Bounded: an unresponsive node must fail this call, not the
+            // whole startup. The long pole is importdescriptors on a fresh
+            // sidecar wallet — timestamp 0 rescans the whole chain
+            // (signet: ~300k blocks) while bitcoind holds the wallet lock
+            // and answers no other wallet RPC. 10 minutes is generous for
+            // that rescan; on timeout curl exits 28, the call returns
+            // None, and the caller's warning path keeps boot going.
+            "-m",
+            "600",
             "-u",
             &userpass,
             "--data-binary",
