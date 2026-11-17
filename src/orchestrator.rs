@@ -381,7 +381,7 @@ pub fn start_mining_stack(
         "coinbase: pool-verified split; mining holds until the quorum is verified"
     );
     let first_pool_api = nodes.first().map(|n| n.api);
-    let _pool = pool_server::start_pool_server(
+    let mut pool = pool_server::start_pool_server(
         None,
         first_pool_api,
         &topics.shares,
@@ -389,6 +389,19 @@ pub fn start_mining_stack(
         paths::debug_quorum(),
     )
     .expect("gnostr-pool-server failed to start");
+    // Watchdog: a pool-server death after a successful start otherwise
+    // goes unnoticed — the coordinator parks forever, the cpu miners hit
+    // connection-refused on 3333 and exit, and the quorum never verifies.
+    // Surface the exit loudly (status + a pointer to the log) so the next
+    // kill leaves evidence instead of a silent stall.
+    std::thread::spawn(move || {
+        let status = pool.wait();
+        eprintln!(
+            "gnostr-pool-server EXITED after startup ({status:?}) — \
+             mining is down; check pool_server.log and restart the \
+             coordinator"
+        );
+    });
     pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
 
