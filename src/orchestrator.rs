@@ -94,7 +94,9 @@ pub fn connect_only(
         println!("connected via {target}");
     }
     sidecars::subscribe_pool_topics(&node.handle, subs, topics);
-    sidecars::start_time_sync(&node, &paths::ipfs_home(), topics);
+    // Connect-only joins an existing mesh of unknown size: keep the
+    // conservative default budget (f=1).
+    sidecars::start_time_sync(&node, &paths::ipfs_home(), topics, 4);
     // This miner measures its hash rate for the mesh's pools.
     sidecars::start_hashrate(
         &node,
@@ -287,7 +289,12 @@ pub fn cluster_mesh(
         sidecars::subscribe_pool_topics(&n.handle, subs, topics);
     }
     for n in &all {
-        sidecars::start_time_sync(n, &paths::ipfs_home(), topics);
+        sidecars::start_time_sync(
+            n,
+            &paths::ipfs_home(),
+            topics,
+            all.len(),
+        );
         // Pool-verified hash rate: miners measure in BFT-timed windows;
         // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
         let ident = ident_of(n);

@@ -297,6 +297,7 @@ fn time_sync_args(
     peer: &str,
     clock_file: &Path,
     control_topic: &str,
+    f: usize,
 ) -> Vec<String> {
     vec![
         "--api".into(),
@@ -309,6 +310,8 @@ fn time_sync_args(
         clock_file.to_string_lossy().into_owned(),
         "--control-topic".into(),
         control_topic.into(),
+        "--f".into(),
+        f.to_string(),
     ]
 }
 
@@ -316,6 +319,7 @@ pub fn start_time_sync(
     node: &MeshNode,
     home: &Path,
     topics: &crate::topics::MeshTopics,
+    mesh_nodes: usize,
 ) {
     #[cfg(debug_assertions)]
     {
@@ -364,6 +368,12 @@ pub fn start_time_sync(
             &node.peer,
             &home.join(format!("{}.clock", node.name)),
             &topics.control,
+            // Byzantine budget sized to the mesh: f=(N-1)/3 tolerates
+            // f Byzantine nodes in an N-node mesh (N=3 -> f=0, quorum
+            // 1; N=4 -> 1; N=7 -> 2). The old fixed f=1 required 3
+            // samples that a 3-node demo mesh can never provide, so
+            // the clocks never converged and the quorum flapped.
+            (mesh_nodes.saturating_sub(1)) / 3,
         ))
         .stdout(logf.try_clone().unwrap())
         .stderr(logf)
@@ -625,6 +635,7 @@ mod tests {
             "12D3KooWtest",
             Path::new("/tmp/pool-test.clock"),
             "gnostr-pool/control/v1/regtest",
+            1,
         );
         assert_flags_accepted("gnostr-time-sync", &args);
     }
