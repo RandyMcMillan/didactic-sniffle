@@ -23,7 +23,20 @@ pub const MINER_MAX_INDEX: u16 = 99;
 
 /// The pool's wire identity, generated from the pool-bridge crate's Cargo
 /// metadata by this crate's build.rs (same source the coordinator uses).
+/// The chain is appended at runtime (`gnostr/pool/v1/regtest`) so identify
+/// and /api/v0/id reveal which bitcoin network a node belongs to.
 const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
+
+/// Agent suffix for `chain`: the build-time base plus the chain component,
+/// e.g. `gnostr/pool/v1/regtest`. An empty chain yields the bare base.
+pub(crate) fn agent_suffix(chain: &str) -> String {
+    let chain = chain.trim();
+    if chain.is_empty() {
+        AGENT_SUFFIX.to_string()
+    } else {
+        format!("{AGENT_SUFFIX}/{chain}")
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum NodeKind {
@@ -130,7 +143,14 @@ pub fn patch_config(repo: &Path, patches: Vec<(Vec<&str>, serde_json::Value)>) {
 /// Create the repo if missing (FFI default config, Ed25519 identity), then
 /// pin the pool's config keys in `<repo>/config`. Replaces the old `ipfs init`
 /// + `ipfs config` shell-outs; in-process nodes read this config at start.
-fn ipfs_node_init(path: &Path, swarm: u16, api: u16, public: bool) {
+/// `chain` scopes the agent suffix so identify shows the bitcoin network.
+fn ipfs_node_init(
+    path: &Path,
+    swarm: u16,
+    api: u16,
+    public: bool,
+    chain: &str,
+) {
     let p = path.to_string_lossy().to_string();
     if !path.join("config").exists() {
         let rc = if public {
@@ -178,8 +198,12 @@ fn ipfs_node_init(path: &Path, swarm: u16, api: u16, public: bool) {
         (vec!["Swarm", "EnableHolePunching"], false.into()),
         (vec!["Swarm", "RelayClient", "Enabled"], false.into()),
         (vec!["Swarm", "RelayService", "Enabled"], false.into()),
-        // Identify as a pool node on /api/v0/id and libp2p identify.
-        (vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into()),
+        // Identify as a pool node on /api/v0/id and libp2p identify,
+        // chain included: kubo/<ver>[/<commit>]/gnostr/pool/v1/<chain>.
+        (
+            vec!["Version", "AgentSuffix"],
+            agent_suffix(chain).into(),
+        ),
         // Allow the dashboard page to query this node's API cross-origin.
         (
             vec!["API", "HTTPHeaders", "Access-Control-Allow-Origin"],
@@ -240,6 +264,7 @@ pub fn claim_and_start(
     locks: &mut Vec<String>,
     public: bool,
     home: &Path,
+    chain: &str,
 ) -> Option<MeshNode> {
     let (swarm_b, api_b, _) = kind.bases();
     for _ in 0..10 {
@@ -271,7 +296,7 @@ pub fn claim_and_start(
         let path = home.join(&name);
         let (swarm, api) = (swarm_b + i, api_b + i);
         log::debug!("{name}: init repo {}", path.display());
-        ipfs_node_init(&path, swarm, api, public);
+        ipfs_node_init(&path, swarm, api, public, chain);
         log::debug!("{name}: starting in-process kubo node");
         let node = match Node::start(&path.to_string_lossy(), true) {
             Ok(n) => n,

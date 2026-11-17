@@ -20,9 +20,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-// The pool's wire identity, emitted by this crate's build.rs from the
-// pool-bridge crate's Cargo metadata (see build.rs::emit_pool_identity).
-const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
+// The pool's agent suffix (kubo/<ver>[/<commit>]/gnostr/pool/v1/<chain>) is
+// composed at runtime from the build-time base in ipfs_node::agent_suffix,
+// since the chain is a runtime value (see build.rs::emit_pool_identity).
 
 // Dashboard node config: GossipSub on, no public bootstrap, loopback swarm on
 // an ephemeral port, no DHT (peers are connected explicitly), mDNS on for
@@ -70,13 +70,16 @@ impl Dashboard {
         if !repo.join("config").exists() {
             crate::init_repo_with_config(
                 &repo_str,
-                &POOL_CONFIG.replace("__AGENT_SUFFIX__", AGENT_SUFFIX),
+                &POOL_CONFIG.replace(
+                    "__AGENT_SUFFIX__",
+                    &crate::ipfs_node::agent_suffix(chain),
+                ),
             )?;
         } else {
             // Existing repos may predate the suffix baked into POOL_CONFIG;
             // heal it so the agent identity is right regardless of when the
             // repo was made.
-            heal_agent_suffix(repo);
+            heal_agent_suffix(repo, chain);
         }
 
         let node = Arc::new(Node::start(&repo_str, true)?);
@@ -171,8 +174,9 @@ impl Drop for Dashboard {
 }
 
 /// Set Version.AgentSuffix on an existing repo's config (plain JSON patch —
-/// the node reads the file at start, so no CLI round-trip is needed).
-fn heal_agent_suffix(repo: &Path) {
+/// the node reads the file at start, so no CLI round-trip is needed). The
+/// chain is included so identify reveals the bitcoin network.
+fn heal_agent_suffix(repo: &Path, chain: &str) {
     let cfg_path = repo.join("config");
     let Ok(text) = std::fs::read_to_string(&cfg_path) else {
         return;
@@ -181,7 +185,8 @@ fn heal_agent_suffix(repo: &Path) {
         return;
     };
     // IndexMut vivifies missing keys as Null, then as objects on descent.
-    cfg["Version"]["AgentSuffix"] = AGENT_SUFFIX.into();
+    cfg["Version"]["AgentSuffix"] =
+        crate::ipfs_node::agent_suffix(chain).into();
     if let Ok(out) = serde_json::to_string_pretty(&cfg) {
         let _ = std::fs::write(cfg_path, out);
     }
@@ -248,7 +253,10 @@ pub fn start(
     if repo.join("config").exists() {
         ipfs_node::patch_config(
             &repo,
-            vec![(vec!["Version", "AgentSuffix"], AGENT_SUFFIX.into())],
+            vec![(
+                vec!["Version", "AgentSuffix"],
+                ipfs_node::agent_suffix(chain).into(),
+            )],
         );
     }
     let logf = std::fs::File::create(home.join("dashboard.log")).unwrap();

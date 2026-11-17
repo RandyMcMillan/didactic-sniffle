@@ -426,12 +426,13 @@ function poolChain() {
 }
 
 // Display form of the agent string: nodes announce themselves as
-// kubo/<ver>[/<commit>]/gnostr/pool/v1 (the kubo prefix stays on the wire —
-// kubo tooling keys on it), but in the dashboard the agent is the pool:
-// show gnostr-pool/<ver>. Anything unrecognized passes through unchanged.
+// kubo/<ver>[/<commit>]/gnostr/pool/v1[/<chain>] (the kubo prefix stays on
+// the wire — kubo tooling keys on it), but in the dashboard the agent is
+// the pool: show gnostr-pool/<ver>. Anything unrecognized passes through
+// unchanged.
 function fmtAgent(a) {
     if (!a) return "—";
-    const m = a.match(/^kubo\/([^/]+)(?:\/[^/]+)?\/gnostr\/pool\/v1$/);
+    const m = a.match(/^kubo\/([^/]+)(?:\/[^/]+)?\/gnostr\/pool\/v1(?:\/[^/]+)?$/);
     return m ? "gnostr-pool/" + m[1] : a;
 }
 

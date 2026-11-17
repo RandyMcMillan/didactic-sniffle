@@ -51,6 +51,7 @@ pub fn connect_only(
         &mut locks,
         args.public,
         &paths::ipfs_home(),
+        args.net().as_str(),
     ) else {
         eprintln!("error: no free miner indices");
         std::process::exit(1);
@@ -186,6 +187,7 @@ pub fn cluster_mesh(
             &mut locks,
             args.public,
             &paths::ipfs_home(),
+            args.net().as_str(),
         ) else {
             eprintln!("error: could not start a pool node");
             std::process::exit(1);
@@ -200,6 +202,7 @@ pub fn cluster_mesh(
             &mut locks,
             args.public,
             &paths::ipfs_home(),
+            args.net().as_str(),
         ) else {
             eprintln!("error: could not start a miner node");
             std::process::exit(1);
