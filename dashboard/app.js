@@ -1214,6 +1214,18 @@ async function refreshTopology() {
         }));
     }
 
+    // Merge over the last known graph instead of replacing it: on a fresh
+    // page load the first walks run before the peer/topic polls have
+    // answered, so the walk sees an empty mesh and would blank the graph
+    // that loadState() just restored. Entries the walk didn't re-confirm
+    // survive until their heartbeat clock says stale (STALE_MS), so dead
+    // nodes still drop off.
+    for (const [id, n] of Object.entries(state.nodes)) {
+        if (!nodes[id] && !isStale(id)) nodes[id] = n;
+    }
+    for (const [k, e] of Object.entries(state.edges)) {
+        if (!edges[k] && !isStale(e.a) && !isStale(e.b)) edges[k] = e;
+    }
     state.nodes = nodes;
     state.edges = edges;
     drawMesh();
@@ -2113,6 +2125,10 @@ function poll(fn, ms) {
 // Hydrate from the last saved snapshot so panels are not empty while the
 // first polls/heartbeats arrive, then keep the snapshot fresh.
 loadState();
+// Paint the restored mesh immediately: the first live walk finishes
+// seconds later and, until its polls feed it, would draw an empty graph
+// over the snapshot (refreshTopology merges, so this renders at once).
+if (VIEW === "network" && Object.keys(state.nodes).length) drawMesh();
 setInterval(saveState, 2000);
 window.addEventListener("beforeunload", saveState);
 
