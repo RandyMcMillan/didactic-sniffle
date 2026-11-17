@@ -545,13 +545,10 @@ pub fn run() {
         );
     }
     if args.dashboard {
-        // Bannered so the URL survives a wall of trace logging — grep for
-        // POOL DASHBOARD.
-        println!("============================================================");
+        // One line, URL at the end of the line by itself for copy-paste.
         println!(
-            "  POOL DASHBOARD  http://127.0.0.1:{DASHBOARD_PORT}/dashboard/"
+            "pool dashboard:\nhttp://127.0.0.1:{DASHBOARD_PORT}/dashboard/"
         );
-        println!("============================================================");
     }
     let btc_node =
         chain::ensure_chain_node(&paths::datadir(), net, private_pool);
