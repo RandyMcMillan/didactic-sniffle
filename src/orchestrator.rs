@@ -627,12 +627,22 @@ pub fn run() {
         &args.signetchallenge,
     );
     let _wallet_ok = chain::start_wallet_sidecar(net, &args.signetchallenge);
-    if net.bootstrap() {
+    // The tx demos flood only disposable local chains: regtest, or a
+    // CUSTOM signet (a --signetchallenge that is not Core's default).
+    // The official signet is never spammed.
+    let custom_signet = net == chain::ChainNet::Signet
+        && args.signetchallenge != chain::SIGNET_CHALLENGE_DEFAULT;
+    if net.bootstrap() || custom_signet {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
         chain::start_tx_notes(args.tx_notes, &btc_node.chain);
-    } else if args.tx_spam > 0.0 || args.tx_notes > 0.0 {
+        if args.coinjoin_spam {
+            chain::start_coinjoin_spam(&btc_node.chain);
+        }
+    } else if args.tx_spam > 0.0 || args.tx_notes > 0.0 || args.coinjoin_spam {
         eprintln!(
-            "note: --tx-spam/--tx-notes are regtest-only; ignored on {}",
+            "note: --tx-spam/--tx-notes/--coinjoin-spam run on regtest \
+             and the private (--signetchallenge) signet only; ignored \
+             on {}",
             net.as_str()
         );
     }

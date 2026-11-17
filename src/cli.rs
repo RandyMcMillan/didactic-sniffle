@@ -95,21 +95,34 @@ pub struct Args {
     #[arg(long, help_heading = "Protocol")]
     pub public: bool,
 
-    /// (regtest) Self-send 0.001 BTC every SECS seconds.
+    /// Self-send 0.001 BTC every SECS seconds.
     ///
-    /// Decimals allowed. Currently disabled: needs the regtest signer
-    /// (RBITCOIN_PLAN.md Step 4).
+    /// Decimals allowed. Signs through the wallet sidecar's miner-hd
+    /// (the bootstrap coinbases it owns). Runs on regtest and the
+    /// private (--signetchallenge) signet; 0 = off.
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     pub tx_spam: f64,
 
-    /// (regtest) Alice/Bob/Charlie labeled flows every SECS seconds.
+    /// Alice/Bob/Charlie labeled flows every SECS seconds.
     ///
     /// Small cyclic sends between three demo wallets, every transaction
     /// labeled "coinjoin Alice -> Bob · origin miner-N" via settxlabel
     /// and a "from <name>" address label — so the GUI's transaction
     /// list shows origins, not bare hashes. Testing aid; 0 = off.
+    /// Runs on regtest and the private (--signetchallenge) signet.
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     pub tx_notes: f64,
+
+    /// One labeled CoinJoin-style fan-out per found block.
+    ///
+    /// Independent of --tx-spam: triggered by new block tips (no
+    /// interval). miner-hd pays Alice, Bob, and Charlie in ONE
+    /// transaction per block, labeled "coinjoin height N" — every
+    /// block carries a join the audit trail and GUI can show. Runs on
+    /// regtest and the private (--signetchallenge) signet; off on the
+    /// official signet.
+    #[arg(long, help_heading = "Chain")]
+    pub coinjoin_spam: bool,
 
     /// Also launch a Bitcoin Qt node wired into this regtest network.
     #[arg(long, help_heading = "Gui")]

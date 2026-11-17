@@ -1162,11 +1162,18 @@ pub fn ensure_qt_hd_wallet() {
 }
 
 // ---------------------------------------------------------------------------
-// --tx-spam mempool filler (regtest only)
+// --tx-spam mempool filler (regtest and the private signet)
 // ---------------------------------------------------------------------------
 
+/// Chains the tx demos may flood: the disposable local ones. The
+/// official signet is never spammed — the orchestrator only starts
+/// these on regtest or a custom (--signetchallenge) signet.
+pub fn tx_demo_chains(chain: &str) -> bool {
+    matches!(chain, "regtest" | "signet")
+}
+
 pub fn start_tx_spam(secs: f64, chain: &str) {
-    if secs <= 0.0 || chain != "regtest" {
+    if secs <= 0.0 || !tx_demo_chains(chain) {
         return;
     }
     // rbitcoin has no wallet RPC by design; self-sends sign through the
@@ -1214,7 +1221,7 @@ pub fn start_tx_spam(secs: f64, chain: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// --tx-notes labeled-flow demo (regtest only)
+// --tx-notes labeled-flow demo (regtest and the private signet)
 // ---------------------------------------------------------------------------
 
 /// The demo wallets: Alice, Bob, Charlie send to each other in a cycle
@@ -1274,13 +1281,12 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
 /// only; a testing aid for following flows in the GUI and
 /// listtransactions. Wallets are created (or loaded) and funded once
 /// from miner-hd.
-pub fn start_tx_notes(secs: f64, chain: &str) {
-    if secs <= 0.0 || chain != "regtest" {
-        return;
-    }
+/// Create the Alice/Bob/Charlie demo wallets and fund them from
+/// miner-hd until each holds more than 0.5 BTC. Shared by --tx-notes
+/// and --coinjoin-spam so either flag works standalone.
+fn ensure_note_wallets() -> bool {
     if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
-        eprintln!("note: --tx-notes needs the wallet sidecar — off");
-        return;
+        return false;
     }
     for w in TX_NOTE_WALLETS {
         if wbtc(Some(w), &["getwalletinfo"]).is_none() {
@@ -1300,6 +1306,17 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
                 );
             }
         }
+    }
+    true
+}
+
+pub fn start_tx_notes(secs: f64, chain: &str) {
+    if secs <= 0.0 || !tx_demo_chains(chain) {
+        return;
+    }
+    if !ensure_note_wallets() {
+        eprintln!("note: --tx-notes needs the wallet sidecar — off");
+        return;
     }
     println!("--tx-notes: Alice/Bob/Charlie labeled flows every {secs}s");
     std::thread::spawn(move || {
@@ -1328,6 +1345,84 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
             }
             tick += 1;
             std::thread::sleep(Duration::from_secs_f64(secs));
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// --coinjoin-spam: one labeled fan-out join per found block
+// ---------------------------------------------------------------------------
+
+/// The --coinjoin-spam label for one block's join.
+fn coinjoin_note(height: u64) -> String {
+    format!("coinjoin height {height} · miner-hd → Alice/Bob/Charlie")
+}
+
+pub fn start_coinjoin_spam(chain: &str) {
+    if !tx_demo_chains(chain) {
+        return;
+    }
+    if !ensure_note_wallets() {
+        eprintln!("note: --coinjoin-spam needs the wallet sidecar — off");
+        return;
+    }
+    println!(
+        "--coinjoin-spam: one labeled CoinJoin per found block, each \
+         carrying an OP_RETURN block report (the tip hash)"
+    );
+    std::thread::spawn(move || {
+        let mut last_tip = String::new();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let tip = match crate::chain::btc(&["getbestblockhash"]) {
+                Some(t) => t.trim().to_string(),
+                None => continue,
+            };
+            if tip == last_tip {
+                continue;
+            }
+            last_tip = tip.clone();
+            let height: u64 = crate::chain::btc(&["getblockcount"])
+                .and_then(|h| h.trim().parse().ok())
+                .unwrap_or(0);
+            // One transaction per block: an OP_RETURN reporting the
+            // block (its tip hash) plus a fan-out paying all three
+            // demo wallets — the join every block carries. Fresh
+            // (pre-labeled) addresses on the receiving side, like
+            // --tx-notes. sendmany cannot carry OP_RETURN, so this is
+            // the createrawtransaction → fund → sign → send path.
+            let mut outputs = serde_json::json!({ "data": tip });
+            for w in TX_NOTE_WALLETS {
+                let addr = wbtc(Some(w), &["getnewaddress"]);
+                if let Some(a) = &addr {
+                    let _ = wbtc(Some(w), &["setlabel", a, "coinjoin fan-out"]);
+                    outputs[a] = serde_json::json!(0.001);
+                }
+            }
+            let recipients = outputs.to_string();
+            let raw = wbtc(
+                Some("miner-hd"),
+                &["createrawtransaction", "[]", &recipients],
+            );
+            let funded = raw.and_then(|r| {
+                wbtc(Some("miner-hd"), &["fundrawtransaction", &r])
+            });
+            let hex = |v: String, key: &str| {
+                serde_json::from_str::<serde_json::Value>(&v)
+                    .ok()
+                    .and_then(|j| j["result"][key].as_str().map(String::from))
+            };
+            let signed = funded.and_then(|f| hex(f, "hex")).and_then(|f| {
+                wbtc(Some("miner-hd"), &["signrawtransactionwithwallet", &f])
+            });
+            let txid = signed.and_then(|s| hex(s, "hex")).and_then(|s| {
+                wbtc(Some("miner-hd"), &["sendrawtransaction", &s])
+            });
+            if let Some(txid) = txid {
+                let note = coinjoin_note(height);
+                let _ = wbtc(Some("miner-hd"), &["settxlabel", &txid, &note]);
+                println!("--coinjoin-spam: {note} — {txid}");
+            }
         }
     });
 }
@@ -2042,8 +2137,8 @@ mod tests {
             SIGNET_CHALLENGE_OP_TRUE,
         );
         assert!(
-            core.iter()
-                .any(|a| a == &format!("-signetchallenge={SIGNET_CHALLENGE_OP_TRUE}")),
+            core.iter().any(|a| a
+                == &format!("-signetchallenge={SIGNET_CHALLENGE_OP_TRUE}")),
             "signet core argv must carry the challenge it was given (= form)"
         );
 
@@ -2058,7 +2153,8 @@ mod tests {
         );
         assert!(core
             .iter()
-            .any(|a| a == &format!("-signetchallenge={SIGNET_CHALLENGE_DEFAULT}")));
+            .any(|a| a
+                == &format!("-signetchallenge={SIGNET_CHALLENGE_DEFAULT}")));
 
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             let core = core_node_argv(
