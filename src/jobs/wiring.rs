@@ -91,7 +91,7 @@ pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
                         let _ = f.write_all(line.as_bytes());
                         let _ = f.write_all(b"\n");
                         println!(
-                            "audit trail: window {} anchored (commitment {}, {} sealed legs)",
+                            "audit trail: window {} anchored (commitment {}, {} sealed entity records)",
                             run.output.anchor.window,
                             run.commitment_hex,
                             run.sealed.len(),
@@ -126,37 +126,39 @@ fn should_submit_tip(last: &Option<String>, tip: &str) -> bool {
     last.as_deref() != Some(tip)
 }
 
-/// One sealed OP_RETURN payload per miner: the leg record, ECDH-sealed
-/// to the miner's pubkey (jobs::sealed) so only the miner reads their
-/// own payout proof. Wire layout per output: ephemeral_pubkey(33) |
-/// iv(12) | ciphertext(+16-byte GCM tag). These `data` outputs exceed
-/// Core's 80-byte standardness envelope — admissible only because the
-/// pool mines its own blocks (regtest accepts them; a signet refusal
-/// fails loudly and the plaintext anchor still carries the
-/// commitment). Miners whose pubkey the resolver cannot provide are
-/// skipped (trace-visible), never a failure.
-pub struct SealedLeg {
-    pub miner: String,
+/// One sealed OP_RETURN payload per entity: the entity's self-audit
+/// record (ALL its legs, canonically serialized — jobs::entity),
+/// ECDH-sealed to the entity's own pubkey (jobs::sealed) so only the
+/// entity reads its complete payout proof. Wire layout per output:
+/// ephemeral_pubkey(33) | iv(12) | ciphertext(+16-byte GCM tag). These
+/// `data` outputs exceed Core's 80-byte standardness envelope —
+/// admissible only because the pool mines its own blocks (regtest
+/// accepts them; a signet refusal fails loudly and the plaintext anchor
+/// still carries the commitment). Entities whose pubkey the resolver
+/// cannot provide are skipped (trace-visible), never a failure.
+pub struct SealedEntity {
+    pub entity: String,
     pub ephemeral_pubkey: String,
     pub payload_hex: String,
 }
 
-pub fn seal_legs(
-    legs: &[super::payout::PayoutLeg],
-    window: u64,
+pub fn seal_entities(
+    entities: &[super::entity::EntityRecord],
     pubkey_for: &dyn Fn(&str, &str) -> Option<secp256k1::PublicKey>,
-) -> Vec<SealedLeg> {
-    legs.iter()
-        .filter_map(|leg| {
-            let pk = pubkey_for(&leg.miner, &leg.address)?;
-            let env =
-                super::sealed::seal(&pk, window, leg_json(leg).as_bytes())
-                    .ok()?;
+) -> Vec<SealedEntity> {
+    entities
+        .iter()
+        .filter_map(|record| {
+            // The wallet is named after the entity; any of its reward
+            // addresses resolves the owning wallet's pubkey.
+            let addr = record.legs.first()?.address.clone();
+            let pk = pubkey_for(&record.entity, &addr)?;
+            let env = super::entity::seal_record(record, &pk).ok()?;
             let mut payload = env.ephemeral_pubkey.to_vec();
             payload.extend_from_slice(&env.iv);
             payload.extend_from_slice(&env.ciphertext);
-            Some(SealedLeg {
-                miner: leg.miner.clone(),
+            Some(SealedEntity {
+                entity: record.entity.clone(),
                 ephemeral_pubkey: payload[..33]
                     .iter()
                     .map(|b| format!("{b:02x}"))
@@ -200,7 +202,7 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
         .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
         .and_then(|v| v["result"].as_str().map(String::from))
         .ok_or("no wallet node answered getnewaddress")?;
-    // Sealed per-miner payloads recorded alongside this anchor ride
+    // Sealed per-entity records recorded alongside this anchor ride
     // into the same transaction: one extra OP_RETURN data output each.
     let sealed_json: Vec<String> = std::fs::read_to_string(
         &crate::paths::ipfs_home().join("payout-audit.jsonl"),
@@ -396,7 +398,7 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
 struct CollectedRun {
     output: super::trail::AuditOutput,
     commitment_hex: String,
-    sealed: Vec<SealedLeg>,
+    sealed: Vec<SealedEntity>,
 }
 
 /// Gather one auditable run from the current files; None when the
@@ -446,10 +448,13 @@ fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    // Seal every leg to its miner's pubkey NOW (the resolver needs
-    // live wallets); the payloads persist in the JSONL line and ride
-    // into the on-chain anchor transaction at submit time.
-    let sealed = seal_legs(&output.set.legs, window, &miner_pubkey);
+    // Seal every entity record to its entity's pubkey NOW (the
+    // resolver needs live wallets); the payloads persist in the JSONL
+    // line and ride into the on-chain anchor transaction at submit
+    // time. Each payload carries the entity's COMPLETE record — all
+    // its legs — so one sealed output per entity replaces E2's one
+    // per leg.
+    let sealed = seal_entities(&output.entities, &miner_pubkey);
     Some(CollectedRun {
         output,
         commitment_hex,
@@ -458,7 +463,7 @@ fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
 }
 
 /// The persisted JSONL line: the committed record (its fields back the
-/// cross-machine commitment) plus the sealed per-miner payloads OUTSIDE
+/// cross-machine commitment) plus the sealed per-entity records OUTSIDE
 /// the commitment — they are private delivery, not consensus data.
 fn record_line(run: &CollectedRun) -> String {
     let mut v: serde_json::Value =
@@ -468,7 +473,7 @@ fn record_line(run: &CollectedRun) -> String {
         .iter()
         .map(|s| {
             serde_json::json!({
-                "miner": s.miner,
+                "entity": s.entity,
                 "ephemeral": s.ephemeral_pubkey,
                 "payload": s.payload_hex,
             })
@@ -713,10 +718,11 @@ mod tests {
         );
     }
 
-    /// seal_legs: one sealed output per miner, unique ephemeral keys,
-    /// and the sealed payload opens only with the miner's secret.
+    /// seal_entities: one sealed output per entity (the whole entity
+    /// record, all its legs), unique ephemeral keys, and the payload
+    /// opens only with the entity's secret.
     #[test]
-    fn seal_legs_roundtrips_and_skips_unresolvable() {
+    fn seal_entities_roundtrips_and_skips_unresolvable() {
         use secp256k1::{PublicKey, Secp256k1, SecretKey};
         let secp = Secp256k1::new();
         let mut secrets: std::collections::HashMap<String, SecretKey> =
@@ -728,7 +734,7 @@ mod tests {
             );
         }
         let legs: Vec<super::super::payout::PayoutLeg> =
-            ["miner-1", "miner-2", "miner-3-nokey"]
+            ["miner-1", "miner-1", "miner-2", "miner-3-nokey"]
                 .iter()
                 .map(|m| super::super::payout::PayoutLeg {
                     miner: m.to_string(),
@@ -741,23 +747,29 @@ mod tests {
                     signature_single: "ef".repeat(70),
                 })
                 .collect();
+        let by_miner = |l: &super::super::payout::PayoutLeg| l.miner.clone();
+        let entities = super::super::entity::group_legs(&legs, 7, &by_miner);
+        assert_eq!(entities.len(), 3, "one record per miner entity");
+
         let resolver = |miner: &str, _addr: &str| -> Option<PublicKey> {
             secrets
                 .get(miner)
                 .map(|sk| PublicKey::from_secret_key(&secp, sk))
         };
-        let sealed = super::seal_legs(&legs, 7, &resolver);
+        let sealed = super::seal_entities(&entities, &resolver);
         assert_eq!(sealed.len(), 2, "the nokey miner is skipped");
+        assert_eq!(sealed[0].entity, "miner-1");
 
         // Distinct ephemeral keys per seal.
         let mut eph = std::collections::BTreeSet::new();
         for s in &sealed {
             assert!(eph.insert(s.ephemeral_pubkey.clone()));
-            // 33 + 12 + ciphertext(>= leg length) + 16 tag.
-            assert!(s.payload_hex.len() >= (33 + 12 + 16) * 2, "{}", s.miner);
+            // 33 + 12 + ciphertext(>= record length) + 16 tag.
+            assert!(s.payload_hex.len() >= (33 + 12 + 16) * 2, "{}", s.entity);
         }
 
-        // Only the miner's secret opens their payload; others fail.
+        // Only the entity's secret opens its payload; the opened
+        // plaintext is the COMPLETE entity record (every leg).
         for (i, s) in sealed.iter().enumerate() {
             let bytes: Vec<u8> = (0..s.payload_hex.len() / 2)
                 .map(|j| {
@@ -771,11 +783,21 @@ mod tests {
                 iv: bytes[33..45].try_into().unwrap(),
                 ciphertext: bytes[45..].to_vec(),
             };
-            let sk = &secrets[&legs[i].miner];
+            let sk = &secrets[&s.entity];
             let pk = PublicKey::from_secret_key(&secp, sk);
-            let opened =
-                super::super::sealed::open(sk, &pk, &env).expect("owner opens");
-            assert!(String::from_utf8_lossy(&opened).contains(&legs[i].miner));
+            let opened = super::super::entity::open_record(sk, &pk, &env)
+                .expect("owner opens");
+            assert_eq!(opened.entity, s.entity);
+            assert_eq!(
+                opened.legs.len(),
+                entities
+                    .iter()
+                    .find(|e| e.entity == s.entity)
+                    .unwrap()
+                    .legs
+                    .len(),
+                "every leg of the entity's record survives the seal"
+            );
         }
     }
 }
