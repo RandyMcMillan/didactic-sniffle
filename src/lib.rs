@@ -6,6 +6,7 @@ pub mod cpu_miner;
 pub mod dashboard;
 pub mod hashrate;
 pub mod ipfs_node;
+pub mod jobs;
 pub mod kubo_api;
 pub mod orchestrator;
 pub mod paths;
