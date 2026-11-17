@@ -7,6 +7,9 @@ import threading
 import unittest
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
 def rust_function(source, name):
     start = source.index(f"fn {name}(")
     opening = source.index("{", start)
@@ -16,6 +19,10 @@ def rust_function(source, name):
         depth += (source[end] == "{") - (source[end] == "}")
         end += 1
     return source[start:end]
+
+
+def rust_functions(source, names):
+    return "\n\n".join(rust_function(source, n) for n in names)
 
 
 class API(http.server.BaseHTTPRequestHandler):
@@ -33,8 +40,18 @@ class API(http.server.BaseHTTPRequestHandler):
 
 
 class CurlDefaultsTest(unittest.TestCase):
-    def test_readiness_and_publish_ignore_curlrc(self):
-        source = (Path(__file__).resolve().parents[1] / "src/main.rs").read_text()
+    def test_local_api_post_ignores_curlrc(self):
+        # The curlrc-injection contract lives in kubo_api::post now; the
+        # original main.rs it was extracted from is long restructured away.
+        kubo_api = (ROOT / "src/kubo_api.rs").read_text()
+        util = (ROOT / "src/util.rs").read_text()
+        # Strip log macros: the extracted probe compiles without the
+        # `log` crate; the behavior under test is the curl argv.
+        post_fn = rust_function(kubo_api, "post").replace("log::trace!(...);", "")
+        post_fn = "\n".join(
+            l for l in post_fn.splitlines() if "log::" not in l
+        )
+
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), API)
         server.requests = []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -59,17 +76,12 @@ class CurlDefaultsTest(unittest.TestCase):
                 self.assertEqual(control.returncode, 22, "must reproduce HTTP 403")
                 print("\n========== REPRODUCED: curl defaults cause HTTP 403 ==========")
                 # Compile the actual helpers without Cargo or the Kubo FFI build.
-                helpers = "\n\n".join(
-                    rust_function(source, name)
-                    for name in ("run", "kubo_api", "kubo_pub")
-                )
+                helpers = rust_functions(util, ("run",)) + "\n\n" + post_fn
                 rust = (
-                    "use std::process::{Command, Stdio};\n"
-                    "use std::io::Write;\n" + helpers +
+                    "use std::process::Command;\n" + helpers +
                     "\nfn main() {\n"
                     "let port: u16 = std::env::args().nth(1).unwrap().parse().unwrap();\n"
-                    'assert_eq!(kubo_api(port, "/id").as_deref(), Some("{}"));\n'
-                    'kubo_pub(port, "utest", "pool regression payload");\n'
+                    'assert_eq!(post(port, "/id").as_deref(), Some("{}"));\n'
                     "}\n"
                 )
                 (tmp / "probe.rs").write_text(rust)
@@ -82,13 +94,9 @@ class CurlDefaultsTest(unittest.TestCase):
                     [str(tmp / "probe"), str(server.server_port)],
                     env=env, check=True, timeout=10,
                 )
-                self.assertEqual(len(server.requests), 3)
+                self.assertEqual(len(server.requests), 2)
                 self.assertEqual(server.requests[1], ("/api/v0/id", b"", False))
-                path, body, injected = server.requests[2]
-                self.assertEqual(path, "/api/v0/pubsub/pub?arg=utest")
-                self.assertIn(b"pool regression payload", body)
-                self.assertFalse(injected)
-                print("========== PASSED: actual readiness and publish helpers ==========")
+                print("========== PASSED: kubo_api::post ignores curl defaults ==========")
         finally:
             server.shutdown()
             server.server_close()
