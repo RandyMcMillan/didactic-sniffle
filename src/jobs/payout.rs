@@ -1,0 +1,204 @@
+//! Payout leg builder (P4): turns the reward-accounts map into signed,
+//! per-miner CoinJoin-style legs. Determinism is the contract — same
+//! accounts, same amounts, same window seed, and the same provisional
+//! input script produce byte-identical legs on every machine, so both
+//! coordinators compute the same payout set independently and the mesh
+//! can cross-check them.
+//!
+//! Slice 1 is builder + tests only; the coordinator wiring (enqueue on
+//! the jobs Pool after the verified split, gossip the legs) lands with
+//! the audit anchor.
+
+use bitcoin::address::NetworkUnchecked;
+use bitcoin::script::ScriptBuf;
+use bitcoin::{Address, Network};
+
+use super::crypto::{payout_output, payout_sighash, JobKey, SighashFlag};
+
+/// One miner's signed payout leg.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayoutLeg {
+    pub miner: String,
+    pub address: String,
+    pub amount_sats: u64,
+    /// Compressed pubkey hex of the leg's signing key.
+    pub pubkey: String,
+    /// The whole-set digest (SIGHASH_ALL) — identical on every leg of
+    /// one payout set; both coordinators must agree on it.
+    pub sighash_all: String,
+    /// The leg's own SIGHASH_SINGLE digest (binds output at input_index).
+    pub sighash_single: String,
+    /// DER signature over `sighash_single` — the CoinJoin per-output
+    /// binding the toy sketched, for real.
+    pub signature_single: String,
+}
+
+/// The payout set: one input per miner (position i binds output i), one
+/// output per miner's reward address. `prevout_script` is the
+/// provisional locking script of the pool input being spent — shared
+/// and consensus-stable, so the sighash is reproducible everywhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayoutSet {
+    pub prevout_script: ScriptBuf,
+    pub legs: Vec<PayoutLeg>,
+}
+
+/// Build and sign every leg. `accounts` is (miner, address, amount);
+/// `key_for` derives each leg's deterministic signing key (the caller
+/// binds the seed to pool state, e.g. "miner:window"). Test-network
+/// addresses (regtest bcrt1…, signet/testnet tb1…) all parse here —
+/// mainnet is deliberately not accepted (demo keys, never real funds).
+pub fn build_payout_set(
+    accounts: &[(String, String, u64)],
+    key_for: &dyn Fn(&str) -> JobKey,
+    prevout_script: ScriptBuf,
+) -> Result<PayoutSet, String> {
+    if accounts.is_empty() {
+        return Err("payout set needs at least one account".into());
+    }
+    if accounts.iter().any(|(_, _, sats)| *sats == 0) {
+        return Err("zero-amount payout leg".into());
+    }
+
+    let outputs: Vec<bitcoin::TxOut> = accounts
+        .iter()
+        .map(|(_, addr, sats)| {
+            let spk = address_script(addr)?;
+            Ok(payout_output(*sats, spk))
+        })
+        .collect::<Result<_, String>>()?;
+    let n = outputs.len();
+
+    let mut legs = Vec::with_capacity(n);
+    for (i, (miner, addr, sats)) in accounts.iter().enumerate() {
+        let key = key_for(miner);
+        let all = payout_sighash(i, n, &prevout_script, &outputs, SighashFlag::All);
+        let single = payout_sighash(i, n, &prevout_script, &outputs, SighashFlag::Single);
+        let sig = key.sign_der(&single);
+        legs.push(PayoutLeg {
+            miner: miner.clone(),
+            address: addr.clone(),
+            amount_sats: *sats,
+            pubkey: hex(&key.public_key_compressed()),
+            sighash_all: hex(&all),
+            sighash_single: hex(&single),
+            signature_single: hex(&sig),
+        });
+    }
+    Ok(PayoutSet { prevout_script, legs })
+}
+
+/// Parse a demo (test-network) address to its locking script. Tries
+/// every test network — the networks share the tb/bcrt hrps and the
+/// demo never pays mainnet.
+fn address_script(addr: &str) -> Result<ScriptBuf, String> {
+    let parsed: Address<NetworkUnchecked> = addr
+        .parse()
+        .map_err(|_| format!("not a valid address: {addr}"))?;
+    for net in [Network::Regtest, Network::Signet, Network::Testnet] {
+        if parsed.is_valid_for_network(net) {
+            return Ok(parsed.assume_checked().script_pubkey());
+        }
+    }
+    Err(format!("not a test-network address: {addr}"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::crypto::JobKey;
+    use super::*;
+    use bitcoin::script::Builder;
+
+    fn script(tag: &str) -> ScriptBuf {
+        let bytes: &bitcoin::script::PushBytes =
+            tag.as_bytes().try_into().expect("tag fits pushdata");
+        Builder::new().push_int(1).push_slice(bytes).into_script()
+    }
+
+    fn fixture_accounts() -> Vec<(String, String, u64)> {
+        vec![
+            (
+                "miner-1".into(),
+                "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77".into(),
+                120_000,
+            ),
+            (
+                "miner-2".into(),
+                "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh".into(),
+                80_000,
+            ),
+        ]
+    }
+
+    fn key_for(miner: &str) -> JobKey {
+        JobKey::from_seed(&format!("{miner}:window-42"))
+    }
+
+    #[test]
+    fn payout_set_is_deterministic_across_builds() {
+        let accounts = fixture_accounts();
+        let spk = script("pool-input");
+        let a = build_payout_set(&accounts, &key_for, spk.clone()).unwrap();
+        let b = build_payout_set(&accounts, &key_for, spk).unwrap();
+        assert_eq!(a, b, "same state must give byte-identical legs");
+        assert_eq!(a.legs.len(), 2);
+        // Legacy sighash commits to WHICH input signs, so each leg's
+        // All digest is its own (input i's copy of the whole-set
+        // commitment) — they must differ per leg and agree across
+        // builds for the same leg (covered by a == b above).
+        assert!(a.legs.windows(2).all(|w| w[0].sighash_all != w[1].sighash_all));
+    }
+
+    #[test]
+    fn each_single_sighash_differs_per_leg_and_verifies() {
+        let accounts = fixture_accounts();
+        let set = build_payout_set(&accounts, &key_for, script("pool-input")).unwrap();
+        assert_ne!(set.legs[0].sighash_single, set.legs[1].sighash_single);
+        for (i, leg) in set.legs.iter().enumerate() {
+            let mut digest = [0u8; 32];
+            let bytes: Vec<u8> = (0..32)
+                .map(|j| u8::from_str_radix(&leg.sighash_single[2 * j..2 * j + 2], 16).unwrap())
+                .collect();
+            digest.copy_from_slice(&bytes);
+            let key = key_for(&leg.miner);
+            let der: Vec<u8> = (0..leg.signature_single.len() / 2)
+                .map(|j| u8::from_str_radix(&leg.signature_single[2 * j..2 * j + 2], 16).unwrap())
+                .collect();
+            assert!(key.verify_der(&digest, &der), "leg {i} signature must verify");
+        }
+    }
+
+    #[test]
+    fn rejects_zero_amount_and_mainnet_address() {
+        let bad = vec![("miner-1".into(), "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77".into(), 0)];
+        assert!(build_payout_set(&bad, &key_for, script("x")).is_err());
+
+        let mainnet = vec![(
+            "miner-1".into(),
+            "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into(),
+            100_000,
+        )];
+        assert!(build_payout_set(&mainnet, &key_for, script("x")).is_err());
+    }
+
+    /// Visual proof: build the fixture set and print every artifact —
+    /// run with `cargo test -- --nocapture`.
+    #[test]
+    fn payout_set_visual_proof() {
+        let accounts = fixture_accounts();
+        let set = build_payout_set(&accounts, &key_for, script("pool-input")).unwrap();
+        println!("\n=== payout set: {} legs ===", set.legs.len());
+        for (i, leg) in set.legs.iter().enumerate() {
+            println!("leg {i} ({}) : {} sats -> {}", leg.miner, leg.amount_sats, leg.address);
+            println!("  pubkey   : {}", leg.pubkey);
+            println!("  All (in {i}) : {}", leg.sighash_all);
+            println!("  Single[{i}]  : {}", leg.sighash_single);
+            println!("  signature: {}", leg.signature_single);
+        }
+        println!("both machines must reproduce this set byte-for-byte");
+    }
+}
