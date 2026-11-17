@@ -116,6 +116,9 @@ main { padding: 24px; flex: 1; min-height: 0; }
     gap: 16px;
 }
 .grid.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* local.html: Node identity (peer ID, agent, pubkey) needs the most
+   room; bandwidth and repo are four small numbers and a sparkline. */
+.grid.cols3.identity { grid-template-columns: 1.6fr 1.1fr 0.9fr; }
 
 .card {
     background: var(--panel);
