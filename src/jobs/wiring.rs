@@ -237,6 +237,27 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
     picked.ok_or_else(|| "no spendable utxo in the demo wallets".into())
 }
 
+/// Build the JSON-RPC body for `args`, parsing each param as JSON when
+/// possible (chain::rpc's contract). Pure — unit-tested because Core
+/// strictly types params and a mis-typed array arrives as a bare
+/// "string where array expected" 500.
+fn wallet_rpc_body(args: &[&str]) -> String {
+    let params: Vec<serde_json::Value> = args[1..]
+        .iter()
+        .map(|a| {
+            serde_json::from_str(a)
+                .unwrap_or_else(|_| serde_json::Value::String(a.to_string()))
+        })
+        .collect();
+    serde_json::json!({
+        "jsonrpc": "1.0",
+        "id": "trail",
+        "method": args[0],
+        "params": params,
+    })
+    .to_string()
+}
+
 /// RPC against the demo wallet nodes: Qt GUI node first (it holds the
 /// miner reward accounts), wallet sidecar fallback. Both run the demo
 /// pleb/pleb pair on fixed ports with explicit Basic auth (the cookie
@@ -247,22 +268,10 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
     const QT: u16 = 18543;
     const SIDECAR: u16 = 18643;
     // Params follow chain::rpc's contract: parse as JSON when possible
-    // ("1" -> number) so typed RPC params (listunspent's minconf) get
-    // their real types — Core strictly rejects string-typed numbers.
-    let params: Vec<serde_json::Value> = args[1..]
-        .iter()
-        .map(|a| {
-            serde_json::from_str(a)
-                .unwrap_or_else(|_| serde_json::Value::String(a.to_string()))
-        })
-        .collect();
-    let body = serde_json::json!({
-        "jsonrpc": "1.0",
-        "id": "trail",
-        "method": args[0],
-        "params": params,
-    })
-    .to_string();
+    // ("1" -> number, "[{...}]" -> array) so typed RPC params get
+    // their real types — Core strictly rejects string-typed values.
+    let body = wallet_rpc_body(args);
+    log::trace!("wallet_rpc body: {body}");
     for port in [QT, SIDECAR] {
         let path = match wallet {
             Some(w) => format!("/wallet/{w}"),
@@ -554,5 +563,42 @@ mod tests {
         let recovered = last_anchor(&jsonl).expect("recovered");
         assert_eq!(recovered, anchor);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The RPC body types every createrawtransaction param correctly:
+    /// inputs as a real array, outputs as a real object, amounts as
+    /// numbers — Core rejects string-typed params with a bare 500.
+    #[test]
+    fn wallet_rpc_body_types_createrawtransaction_params() {
+        let inputs = format!(
+            "[{{\"txid\":\"{}\",\"vout\":{}}}]",
+            "ab".repeat(32),
+            0
+        );
+        let outputs = format!(
+            "{{\"data\":\"{}\",\"{}\":{:.8}}}",
+            "6a08".to_string() + &"00".repeat(36),
+            "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh",
+            5_000_000_000u64 as f64 / 1e8
+        );
+        let body = super::wallet_rpc_body(&[
+            "createrawtransaction",
+            &inputs,
+            &outputs,
+        ]);
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["method"], "createrawtransaction");
+        let params = v["params"].as_array().unwrap();
+        assert!(
+            params[0].is_array(),
+            "inputs must be an array, got {}",
+            params[0]
+        );
+        assert!(
+            params[1].is_object(),
+            "outputs must be an object, got {}",
+            params[1]
+        );
+        assert_eq!(params[1]["bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh"], 50.0);
     }
 }
