@@ -33,17 +33,29 @@ const TOPIC_COLORS = {
 };
 
 // The chain component of our own agent string
-// (kubo/<ver>[/<commit>]/gnostr/pool/v1[/<chain>]); "" on legacy nodes.
-function agentChain() {
-    const m = ((state.self && state.self.AgentVersion) || "")
-        .match(/\/gnostr\/pool\/v1\/([^/]+)$/);
-    return m ? m[1] : "";
+// The chain this dashboard's node is wired for. The coordinator joined
+// the node to the chain-scoped topics at spawn (Dashboard::start), so
+// the node's OWN subscription list is the source of truth — NOT the
+// agent string: the vendored kubo fork overrides AgentVersion with its
+// own version string ("gnostr-pool/0.43.1") and never carries the
+// suffix.
+let wireChain = "";
+
+async function detectChain() {
+    try {
+        const ls = await apiJson("/pubsub/ls");
+        for (const raw of ls.Strings || []) {
+            const t = decodeTopic(raw);
+            const m = t.match(/^gnostr-pool\/control\/v1\/(.+)$/);
+            if (m) return m[1];
+        }
+    } catch { /* API not answering yet; the caller retries */ }
+    return "";
 }
 
 // The wire topics for THIS mesh: the bases plus the chain suffix.
 function poolTopics() {
-    const c = agentChain();
-    return poolTopics().map((t) => (c ? t + "/" + c : t));
+    return POOL_TOPICS.map((t) => (wireChain ? t + "/" + wireChain : t));
 }
 
 // The topic kind — "shares" for gnostr-pool/shares/v1, .../v1/regtest and
@@ -2181,4 +2193,16 @@ function startStreams() {
     (kinds === null ? all : all.filter((t) => kinds.includes(topicKind(t))))
         .forEach(streamTopic);
 }
-fetchSelf().then(startStreams);
+// Learn the chain from the node's own subscriptions (the API can lag the
+// node start; retry briefly), then open the streams — they must join the
+// chain-scoped topics, not the legacy unscoped names.
+(async () => {
+    for (let i = 0; i < 10 && !wireChain; i++) {
+        wireChain = await detectChain();
+        if (!wireChain) {
+            await new Promise((r) => setTimeout(r, 1000));
+        }
+    }
+    await fetchSelf().catch(() => {});
+    startStreams();
+})();
