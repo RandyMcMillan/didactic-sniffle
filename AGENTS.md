@@ -194,43 +194,36 @@ SIGINT child reaping verified (no stray processes afterwards —
   height is provably live; keep that property.
 - Comments, doc comments, commit messages, and this file are English.
 
-## Session standing orders (owner-approved, tracked here)
+## Repo-specific standing orders (owner-approved)
 
 Conventions the owner established during the 2026-11 chain-scoping and
-jobs-pipeline sessions. They bind agent sessions in this repo until the
-owner changes them here.
+jobs-pipeline sessions, specific to this repo. GENERAL orders (green-
+means-commit, background tests, narration, time-boxed deadlines, the
+user's terminal driving launches, push discipline) live in the user's
+`~/.agents/AGENTS.md` and apply here too; these fill the repo-specific
+gaps and win on conflicts.
 
-- Test, then commit immediately. `cargo test` green means commit —
-  nothing sits uncommitted, one topic per commit, in reviewable order.
-  Plain `cargo test` in the edit loop; `cargo test --workspace` to
-  confirm phase completion, less often.
-- Every commit message carries the tag-version trailer from
-  `gnostr git tag version`:
+- Every commit message carries the tag-version trailer from:
 
   ```
-  tag-version: v976205.1838.616639
+  gnostr git tag version
   ```
 
-- Always run tests in the background; never block the session on a
-  suite. Narrate every step (what and why) — no silent waits. When the
-  owner says STOP, stop acting and explain first.
-- Deadlines are time-boxed: when the owner gives a window, the priority
-  is a working, verified, committed result by the deadline; polish
-  after.
-- The owner's terminal drives coordinator launches. The agent clears
-  blockers (kills stray stacks, frees ports) rather than launching
-  alongside — unless the owner is away and the stack is broken, in
-  which case the cadence (below) authorizes a clean restart.
-- Push only on the owner's explicit order (given once for that batch
-  of work; never force-push; never touch the vendored workflows in
-  `.github/` except adding new files).
+  e.g. `tag-version: v976205.1838.616639`.
+
 - **The 10-minute cadence is a standing order.** A recurring timer
   drives watchkeeping (height advancing, sv2 listener on 3333, mesh
-  merged, syspolicyd quiet) plus one backlog item per green increment.
-  The agent keeps the timer alive across its 7-day expiry (recreate it
-  from its own prompt). Regressions get diagnosed, gated (zero-warning
-  build + tests), committed with the tag-version trailer, and pushed
-  under the standing push order.
+  merged, syspolicyd quiet — the 12-bit share target broke the exec-
+  churn loop; if syspolicyd returns, check share publish volume first)
+  plus one backlog item per green increment. The agent keeps the timer
+  alive across its 7-day expiry (recreate it from its own prompt).
+  Regressions get diagnosed, gated (zero-warning build + tests),
+  committed with the tag-version trailer, and pushed under an explicit
+  push order.
+- Launch exception: when the owner is away and the stack is broken, the
+  cadence authorizes a clean restart (`scripts/clean.sh` + the owner's
+  command shape) — the general no-competing-launches rule resumes when
+  the owner is active.
 
 ## Commits and push discipline
 
