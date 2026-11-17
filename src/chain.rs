@@ -186,7 +186,7 @@ fn core_node_argv(
     p2p_port: u16,
     rpc_port: u16,
 ) -> Vec<String> {
-    let v = vec![
+    let mut v = vec![
         format!("-chain={}", net.as_str()),
         "-server=1".into(),
         format!("-listen={}", u8::from(listen)),
@@ -202,6 +202,12 @@ fn core_node_argv(
         format!("-rpcport={rpc_port}"),
         format!("-connect=127.0.0.1:{}", net.p2p_port()),
     ];
+    if net == ChainNet::Signet {
+        // Without this the node keeps the OFFICIAL signet challenge
+        // and rejects every private block the bridge submits.
+        v.push("-signetchallenge".into());
+        v.push(SIGNET_CHALLENGE_OP_TRUE.into());
+    }
     v
 }
 
@@ -1924,6 +1930,42 @@ mod tests {
         assert_eq!(r.count(), 3);
         let r = bridge_target(100, 103).expect("three new blocks");
         assert_eq!(r.count(), 3, "no refetch of known blocks");
+    }
+
+    /// Custom signet: the Core-shaped nodes only accept blocks that
+    /// satisfy the pool's OP_TRUE challenge — without
+    /// -signetchallenge they keep the OFFICIAL signet challenge and
+    /// submitblock rejects every private block ("block does not meet
+    /// signet challenge" class). Other networks never carry the flag.
+    #[test]
+    fn core_nodes_carry_the_signet_challenge_on_signet() {
+        let core = core_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-wallet"),
+            false,
+            18646,
+            18643,
+        );
+        let pos = core
+            .windows(2)
+            .position(|w| w == ["-signetchallenge", SIGNET_CHALLENGE_OP_TRUE])
+            .expect("signet core argv must carry -signetchallenge 51");
+        assert!(pos > 0);
+
+        for net in [ChainNet::Regtest, ChainNet::Testnet5] {
+            let core = core_node_argv(
+                net,
+                Path::new("/tmp/pool-test-wallet"),
+                false,
+                18646,
+                18643,
+            );
+            assert!(
+                !core.iter().any(|a| a.starts_with("-signetchallenge")),
+                "{:?} must not carry a signet challenge",
+                net
+            );
+        }
     }
 
     /// Custom-signet stores are namespaced by challenge fingerprint —
