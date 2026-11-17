@@ -77,8 +77,8 @@ fn main() {
         "Proof Failed: Linear script size mismatch."
     );
     assert_eq!(
-        linear_script.len(), 
-        cond_script.len(), 
+        linear_script.len(),
+        cond_script.len(),
         "Proof Failed: Linear script fee-footprint must identically match Proof 1."
     );
     println!("  -> PROOF VERIFIED: Exact fee equivalence achieved (35 bytes == 35 bytes).");
