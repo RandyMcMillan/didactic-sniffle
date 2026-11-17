@@ -222,19 +222,55 @@ pub fn start(
     {
         return;
     }
-    if kubo_api::post(port, "/id").is_some() {
-        println!(
-            "Pool dashboard already running: http://127.0.0.1:{port}/dashboard/"
-        );
-        // Still join this cluster to the dashboard node, or the new nodes
-        // never show up on the mesh graph.
-        for n in cluster {
-            swarm::connect_node(
-                port,
-                &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", n.swarm, n.peer),
+    // A listener on the port is not necessarily a USABLE dashboard: a
+    // dashboard from a killed run can hold the port for a moment while it
+    // dies (the already-running probe races the death), and an orphaned
+    // pre-chain-scope dashboard would keep gossiping the unscoped topics.
+    // Accept an existing dashboard only when its agent string carries the
+    // current chain suffix; anything else is stale — kill it via the pid
+    // file and spawn fresh below.
+    if let Some(id) = kubo_api::post(port, "/id") {
+        let ours = format!("gnostr/pool/v1/{chain}");
+        let agent = serde_json::from_str::<serde_json::Value>(&id)
+            .ok()
+            .and_then(|v| v["AgentVersion"].as_str().map(String::from))
+            .unwrap_or_default();
+        if !agent.is_empty() && agent.contains(&ours) {
+            println!(
+                "Pool dashboard already running: http://127.0.0.1:{port}/dashboard/"
             );
+            // Still join this cluster to the dashboard node, or the new
+            // nodes never show up on the mesh graph.
+            for n in cluster {
+                swarm::connect_node(
+                    port,
+                    &format!(
+                        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
+                        n.swarm, n.peer
+                    ),
+                );
+            }
+            return;
         }
-        return;
+        eprintln!(
+            "dashboard on {port} is stale (agent '{agent}'), respawning"
+        );
+        if let Ok(pid) = std::fs::read_to_string(home.join("dashboard.pid"))
+        {
+            if let Some(dpid) =
+                pid.lines().next().and_then(|l| l.trim().parse::<u32>().ok())
+            {
+                unsafe {
+                    libc::kill(dpid as i32, libc::SIGTERM);
+                }
+            }
+        }
+        for _ in 0..20 {
+            if !util::port_in_use(port) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
     }
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-pool-dashboard"])
