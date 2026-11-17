@@ -496,8 +496,14 @@ pub fn run() {
     }
 
     let net = args.net();
-    let topics = crate::topics::MeshTopics::derive(args.protocol.as_deref());
-    let default_proto = crate::topics::MeshTopics::derive(None).proto_id;
+    // Chain-scoped topics: a regtest mesh and a testnet5 mesh on one LAN
+    // join disjoint topic sets, so no data ever crosses chains.
+    let topics = crate::topics::MeshTopics::derive(
+        args.protocol.as_deref(),
+        net.as_str(),
+    );
+    let default_proto =
+        crate::topics::MeshTopics::derive(None, net.as_str()).proto_id;
     println!("mesh protocol: default {default_proto} (public)");
     if let Some(p) = args.protocol.as_deref() {
         println!(

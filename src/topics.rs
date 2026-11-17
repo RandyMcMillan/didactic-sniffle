@@ -62,9 +62,9 @@ mod tests {
     /// raw string never appears in any wire value.
     #[test]
     fn protocol_string_derives_private_segregated_topics() {
-        let a1 = MeshTopics::derive(Some("satoshi"));
-        let a2 = MeshTopics::derive(Some("  satoshi  "));
-        let b = MeshTopics::derive(Some("nakamoto"));
+        let a1 = MeshTopics::derive(Some("satoshi"), "regtest");
+        let a2 = MeshTopics::derive(Some("  satoshi  "), "regtest");
+        let b = MeshTopics::derive(Some("nakamoto"), "regtest");
 
         assert_eq!(a1.proto_id, a2.proto_id, "whitespace-insensitive");
         assert_eq!(a1.control, a2.control);
@@ -78,25 +78,76 @@ mod tests {
             assert!(!t.contains("satoshi"), "raw protocol string leaked: {t}");
         }
 
-        // No flag: the build-time default namespace (backwards compatible).
-        let d = MeshTopics::derive(None);
+        // Chain scoping: same protocol, different chain — disjoint meshes.
+        let t5 = MeshTopics::derive(Some("satoshi"), "testnet5");
+        assert_ne!(
+            a1.control, t5.control,
+            "same protocol, different chain: no shared topic"
+        );
+        assert_ne!(a1.proto_id, t5.proto_id);
+        assert!(
+            a1.control.ends_with("/regtest")
+                && t5.control.ends_with("/testnet5")
+        );
+
+        // No flag: the build-time default namespace, chain appended.
+        let d = MeshTopics::derive(None, "regtest");
         assert!(d.key.is_none());
-        assert_eq!(d.proto_id, env!("GNOSTR_POOL_PROTO_ID"));
-        assert_eq!(d.control, env!("GNOSTR_POOL_TOPIC_CONTROL"));
+        assert_eq!(
+            d.proto_id,
+            format!("{}/regtest", env!("GNOSTR_POOL_PROTO_ID"))
+        );
+        assert_eq!(
+            d.control,
+            format!("{}/regtest", env!("GNOSTR_POOL_TOPIC_CONTROL"))
+        );
+
+        // Empty chain: the unscoped legacy form (backwards compatible).
+        let legacy = MeshTopics::derive(None, "");
+        assert_eq!(legacy.proto_id, env!("GNOSTR_POOL_PROTO_ID"));
+        assert_eq!(legacy.control, env!("GNOSTR_POOL_TOPIC_CONTROL"));
 
         // The child-process form (key only) reproduces the same topics,
         // including the private transaction channel.
-        let from_key = MeshTopics::from_key(&a1.key.clone().unwrap());
+        let from_key =
+            MeshTopics::from_key(&a1.key.clone().unwrap(), "regtest");
         assert_eq!(from_key.control, a1.control);
         assert_eq!(from_key.proto_id, a1.proto_id);
         assert_eq!(
             from_key.transactions.as_deref(),
             Some(
-                format!("gnostr-pool/transactions/{}", a1.key.unwrap())
-                    .as_str()
+                format!(
+                    "gnostr-pool/transactions/{}/regtest",
+                    a1.key.clone().unwrap()
+                )
+                .as_str()
             )
         );
         assert!(d.transactions.is_none(), "no public transaction topic");
+    }
+
+    /// Chain segregation on the default namespace: two chains never share
+    /// a topic, and the chain suffix lands on every topic + the proto id.
+    #[test]
+    fn chain_scopes_every_default_topic() {
+        let r = MeshTopics::derive(None, "regtest");
+        let t = MeshTopics::derive(None, "testnet5");
+        for (a, b) in r.all().iter().zip(t.all().iter()) {
+            assert_ne!(a, b);
+        }
+        assert!(r.transactions.is_none() && t.transactions.is_none());
+        assert_eq!(
+            r.shares,
+            format!("{}/regtest", env!("GNOSTR_POOL_TOPIC_SHARES"))
+        );
+        assert_eq!(
+            r.hashrate,
+            format!("{}/regtest", env!("GNOSTR_POOL_TOPIC_HASHRATE"))
+        );
+        assert_eq!(
+            r.proto_id,
+            format!("{}/regtest", env!("GNOSTR_POOL_PROTO_ID"))
+        );
     }
 
     #[test]
@@ -142,6 +193,14 @@ mod tests {
 /// derives a segregated namespace from the SHA-256 of the string: the raw
 /// value is private and never appears on the wire, in logs, or in
 /// heartbeats — only the 16-hex-char key does.
+///
+/// Every topic and the protocol id carry a chain component (e.g.
+/// `regtest`, `testnet5`) so meshes on different bitcoin networks can
+/// coexist on one LAN without exchanging a single message: a regtest
+/// node joins `gnostr-pool/shares/v1/regtest`, a testnet5 node joins
+/// `gnostr-pool/shares/v1/testnet5`. An empty chain keeps the unscoped
+/// legacy form (`gnostr-pool/shares/v1`) — used by tools that predate
+/// the scoping.
 pub struct MeshTopics {
     /// The derived 16-hex key when a custom protocol is in use (`None`
     /// for the default public topics). Passed to child processes instead
@@ -161,18 +220,33 @@ pub struct MeshTopics {
     pub hashrate: String,
 }
 
+/// Append the chain component to a topic or protocol id: `.../v1`
+/// becomes `.../v1/regtest`. An empty or whitespace-only chain leaves
+/// the value unchanged (the unscoped legacy form).
+fn scoped(base: String, chain: &str) -> String {
+    let chain = chain.trim();
+    if chain.is_empty() {
+        base
+    } else {
+        format!("{base}/{chain}")
+    }
+}
+
 impl MeshTopics {
-    pub fn derive(custom: Option<&str>) -> Self {
+    pub fn derive(custom: Option<&str>, chain: &str) -> Self {
         let default = || Self {
             key: None,
-            proto_id: env!("GNOSTR_POOL_PROTO_ID").into(),
+            proto_id: scoped(env!("GNOSTR_POOL_PROTO_ID").into(), chain),
             transactions: None,
-            shares: env!("GNOSTR_POOL_TOPIC_SHARES").into(),
-            templates: env!("GNOSTR_POOL_TOPIC_TEMPLATES").into(),
-            blocks: env!("GNOSTR_POOL_TOPIC_BLOCKS").into(),
-            control: env!("GNOSTR_POOL_TOPIC_CONTROL").into(),
-            mempool: env!("GNOSTR_POOL_TOPIC_MEMPOOL").into(),
-            hashrate: env!("GNOSTR_POOL_TOPIC_HASHRATE").into(),
+            shares: scoped(env!("GNOSTR_POOL_TOPIC_SHARES").into(), chain),
+            templates: scoped(
+                env!("GNOSTR_POOL_TOPIC_TEMPLATES").into(),
+                chain,
+            ),
+            blocks: scoped(env!("GNOSTR_POOL_TOPIC_BLOCKS").into(), chain),
+            control: scoped(env!("GNOSTR_POOL_TOPIC_CONTROL").into(), chain),
+            mempool: scoped(env!("GNOSTR_POOL_TOPIC_MEMPOOL").into(), chain),
+            hashrate: scoped(env!("GNOSTR_POOL_TOPIC_HASHRATE").into(), chain),
         };
         let Some(s) = custom.map(str::trim).filter(|s| !s.is_empty()) else {
             return default();
@@ -184,18 +258,22 @@ impl MeshTopics {
                 .take(8)
                 .map(|b| format!("{b:02x}"))
                 .collect();
-        Self::from_key(&key)
+        Self::from_key(&key, chain)
     }
 
     /// Rebuild the custom-protocol topics from a derived key (the form
     /// passed to child processes on the command line — never the raw
     /// protocol string).
-    pub fn from_key(key: &str) -> Self {
-        let topic = |kind: &str| format!("gnostr-pool/{kind}/{key}");
+    pub fn from_key(key: &str, chain: &str) -> Self {
+        let topic =
+            |kind: &str| scoped(format!("gnostr-pool/{kind}/{key}"), chain);
         Self {
             key: Some(key.to_string()),
-            proto_id: format!("gnostr-pool/{key}"),
-            transactions: Some(format!("gnostr-pool/transactions/{key}")),
+            proto_id: scoped(format!("gnostr-pool/{key}"), chain),
+            transactions: Some(scoped(
+                format!("gnostr-pool/transactions/{key}"),
+                chain,
+            )),
             shares: topic("shares"),
             templates: topic("templates"),
             blocks: topic("blocks"),
