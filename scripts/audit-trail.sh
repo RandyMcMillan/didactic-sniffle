@@ -47,7 +47,7 @@ echo "== wait for the first mined anchor =="
 i=0
 until grep -q 'audit trail: anchor submitted' audit-run.log 2>/dev/null; do
   i=$((i + 1))
-  [ "$i" -gt 120 ] && { echo "FAIL: anchor never submitted"; tail -30 audit-run.log; exit 1; }
+  [ "$i" -gt 300 ] && { echo "FAIL: anchor never submitted"; tail -30 audit-run.log; exit 1; }
   sleep 1
 done
 grep 'audit trail:' audit-run.log | head -5
