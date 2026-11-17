@@ -413,6 +413,15 @@ fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
 /// require the protocol target bits, bound arrivals by the verifier's own
 /// consensus clock, dedupe — and attest one `hashrate-score` per miner
 /// window on the control topic after the window plus grace closes.
+/// A subscription stream that delivers NOTHING is indistinguishable from a
+/// dead one at the receiver: `try_recv` returns `Empty` forever, the
+/// `Disconnected` resubscribe path never fires, and the sidecar goes
+/// deaf while the node's mesh stays healthy (observed on the pool
+/// verifier: windows accepted, thousands of shares published, zero
+/// arriving — the curl stream had wedged open). Treat silence longer
+/// than this as a dead stream and resubscribe.
+pub const SUB_STALE_SECS: u64 = 120;
+
 pub fn run_verifier(args: &HashrateConfig) {
     println!(
         "{}: hash-rate verifier on {} (target {} bits)",
@@ -423,6 +432,8 @@ pub fn run_verifier(args: &HashrateConfig) {
         spawn_subscription(args.api, args.control_topic.as_str());
     let (mut hr_sub, mut hr_rx) =
         spawn_subscription(args.api, args.hashrate_topic.as_str());
+    let mut ctl_last = std::time::Instant::now();
+    let mut hr_last = std::time::Instant::now();
     let mut windows: HashMap<(String, u64), WindowState> = HashMap::new();
     // Chain tagged on every attestation payload.
     let chain = args.chain.as_str();
@@ -439,6 +450,7 @@ pub fn run_verifier(args: &HashrateConfig) {
         loop {
             match ctl_rx.try_recv() {
                 Ok(line) => {
+                    ctl_last = std::time::Instant::now();
                     let Ok(v) =
                         serde_json::from_str::<serde_json::Value>(&line)
                     else {
@@ -490,7 +502,25 @@ pub fn run_verifier(args: &HashrateConfig) {
                         );
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    if ctl_last.elapsed()
+                        >= std::time::Duration::from_secs(SUB_STALE_SECS)
+                    {
+                        println!(
+                            "{}: control stream silent for {}s; resubscribing",
+                            args.name, SUB_STALE_SECS,
+                        );
+                        resubscribe(
+                            args.api,
+                            args.control_topic.as_str(),
+                            &mut ctl_sub,
+                            &mut ctl_rx,
+                            &args.name,
+                        );
+                        ctl_last = std::time::Instant::now();
+                    }
+                    break;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     resubscribe(
                         args.api,
@@ -499,6 +529,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                         &mut ctl_rx,
                         &args.name,
                     );
+                    ctl_last = std::time::Instant::now();
                     break;
                 }
             }
@@ -508,6 +539,7 @@ pub fn run_verifier(args: &HashrateConfig) {
         loop {
             match hr_rx.try_recv() {
                 Ok(line) => {
+                    hr_last = std::time::Instant::now();
                     let Ok(v) =
                         serde_json::from_str::<serde_json::Value>(&line)
                     else {
@@ -541,7 +573,26 @@ pub fn run_verifier(args: &HashrateConfig) {
                         args.grace_secs,
                     );
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    if hr_last.elapsed()
+                        >= std::time::Duration::from_secs(SUB_STALE_SECS)
+                    {
+                        println!(
+                            "{}: hashrate stream silent for {}s; \
+                             resubscribing",
+                            args.name, SUB_STALE_SECS,
+                        );
+                        resubscribe(
+                            args.api,
+                            args.hashrate_topic.as_str(),
+                            &mut hr_sub,
+                            &mut hr_rx,
+                            &args.name,
+                        );
+                        hr_last = std::time::Instant::now();
+                    }
+                    break;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     resubscribe(
                         args.api,
@@ -550,6 +601,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                         &mut hr_rx,
                         &args.name,
                     );
+                    hr_last = std::time::Instant::now();
                     break;
                 }
             }
