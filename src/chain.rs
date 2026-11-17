@@ -174,6 +174,13 @@ fn rbitcoin_node_argv(
             .to_string_lossy()
             .into_owned(),
     ]);
+    // BIP14 identity: every node we launch marks the pool and its
+    // chain in the subversion — the first thing a peer sees in the
+    // version handshake. rbitcoin reads no conf file (explicit argv
+    // only; bitcoin.example.conf is the testnet5 Core nodes'), so
+    // without this the chain node presents rbitcoin's bare default.
+    argv.push("--ua-comment=gnostr-pool".into());
+    argv.push(format!("--ua-comment={}", net.as_str()));
     // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
     // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
     // conf key is `connect` (repeatable outbound dial target).
@@ -224,6 +231,8 @@ fn core_node_argv(
         // wallet/Qt nodes take the pool's zero-fee anchors through
         // sendrawtransaction.
         "-minrelaytxfee=0".into(),
+        // BIP14 identity, same marker as rbitcoin-node's --ua-comment.
+        "-uacomment=gnostr-pool".into(),
         format!("-port={p2p_port}"),
         format!("-rpcport={rpc_port}"),
         format!("-connect=127.0.0.1:{}", net.p2p_port()),
@@ -2258,6 +2267,43 @@ mod tests {
         assert_ne!(
             core_datadir(base, ChainNet::Signet, "51"),
             core_datadir(base, ChainNet::Signet, "52"),
+        );
+    }
+
+    /// Every launched node identifies the pool in its BIP14 subversion
+    /// (rbitcoin --ua-comment, Core -uacomment) — the marker peers see
+    /// in the version handshake, and the first thing checked when
+    /// diagnosing a stalled handshake.
+    #[test]
+    fn launched_nodes_identify_the_pool_in_subversion() {
+        let rb = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-signet"),
+            30,
+            false,
+            None,
+            SIGNET_CHALLENGE_OP_TRUE,
+        );
+        assert!(
+            rb.iter().any(|a| a == "--ua-comment=gnostr-pool"),
+            "rbitcoin-node must carry the pool marker"
+        );
+        assert!(
+            rb.iter().any(|a| a == "--ua-comment=signet"),
+            "the chain marker rides too"
+        );
+
+        let core = core_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-wallet"),
+            false,
+            18646,
+            18643,
+            SIGNET_CHALLENGE_OP_TRUE,
+        );
+        assert!(
+            core.iter().any(|a| a == "-uacomment=gnostr-pool"),
+            "Core-shaped nodes must carry the pool marker"
         );
     }
 
