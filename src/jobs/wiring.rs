@@ -198,7 +198,8 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
         .ok_or("no wallet node answered listunspent")?;
     let v: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("listunspent: {e}"))?;
-    v.as_array()
+    let picked = v
+        .as_array()
         .and_then(|arr| {
             arr.iter()
                 .filter_map(|u| {
@@ -210,8 +211,19 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
                 })
                 .filter(|(_, _, sats)| *sats >= 1_000)
                 .max_by_key(|(_, _, sats)| *sats)
-        })
-        .ok_or_else(|| "no spendable utxo in the demo wallets".into())
+        });
+    if picked.is_none() {
+        // Debug visibility: the demo showed this branch firing with a
+        // live sidecar answering probes — record what the wallet
+        // actually said and the chain height at that moment.
+        let height = crate::chain::btc(&["getblockcount"])
+            .unwrap_or_else(|| "?".into());
+        eprintln!(
+            "trail debug: select_utxo empty — listunspent={} height={height}",
+            &text[..text.len().min(200)]
+        );
+    }
+    picked.ok_or_else(|| "no spendable utxo in the demo wallets".into())
 }
 
 /// RPC against the demo wallet nodes: Qt GUI node first (it holds the
