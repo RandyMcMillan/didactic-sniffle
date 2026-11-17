@@ -122,28 +122,34 @@ fn wait_connected(a: &TestNode, b: &TestNode, timeout: Duration) {
 
 /// Wait until the publisher's gossipsub mesh for `topic` includes `want`
 /// peers. Publishing before the mesh forms silently drops messages.
-fn wait_pubsub_mesh(publisher: &Node, topic: &str, want: &[String], timeout: Duration) {
+fn wait_pubsub_mesh(
+    publisher: &Node,
+    topic: &str,
+    want: &[String],
+    timeout: Duration,
+) {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if let Ok(peers) = publisher.pubsub_peers(topic) {
-            if want.iter().all(|w| peers.iter().any(|p| p.contains(w.as_str())))
+            if want
+                .iter()
+                .all(|w| peers.iter().any(|p| p.contains(w.as_str())))
             {
                 return;
             }
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    let have = publisher
-        .pubsub_peers(topic)
-        .unwrap_or_default()
-        .join(", ");
-    panic!("pubsub mesh never formed: want {} peers, have [{have}]", want.len());
+    let have = publisher.pubsub_peers(topic).unwrap_or_default().join(", ");
+    panic!(
+        "pubsub mesh never formed: want {} peers, have [{have}]",
+        want.len()
+    );
 }
 
 fn short(peer: &str) -> &str {
     &peer[..12.min(peer.len())]
 }
-
 
 /// Poll a subscription until a message from `from` arrives, skipping any
 /// others (a node's own subscription also receives its own publishes).
@@ -168,7 +174,6 @@ fn recv_from(
         }
     }
 }
-
 
 /// Publish with retry until the payload crosses to the subscriber: a
 /// gossipsub publish that races mesh formation is dropped forever (no
@@ -215,9 +220,8 @@ fn two_nodes_pubsub_roundtrip() {
             .pubsub_subscribe(&topic)
             .expect("alice subscribe"),
     );
-    let bob_sub = Arc::new(
-        bob.node.pubsub_subscribe(&topic).expect("bob subscribe"),
-    );
+    let bob_sub =
+        Arc::new(bob.node.pubsub_subscribe(&topic).expect("bob subscribe"));
 
     // Both ends subscribed; wait for the mesh to include both peers.
     wait_pubsub_mesh(
@@ -290,31 +294,34 @@ fn mesh_propagates_to_all() {
     let publisher = &nodes[0];
     let subscribers: Vec<_> = nodes[1..]
         .iter()
-        .map(|n| {
-            Arc::new(
-                n.node.pubsub_subscribe(&topic).expect("subscribe"),
-            )
-        })
+        .map(|n| Arc::new(n.node.pubsub_subscribe(&topic).expect("subscribe")))
         .collect();
 
     let want: Vec<String> = nodes[1..].iter().map(|n| n.peer.clone()).collect();
     wait_pubsub_mesh(&publisher.node, &topic, &want, Duration::from_secs(60));
 
     let payload = format!("block-for-mesh-{}", std::process::id()).into_bytes();
-    publisher.node.pubsub_publish(&topic, &payload).expect("publish");
+    publisher
+        .node
+        .pubsub_publish(&topic, &payload)
+        .expect("publish");
 
     let deadline = Instant::now() + Duration::from_secs(30);
     for (sub, node) in subscribers.iter().zip(&nodes[1..]) {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let msg = sub
-            .next(remaining)
-            .expect("next errored")
-            .unwrap_or_else(|| {
-                panic!("{} never received the mesh message", short(&node.peer))
-            });
+        let msg =
+            sub.next(remaining)
+                .expect("next errored")
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{} never received the mesh message",
+                        short(&node.peer)
+                    )
+                });
         assert_eq!(msg.data, payload);
         assert_eq!(
-            msg.from, publisher.peer,
+            msg.from,
+            publisher.peer,
             "{} got the message from the wrong sender",
             short(&node.peer)
         );
@@ -367,11 +374,7 @@ fn linear_mesh_propagates_end_to_end() {
     let subs: Vec<_> = nodes
         .iter()
         .rev()
-        .map(|n| {
-            Arc::new(
-                n.node.pubsub_subscribe(&topic).expect("subscribe"),
-            )
-        })
+        .map(|n| Arc::new(n.node.pubsub_subscribe(&topic).expect("subscribe")))
         .collect::<Vec<_>>()
         .into_iter()
         .rev()

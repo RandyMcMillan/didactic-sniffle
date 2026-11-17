@@ -38,8 +38,12 @@ fn main() {
             };
             let value = value.trim().trim_matches('"');
             match (section.as_str(), key.trim()) {
-                ("[package]", "name") if !value.is_empty() => name = value.to_string(),
-                ("[package.metadata.pool]", "protocol") if !value.is_empty() => {
+                ("[package]", "name") if !value.is_empty() => {
+                    name = value.to_string()
+                }
+                ("[package.metadata.pool]", "protocol")
+                    if !value.is_empty() =>
+                {
                     protocol = value.to_string()
                 }
                 _ => {}
@@ -47,7 +51,9 @@ fn main() {
         }
     }
 
-    println!("cargo:rustc-env=GNOSTR_POOL_TOPIC_SHARES={name}/shares/{protocol}");
+    println!(
+        "cargo:rustc-env=GNOSTR_POOL_TOPIC_SHARES={name}/shares/{protocol}"
+    );
 }
 
 /// Build provenance: emit BUILD_GIT_HASH (short HEAD hash, `unknown` outside

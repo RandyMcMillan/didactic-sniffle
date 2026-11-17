@@ -4,8 +4,9 @@
 use super::Sv2CpuMiner;
 use crate::error::Sv2CpuMinerError;
 use stratum_apps::stratum_core::common_messages_sv2::{
-    ChannelEndpointChangedOwned, MESSAGE_TYPE_CHANNEL_ENDPOINT_CHANGED, MESSAGE_TYPE_RECONNECT,
-    ReconnectOwned, SetupConnectionErrorOwned, SetupConnectionSuccessOwned,
+    ChannelEndpointChangedOwned, MESSAGE_TYPE_CHANNEL_ENDPOINT_CHANGED,
+    MESSAGE_TYPE_RECONNECT, ReconnectOwned, SetupConnectionErrorOwned,
+    SetupConnectionSuccessOwned,
 };
 use stratum_apps::stratum_core::handlers_sv2::{
     HandleCommonMessagesFromServerOwnedAsync, HandlerErrorType,
@@ -44,14 +45,17 @@ impl HandleCommonMessagesFromServerOwnedAsync for Sv2CpuMiner {
             )));
         }
 
-        let unknown_flags = msg.flags & !(REQUIRES_FIXED_VERSION | REQUIRES_EXTENDED_CHANNELS);
+        let unknown_flags =
+            msg.flags & !(REQUIRES_FIXED_VERSION | REQUIRES_EXTENDED_CHANNELS);
         if unknown_flags != 0 {
             return Err(Sv2CpuMinerError::SetupConnectionMismatch(format!(
                 "flags 0x{unknown_flags:08x} are not defined for the Mining Protocol"
             )));
         }
 
-        if msg.flags & REQUIRES_EXTENDED_CHANNELS != 0 && self.config.n_standard_channels > 0 {
+        if msg.flags & REQUIRES_EXTENDED_CHANNELS != 0
+            && self.config.n_standard_channels > 0
+        {
             return Err(Sv2CpuMinerError::SetupConnectionMismatch(format!(
                 "the mining server requires extended channels, but n_standard_channels is {}",
                 self.config.n_standard_channels
@@ -116,11 +120,13 @@ mod tests {
                 device_id: "cpu_miner_sv2".to_string(),
                 single_submit: false,
                 cpu_usage_percent: 100,
-        hash_delay_ms: 0,
+                hash_delay_ms: 0,
                 nonce_start: 0,
                 nonce_stride: 1,
                 nonce_gaps: None,
                 ipfs_api: None,
+                shares_topic: crate::ipfs_publisher::DEFAULT_SHARES_TOPIC
+                    .to_string(),
                 miner_id: None,
                 nominal_hashrate_multiplier: 1.0,
                 requires_standard_jobs: false,
@@ -160,13 +166,15 @@ mod tests {
     #[tokio::test]
     async fn rejects_a_version_that_was_not_offered() {
         assert!(matches!(
-            setup_success(&mut miner(1), SUPPORTED_PROTOCOL_VERSION + 1, 0).await,
+            setup_success(&mut miner(1), SUPPORTED_PROTOCOL_VERSION + 1, 0)
+                .await,
             Err(Sv2CpuMinerError::SetupConnectionMismatch(_))
         ));
     }
 
     #[tokio::test]
-    async fn rejects_required_extended_channels_only_when_standard_channels_are_configured() {
+    async fn rejects_required_extended_channels_only_when_standard_channels_are_configured()
+     {
         assert!(matches!(
             setup_success(
                 &mut miner(1),
@@ -229,7 +237,8 @@ mod tests {
     #[tokio::test]
     async fn rejects_flags_the_spec_does_not_define() {
         assert!(matches!(
-            setup_success(&mut miner(1), SUPPORTED_PROTOCOL_VERSION, 0b100).await,
+            setup_success(&mut miner(1), SUPPORTED_PROTOCOL_VERSION, 0b100)
+                .await,
             Err(Sv2CpuMinerError::SetupConnectionMismatch(_))
         ));
     }

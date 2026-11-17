@@ -54,8 +54,9 @@ fn parse_delay_ms(s: &str) -> Result<u64, String> {
             .map_err(|e| format!("invalid seconds '{secs}': {e}"))?;
         return Ok((secs * 1000.0) as u64);
     }
-    s.parse::<u64>()
-        .map_err(|e| format!("invalid delay '{s}' (want e.g. 250, 250ms or 2s): {e}"))
+    s.parse::<u64>().map_err(|e| {
+        format!("invalid delay '{s}' (want e.g. 250, 250ms or 2s): {e}")
+    })
 }
 
 /// Prefix for environment variables that override config file values, e.g.
@@ -93,7 +94,8 @@ pub fn process_cli_args() -> Result<Sv2CpuMinerConfig, Sv2CpuMinerError> {
 mod tests {
     use super::*;
 
-    const EXAMPLE_CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml");
+    const EXAMPLE_CONFIG: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/config.toml");
 
     /// The shipped example leaves `auth_pk` unset (unauthenticated connections are
     /// supported), so this also proves the string-typed fields (`SocketAddr`)

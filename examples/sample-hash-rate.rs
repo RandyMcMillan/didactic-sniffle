@@ -157,7 +157,10 @@ struct Actor {
 fn start_node(dir: &Path, name: &str) -> Result<Actor, String> {
     let p = dir.join(name);
     let ps = p.to_string_lossy().to_string();
-    gnostr_pool_ffi::init_repo_with_config(&ps, &pool_repo_config_json().to_string())?;
+    gnostr_pool_ffi::init_repo_with_config(
+        &ps,
+        &pool_repo_config_json().to_string(),
+    )?;
     let node = gnostr_pool_ffi::Node::start(&ps, true)?;
     let peer = node.peer_id().ok_or("no peer id")?;
     Ok(Actor {
@@ -180,8 +183,8 @@ fn main() -> Result<(), String> {
     // 2f+1 quorum in view.
     let f = (args.pools - 1) / 2;
 
-    let work =
-        std::env::temp_dir().join(format!("sample-hash-rate-{}", std::process::id()));
+    let work = std::env::temp_dir()
+        .join(format!("sample-hash-rate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     println!("workdir: {}", work.display());
@@ -239,7 +242,10 @@ fn main() -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    println!("mesh: {} pools + 1 miner, {want} pubsub peers each", pools.len());
+    println!(
+        "mesh: {} pools + 1 miner, {want} pubsub peers each",
+        pools.len()
+    );
 
     // ------------------------------------------------------------------
     // Phase 2: BFT time consensus. Pools heartbeat their logical clocks;
@@ -307,10 +313,20 @@ fn main() -> Result<(), String> {
         let clock = miner_clock.clone();
         let stop = stop.clone();
         let max_run = Duration::from_secs_f64(
-            args.sync_secs + MAX_WINDOW_LEAD_SECS + args.window_secs + GRACE_SECS + 10.0,
+            args.sync_secs
+                + MAX_WINDOW_LEAD_SECS
+                + args.window_secs
+                + GRACE_SECS
+                + 10.0,
         );
         threads.push(std::thread::spawn(move || {
-            run_control_collector(clock, miner_control_sub, stop, max_run, None);
+            run_control_collector(
+                clock,
+                miner_control_sub,
+                stop,
+                max_run,
+                None,
+            );
         }));
     }
 
@@ -362,7 +378,9 @@ fn main() -> Result<(), String> {
         "{{\"type\":\"hashrate-window\",\"miner\":\"{}\",\"start\":{window_start:.6},\"end\":{window_end:.6}}}",
         miner.peer
     );
-    miner.node.pubsub_publish(TOPIC_CONTROL, announcement.as_bytes())?;
+    miner
+        .node
+        .pubsub_publish(TOPIC_CONTROL, announcement.as_bytes())?;
     println!(
         "window: [{window_start:.3} .. {window_end:.3}] ({:.0}s consensus time)",
         args.window_secs
@@ -379,7 +397,9 @@ fn main() -> Result<(), String> {
         std::thread::sleep(Duration::from_secs_f64(wait));
     }
 
-    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
     let nonce = Arc::new(AtomicU64::new(0));
     let hashes = Arc::new(AtomicU64::new(0));
     let shares_found = Arc::new(AtomicU64::new(0));
@@ -453,11 +473,15 @@ fn main() -> Result<(), String> {
     for (i, st) in pool_states.iter().enumerate() {
         let st = st.lock().unwrap();
         let Some((ws, we)) = st.window else {
-            println!("  {}: rejected the window announcement — no score", st.name);
+            println!(
+                "  {}: rejected the window announcement — no score",
+                st.name
+            );
             continue;
         };
         let _ = (ws, we);
-        let accepted: Vec<&Share> = st.shares.iter().filter(|s| s.accepted).collect();
+        let accepted: Vec<&Share> =
+            st.shares.iter().filter(|s| s.accepted).collect();
         let rejected = st.shares.len() - accepted.len();
         let count = accepted.len() as f64;
         let avg_bits = if count > 0.0 {
@@ -480,7 +504,10 @@ fn main() -> Result<(), String> {
             hashrate
         );
         for s in st.shares.iter().filter(|s| !s.accepted).take(3) {
-            println!("    rejected nonce {} (ts {:.1}): {}", s.nonce, s.ts, s.why);
+            println!(
+                "    rejected nonce {} (ts {:.1}): {}",
+                s.nonce, s.ts, s.why
+            );
         }
         // Gossip the attestation so other pools and the dashboard can
         // cross-check this pool's arithmetic.
@@ -490,7 +517,9 @@ fn main() -> Result<(), String> {
             miner.peer,
             accepted.len()
         );
-        let _ = pools[i].node.pubsub_publish(TOPIC_CONTROL, attestation.as_bytes());
+        let _ = pools[i]
+            .node
+            .pubsub_publish(TOPIC_CONTROL, attestation.as_bytes());
     }
 
     // ------------------------------------------------------------------
@@ -530,7 +559,8 @@ fn run_control_collector(
     while !stop.load(Ordering::Relaxed) && started.elapsed() < max_run {
         match sub.next(Duration::from_millis(250)) {
             Ok(Some(msg)) => {
-                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data)
+                let Ok(v) =
+                    serde_json::from_slice::<serde_json::Value>(&msg.data)
                 else {
                     continue;
                 };
@@ -613,7 +643,8 @@ fn run_share_collector(
             Ok(None) => continue,
             Err(_) => return,
         };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data) else {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&msg.data)
+        else {
             continue;
         };
         if v["type"].as_str() != Some("share") {

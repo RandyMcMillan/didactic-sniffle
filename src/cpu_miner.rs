@@ -57,10 +57,12 @@ fn cpu_miner_binary() -> Option<PathBuf> {
         #[cfg(not(debug_assertions))]
         {
             // Detect system-installed cpu_miner_sv2 via 'which' in release mode
-            let bin = match Command::new("which").arg("cpu_miner_sv2").output() {
+            let bin = match Command::new("which").arg("cpu_miner_sv2").output()
+            {
                 Ok(output) if output.status.success() => {
-                    let path_str =
-                        String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    let path_str = String::from_utf8_lossy(&output.stdout)
+                        .trim()
+                        .to_string();
                     PathBuf::from(path_str)
                 }
                 _ => PathBuf::from("cpu_miner_sv2"),
@@ -80,6 +82,7 @@ pub fn start_cpu_miner(
     gaps_toml: Option<&str>,
     cpu_percent: u64,
     delay_ms: Option<&str>,
+    shares_topic: &str,
     ipfs_home: &Path,
 ) {
     let binary_path = match cpu_miner_binary() {
@@ -155,6 +158,7 @@ pub fn start_cpu_miner(
         .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())
         .env("CPU_MINER__IPFS_API", format!("127.0.0.1:{miner_api}"))
         .env("CPU_MINER__MINER_ID", miner_name)
+        .env("CPU_MINER__SHARES_TOPIC", shares_topic)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -162,8 +166,9 @@ pub fn start_cpu_miner(
         cmd.env("CPU_MINER__HASH_DELAY_MS", d);
     }
 
-    let mut child =
-        cmd.spawn().expect("failed to start cpu miner binary directly");
+    let mut child = cmd
+        .spawn()
+        .expect("failed to start cpu miner binary directly");
     track(&child);
 
     // Forward both streams; count submitted shares into the sidecar file.

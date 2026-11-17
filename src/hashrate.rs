@@ -194,7 +194,9 @@ pub fn run_miner(args: &HashrateConfig) {
         std::thread::sleep(Duration::from_secs(1));
     }
     let workers = if args.workers == 0 {
-        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
     } else {
         args.workers
     };
@@ -411,14 +413,13 @@ fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
 pub fn run_verifier(args: &HashrateConfig) {
     println!(
         "{}: hash-rate verifier on {} (target {} bits)",
-        args.name,
-        args.hashrate_topic,
-        args.share_bits
+        args.name, args.hashrate_topic, args.share_bits
     );
     let mut clock = ConsensusClock::new(args.clock_file.clone());
     let (mut ctl_sub, mut ctl_rx) =
         spawn_subscription(args.api, args.control_topic.as_str());
-    let (mut hr_sub, mut hr_rx) = spawn_subscription(args.api, args.hashrate_topic.as_str());
+    let (mut hr_sub, mut hr_rx) =
+        spawn_subscription(args.api, args.hashrate_topic.as_str());
     let mut windows: HashMap<(String, u64), WindowState> = HashMap::new();
     // Latest attested score per miner name; rewritten to the `<name>.scores`
     // sidecar file so the coordinator can aggregate the pools' verified
@@ -454,8 +455,10 @@ pub fn run_verifier(args: &HashrateConfig) {
                         && end > start
                         && end - start <= args.max_window_len;
                     if sane {
-                        let miner_name =
-                            v["miner_name"].as_str().unwrap_or(miner).to_string();
+                        let miner_name = v["miner_name"]
+                            .as_str()
+                            .unwrap_or(miner)
+                            .to_string();
                         windows.insert(
                             (miner.to_string(), win_key(start)),
                             WindowState {
@@ -508,14 +511,12 @@ pub fn run_verifier(args: &HashrateConfig) {
                     if v["type"].as_str() != Some("hashrate-share") {
                         continue;
                     }
-                    let (Some(miner), Some(win), Some(nonce), Some(hash_hex)) =
-                        (
-                            v["miner"].as_str(),
-                            v["window"].as_f64(),
-                            v["nonce"].as_u64(),
-                            v["hash"].as_str(),
-                        )
-                    else {
+                    let (Some(miner), Some(win), Some(nonce), Some(hash_hex)) = (
+                        v["miner"].as_str(),
+                        v["window"].as_f64(),
+                        v["nonce"].as_u64(),
+                        v["hash"].as_str(),
+                    ) else {
                         continue;
                     };
                     let Some(ws) =
@@ -574,7 +575,11 @@ pub fn run_verifier(args: &HashrateConfig) {
             println!(
                 "{}: score for {miner}: {} shares ({} rejected), avg \
                  {avg:.1} bits, {score:.0} H/s",
-                args.name, ws.accepted, ws.rejected, avg = avg, score = score
+                args.name,
+                ws.accepted,
+                ws.rejected,
+                avg = avg,
+                score = score
             );
             latest.insert(
                 ws.miner_name.clone(),
@@ -588,7 +593,9 @@ pub fn run_verifier(args: &HashrateConfig) {
         }
         // Publish the latest scores for the coordinator's reward split.
         if !latest.is_empty() {
-            latest.retain(|_, e| system_unix() - e["ts"].as_f64().unwrap_or(0.0) < 600.0);
+            latest.retain(|_, e| {
+                system_unix() - e["ts"].as_f64().unwrap_or(0.0) < 600.0
+            });
             if let Ok(text) = serde_json::to_string(&latest) {
                 let _ = std::fs::write(&scores_path, text);
             }
@@ -682,7 +689,14 @@ mod tests {
         let mut w = ws(1000.0, 1004.0);
         let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
         let v = verify_share(
-            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0,
+            &mut w,
+            "miner-1@abcd1234",
+            1000.0,
+            n,
+            &h,
+            1001.0,
+            8,
+            1.0,
         );
         assert_eq!(v, ShareVerdict::Accepted);
         assert_eq!(w.accepted, 1);
@@ -695,14 +709,28 @@ mod tests {
         let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
         // receipt past end + grace: rejected...
         let v = verify_share(
-            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1006.0, 8, 1.0,
+            &mut w,
+            "miner-1@abcd1234",
+            1000.0,
+            n,
+            &h,
+            1006.0,
+            8,
+            1.0,
         );
         assert_eq!(v, ShareVerdict::Rejected);
         assert_eq!(w.rejected, 1);
         // ...and the nonce is NOT marked seen: a retransmit inside the
         // bound (e.g. the first copy was misrouted) still counts.
         let v = verify_share(
-            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1002.0, 8, 1.0,
+            &mut w,
+            "miner-1@abcd1234",
+            1000.0,
+            n,
+            &h,
+            1002.0,
+            8,
+            1.0,
         );
         assert_eq!(v, ShareVerdict::Accepted);
         assert_eq!(w.accepted, 1);
@@ -713,11 +741,29 @@ mod tests {
         let mut w = ws(1000.0, 1004.0);
         let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
         assert_eq!(
-            verify_share(&mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0),
+            verify_share(
+                &mut w,
+                "miner-1@abcd1234",
+                1000.0,
+                n,
+                &h,
+                1001.0,
+                8,
+                1.0
+            ),
             ShareVerdict::Accepted
         );
         assert_eq!(
-            verify_share(&mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 8, 1.0),
+            verify_share(
+                &mut w,
+                "miner-1@abcd1234",
+                1000.0,
+                n,
+                &h,
+                1001.0,
+                8,
+                1.0
+            ),
             ShareVerdict::Rejected
         );
         assert_eq!(w.accepted, 1);
@@ -752,7 +798,14 @@ mod tests {
         let mut w = ws(1000.0, 1004.0);
         let (n, h) = grind(1000.0, "miner-1@abcd1234", 8);
         let v = verify_share(
-            &mut w, "miner-1@abcd1234", 1000.0, n, &h, 1001.0, 16, 1.0,
+            &mut w,
+            "miner-1@abcd1234",
+            1000.0,
+            n,
+            &h,
+            1001.0,
+            16,
+            1.0,
         );
         assert_eq!(v, ShareVerdict::Rejected);
         assert_eq!(w.rejected, 1);
@@ -765,7 +818,14 @@ mod tests {
         let mut w = ws(1000.0, 1004.0);
         let (n, h) = grind(2000.0, "miner-1@abcd1234", 8);
         let v = verify_share(
-            &mut w, "miner-1@abcd1234", 2000.0, n, &h, 1001.0, 8, 1.0,
+            &mut w,
+            "miner-1@abcd1234",
+            2000.0,
+            n,
+            &h,
+            1001.0,
+            8,
+            1.0,
         );
         assert_eq!(v, ShareVerdict::Ignored);
         assert_eq!(w.accepted + w.rejected, 0);

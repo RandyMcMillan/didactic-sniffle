@@ -48,17 +48,21 @@ pub struct PleblotteryMiningClient {
     pub connection_flags: u32,
     pub channel_id_factory: AtomicU32,
     pub group_channel: Option<Arc<RwLock<GroupChannel<'static>>>>, // only one group per client, all standard channels belong to it
-    pub standard_channels: Arc<RwLock<HashMap<u32, Arc<RwLock<StandardChannel<'static>>>>>>,
-    pub extended_channels: Arc<RwLock<HashMap<u32, Arc<RwLock<ExtendedChannel<'static>>>>>>,
+    pub standard_channels:
+        Arc<RwLock<HashMap<u32, Arc<RwLock<StandardChannel<'static>>>>>>,
+    pub extended_channels:
+        Arc<RwLock<HashMap<u32, Arc<RwLock<ExtendedChannel<'static>>>>>>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlebLotteryMiningServerHandler {
-    pub clients: Arc<RwLock<HashMap<u32, Arc<RwLock<PleblotteryMiningClient>>>>>,
+    pub clients:
+        Arc<RwLock<HashMap<u32, Arc<RwLock<PleblotteryMiningClient>>>>>,
     pub shared_state: SharedStateHandle,
     pub coinbase_output_script: bitcoin::ScriptBuf,
     pub future_templates: Arc<RwLock<HashMap<u64, NewTemplate<'static>>>>,
-    pub last_activated_future_template: Arc<RwLock<Option<NewTemplate<'static>>>>,
+    pub last_activated_future_template:
+        Arc<RwLock<Option<NewTemplate<'static>>>>,
     pub last_prev_hash: Arc<RwLock<Option<SetNewPrevHash<'static>>>>,
     pub extranonce_prefix_factory_standard: Arc<RwLock<ExtendedExtranonce>>,
     pub extranonce_prefix_factory_extended: Arc<RwLock<ExtendedExtranonce>>,
@@ -148,9 +152,13 @@ impl PlebLotteryMiningServerHandler {
         Ok(client)
     }
 
-    async fn get_last_activated_template(&self) -> Option<NewTemplate<'static>> {
-        let last_activated_future_template_guard = self.last_activated_future_template.read().await;
-        let last_activated_future_template = (*last_activated_future_template_guard).clone();
+    async fn get_last_activated_template(
+        &self,
+    ) -> Option<NewTemplate<'static>> {
+        let last_activated_future_template_guard =
+            self.last_activated_future_template.read().await;
+        let last_activated_future_template =
+            (*last_activated_future_template_guard).clone();
         last_activated_future_template
     }
 
@@ -160,9 +168,13 @@ impl PlebLotteryMiningServerHandler {
         last_prev_hash
     }
 
-    async fn get_coinbase_outputs(&self) -> Result<Vec<TxOut>, Sv2ServerEventError> {
+    async fn get_coinbase_outputs(
+        &self,
+    ) -> Result<Vec<TxOut>, Sv2ServerEventError> {
         let future_template = self.get_last_activated_template().await.ok_or(
-            Sv2ServerEventError::MiningHandlerError(format!("No last activated template found")),
+            Sv2ServerEventError::MiningHandlerError(format!(
+                "No last activated template found"
+            )),
         )?;
         Ok(coinbase::split_outputs(
             future_template.coinbase_tx_value_remaining,
@@ -176,7 +188,9 @@ impl PlebLotteryMiningServerHandler {
         extended_channel: &ExtendedChannel<'static>,
     ) -> Result<(u32, NewExtendedMiningJob<'static>), Sv2ServerEventError> {
         let template = self.get_last_activated_template().await.ok_or(
-            Sv2ServerEventError::MiningHandlerError(format!("No last activated template found")),
+            Sv2ServerEventError::MiningHandlerError(format!(
+                "No last activated template found"
+            )),
         )?;
         let future_job_id = *extended_channel
             .get_future_template_to_job_id()
@@ -200,7 +214,9 @@ impl PlebLotteryMiningServerHandler {
         extended_channel: &StandardChannel<'static>,
     ) -> Result<(u32, NewMiningJob<'static>), Sv2ServerEventError> {
         let template = self.get_last_activated_template().await.ok_or(
-            Sv2ServerEventError::MiningHandlerError(format!("No last activated template found")),
+            Sv2ServerEventError::MiningHandlerError(format!(
+                "No last activated template found"
+            )),
         )?;
         let future_job_id = *extended_channel
             .get_future_template_to_job_id()
@@ -251,13 +267,17 @@ impl PlebLotteryMiningServerHandler {
             .insert(channel_id, Arc::new(RwLock::new(standard_channel)));
 
         // Add channel to group channel if present
-        if let Some(group_channel) = client_guard.read().await.group_channel.as_ref() {
+        if let Some(group_channel) =
+            client_guard.read().await.group_channel.as_ref()
+        {
             let mut group_channel = group_channel.write().await;
             group_channel.add_standard_channel_id(channel_id);
         }
 
         // Prepare response
-        let group_channel_id = if let Some(gc) = client_guard.read().await.group_channel.as_ref() {
+        let group_channel_id = if let Some(gc) =
+            client_guard.read().await.group_channel.as_ref()
+        {
             gc.read().await.get_group_channel_id()
         } else {
             0
@@ -285,7 +305,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         let group_channel = if flags & 0x0001 == 0x0001 {
             None
         } else {
-            let group_channel_id = channel_id_factory.fetch_add(1, Ordering::SeqCst);
+            let group_channel_id =
+                channel_id_factory.fetch_add(1, Ordering::SeqCst);
             info!("Adding group channel with id: {}", group_channel_id);
             let job_store = Box::new(DefaultJobStore::new());
             Some(Arc::new(RwLock::new(GroupChannel::new(
@@ -361,7 +382,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         }
     }
 
-    async fn start(&mut self) -> Result<Sv2ServerOutcome<'static>, Sv2ServerEventError> {
+    async fn start(
+        &mut self,
+    ) -> Result<Sv2ServerOutcome<'static>, Sv2ServerEventError> {
         Ok(Sv2ServerOutcome::Ok)
     }
 
@@ -377,7 +400,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         // Get extranonce prefix
         let extranonce_prefix = {
-            let mut factory = self.extranonce_prefix_factory_standard.write().await;
+            let mut factory =
+                self.extranonce_prefix_factory_standard.write().await;
             match factory.next_prefix_standard() {
                 Ok(prefix) => prefix.to_vec(),
                 Err(e) => {
@@ -385,10 +409,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                         "Failed to get extranonce prefix for client {}: {:?}",
                         client_id, e
                     );
-                    return Err(Sv2ServerEventError::MiningHandlerError(format!(
-                        "Failed to get extranonce prefix: {:?}",
-                        e
-                    )));
+                    return Err(Sv2ServerEventError::MiningHandlerError(
+                        format!("Failed to get extranonce prefix: {:?}", e),
+                    ));
                 }
             }
         };
@@ -433,38 +456,54 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     error!("OpenMiningChannelError: invalid-nominal-hashrate");
                     let error_message = OpenMiningChannelError {
                         request_id: m.get_request_id_as_u32(),
-                        error_code: "invalid-nominal-hashrate".to_string().try_into().unwrap(),
+                        error_code: "invalid-nominal-hashrate"
+                            .to_string()
+                            .try_into()
+                            .unwrap(),
                     };
                     return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                        Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                            client_id,
-                            messages: vec![AnyMessage::Mining(Mining::OpenMiningChannelError(
-                                error_message,
-                            ))],
-                        })),
+                        Sv2ServerEvent::SendMessagesToClient(Box::new(
+                            Sv2MessagesToClient {
+                                client_id,
+                                messages: vec![AnyMessage::Mining(
+                                    Mining::OpenMiningChannelError(
+                                        error_message,
+                                    ),
+                                )],
+                            },
+                        )),
                     )));
                 }
                 StandardChannelError::RequestedMaxTargetOutOfRange => {
                     error!("OpenMiningChannelError: requested-max-target-out-of-range");
                     let error_message = OpenMiningChannelError {
                         request_id: m.get_request_id_as_u32(),
-                        error_code: "max-target-out-of-range".to_string().try_into().unwrap(),
+                        error_code: "max-target-out-of-range"
+                            .to_string()
+                            .try_into()
+                            .unwrap(),
                     };
                     return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                        Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                            client_id,
-                            messages: vec![AnyMessage::Mining(Mining::OpenMiningChannelError(
-                                error_message,
-                            ))],
-                        })),
+                        Sv2ServerEvent::SendMessagesToClient(Box::new(
+                            Sv2MessagesToClient {
+                                client_id,
+                                messages: vec![AnyMessage::Mining(
+                                    Mining::OpenMiningChannelError(
+                                        error_message,
+                                    ),
+                                )],
+                            },
+                        )),
                     )));
                 }
                 _ => {
-                    error!("error in handle_open_standard_mining_channel: {:?}", e);
-                    return Err(Sv2ServerEventError::MiningHandlerError(format!(
-                        "Error creating standard channel: {:?}",
+                    error!(
+                        "error in handle_open_standard_mining_channel: {:?}",
                         e
-                    )));
+                    );
+                    return Err(Sv2ServerEventError::MiningHandlerError(
+                        format!("Error creating standard channel: {:?}", e),
+                    ));
                 }
             },
         };
@@ -493,7 +532,11 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             );
             let nominal_hashrate = standard_channel.get_nominal_hashrate();
             let group_channel_id = self
-                .register_standard_channel(client_id, channel_id, standard_channel)
+                .register_standard_channel(
+                    client_id,
+                    channel_id,
+                    standard_channel,
+                )
                 .await?;
             {
                 let mut pending = self.pending_tip.write().await;
@@ -505,24 +548,31 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 state.total_hashrate += nominal_hashrate;
             }
             messages.push(AnyMessage::Mining(
-                Mining::OpenStandardMiningChannelSuccess(OpenStandardMiningChannelSuccess {
-                    request_id: m.request_id,
-                    channel_id,
-                    target,
-                    extranonce_prefix,
-                    group_channel_id,
-                }),
+                Mining::OpenStandardMiningChannelSuccess(
+                    OpenStandardMiningChannelSuccess {
+                        request_id: m.request_id,
+                        channel_id,
+                        target,
+                        extranonce_prefix,
+                        group_channel_id,
+                    },
+                ),
             ));
             return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                    client_id,
-                    messages,
-                })),
+                Sv2ServerEvent::SendMessagesToClient(Box::new(
+                    Sv2MessagesToClient {
+                        client_id,
+                        messages,
+                    },
+                )),
             )));
         }
 
         // Get last activated future template
-        let last_activated_future_template = match self.get_last_activated_template().await {
+        let last_activated_future_template = match self
+            .get_last_activated_template()
+            .await
+        {
             Some(template) => template,
             None => {
                 error!("Unable to open standard mining channel with client {}: No last activated future template available", client_id);
@@ -546,9 +596,15 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         // Call on_new_template before moving standard_channel
         standard_channel
-            .on_new_template(last_activated_future_template.clone(), coinbase_output)
+            .on_new_template(
+                last_activated_future_template.clone(),
+                coinbase_output,
+            )
             .map_err(|e| {
-                error!("Error processing new template on standard channel: {:?}", e);
+                error!(
+                    "Error processing new template on standard channel: {:?}",
+                    e
+                );
                 Sv2ServerEventError::MiningHandlerError(format!(
                     "Error processing new template on standard channel: {:?}",
                     e
@@ -606,13 +662,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             .register_standard_channel(client_id, channel_id, standard_channel)
             .await?;
 
-        let open_standard_mining_channel_response = OpenStandardMiningChannelSuccess {
-            request_id: m.request_id,
-            channel_id,
-            target,
-            extranonce_prefix,
-            group_channel_id,
-        };
+        let open_standard_mining_channel_response =
+            OpenStandardMiningChannelSuccess {
+                request_id: m.request_id,
+                channel_id,
+                target,
+                extranonce_prefix,
+                group_channel_id,
+            };
 
         {
             let mut state = self.shared_state.write().await;
@@ -620,9 +677,12 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         }
 
         messages.push(AnyMessage::Mining(
-            Mining::OpenStandardMiningChannelSuccess(open_standard_mining_channel_response),
+            Mining::OpenStandardMiningChannelSuccess(
+                open_standard_mining_channel_response,
+            ),
         ));
-        messages.push(AnyMessage::Mining(Mining::NewMiningJob(future_job_message)));
+        messages
+            .push(AnyMessage::Mining(Mining::NewMiningJob(future_job_message)));
         messages.push(AnyMessage::Mining(Mining::SetNewPrevHash(
             set_new_prev_hash_mp,
         )));
@@ -633,10 +693,12 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         );
 
         Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                client_id,
-                messages,
-            })),
+            Sv2ServerEvent::SendMessagesToClient(Box::new(
+                Sv2MessagesToClient {
+                    client_id,
+                    messages,
+                },
+            )),
         )))
     }
 
@@ -697,34 +759,50 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     error!("OpenMiningChannelError: invalid-nominal-hashrate");
                     let error_message = OpenMiningChannelError {
                         request_id: m.get_request_id_as_u32(),
-                        error_code: "invalid-nominal-hashrate".to_string().try_into().unwrap(),
+                        error_code: "invalid-nominal-hashrate"
+                            .to_string()
+                            .try_into()
+                            .unwrap(),
                     };
                     return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                        Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                            client_id,
-                            messages: vec![AnyMessage::Mining(Mining::OpenMiningChannelError(
-                                error_message,
-                            ))],
-                        })),
+                        Sv2ServerEvent::SendMessagesToClient(Box::new(
+                            Sv2MessagesToClient {
+                                client_id,
+                                messages: vec![AnyMessage::Mining(
+                                    Mining::OpenMiningChannelError(
+                                        error_message,
+                                    ),
+                                )],
+                            },
+                        )),
                     )));
                 }
                 ExtendedChannelError::RequestedMaxTargetOutOfRange => {
                     error!("OpenMiningChannelError: max-target-out-of-range");
                     let error_message = OpenMiningChannelError {
                         request_id: m.get_request_id_as_u32(),
-                        error_code: "max-target-out-of-range".to_string().try_into().unwrap(),
+                        error_code: "max-target-out-of-range"
+                            .to_string()
+                            .try_into()
+                            .unwrap(),
                     };
                     return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                        Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                            client_id,
-                            messages: vec![AnyMessage::Mining(Mining::OpenMiningChannelError(
-                                error_message,
-                            ))],
-                        })),
+                        Sv2ServerEvent::SendMessagesToClient(Box::new(
+                            Sv2MessagesToClient {
+                                client_id,
+                                messages: vec![AnyMessage::Mining(
+                                    Mining::OpenMiningChannelError(
+                                        error_message,
+                                    ),
+                                )],
+                            },
+                        )),
                     )));
                 }
                 ExtendedChannelError::RequestedMinExtranonceSizeTooLarge => {
-                    error!("OpenMiningChannelError: min-extranonce-size-too-large");
+                    error!(
+                        "OpenMiningChannelError: min-extranonce-size-too-large"
+                    );
                     let error_message = OpenMiningChannelError {
                         request_id: m.get_request_id_as_u32(),
                         error_code: "min-extranonce-size-too-large"
@@ -733,20 +811,26 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                             .unwrap(),
                     };
                     return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                        Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                            client_id,
-                            messages: vec![AnyMessage::Mining(Mining::OpenMiningChannelError(
-                                error_message,
-                            ))],
-                        })),
+                        Sv2ServerEvent::SendMessagesToClient(Box::new(
+                            Sv2MessagesToClient {
+                                client_id,
+                                messages: vec![AnyMessage::Mining(
+                                    Mining::OpenMiningChannelError(
+                                        error_message,
+                                    ),
+                                )],
+                            },
+                        )),
                     )));
                 }
                 _ => {
-                    error!("Error in handle_open_extended_mining_channel: {:?}", e);
-                    return Err(Sv2ServerEventError::MiningHandlerError(format!(
-                        "Error creating extended channel: {:?}",
+                    error!(
+                        "Error in handle_open_extended_mining_channel: {:?}",
                         e
-                    )));
+                    );
+                    return Err(Sv2ServerEventError::MiningHandlerError(
+                        format!("Error creating extended channel: {:?}", e),
+                    ));
                 }
             },
         };
@@ -762,7 +846,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 request_id: m.request_id.clone(),
                 channel_id,
                 target: extended_channel.get_target().clone().into(),
-                extranonce_size: extended_channel.get_rollable_extranonce_size(),
+                extranonce_size: extended_channel
+                    .get_rollable_extranonce_size(),
                 extranonce_prefix: extended_channel
                     .get_extranonce_prefix()
                     .clone()
@@ -770,9 +855,16 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     .expect("could not parse extranonce prefix"),
             };
             let nominal_hashrate = extended_channel.get_nominal_hashrate();
-            self.register_extended_channel(client_id, channel_id, extended_channel)
-                .await?;
-            self.pending_tip.write().await.insert((client_id, channel_id));
+            self.register_extended_channel(
+                client_id,
+                channel_id,
+                extended_channel,
+            )
+            .await?;
+            self.pending_tip
+                .write()
+                .await
+                .insert((client_id, channel_id));
             {
                 let mut state = self.shared_state.write().await;
                 state.total_hashrate += nominal_hashrate;
@@ -781,14 +873,19 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 Mining::OpenExtendedMiningChannelSuccess(oxmcs),
             ));
             return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                    client_id,
-                    messages,
-                })),
+                Sv2ServerEvent::SendMessagesToClient(Box::new(
+                    Sv2MessagesToClient {
+                        client_id,
+                        messages,
+                    },
+                )),
             )));
         }
 
-        let last_activated_future_template = match self.get_last_activated_template().await {
+        let last_activated_future_template = match self
+            .get_last_activated_template()
+            .await
+        {
             Some(template) => template,
             None => {
                 error!("Unable to open standard mining channel with client {}: No last activated future template available", client_id);
@@ -811,9 +908,15 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         let coinbase_outputs = self.get_coinbase_outputs().await?;
 
         extended_channel
-            .on_new_template(last_activated_future_template.clone(), coinbase_outputs)
+            .on_new_template(
+                last_activated_future_template.clone(),
+                coinbase_outputs,
+            )
             .map_err(|e| {
-                error!("Error processing new template on extended channel: {:?}", e);
+                error!(
+                    "Error processing new template on extended channel: {:?}",
+                    e
+                );
                 Sv2ServerEventError::MiningHandlerError(format!(
                     "Error processing new template on extended channel: {:?}",
                     e
@@ -891,10 +994,12 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         }
 
         Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                client_id,
-                messages,
-            })),
+            Sv2ServerEvent::SendMessagesToClient(Box::new(
+                Sv2MessagesToClient {
+                    client_id,
+                    messages,
+                },
+            )),
         )))
     }
 
@@ -923,7 +1028,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         if is_standard_channel {
             let client_read_guard = client.read().await;
-            let std_channels_read_guard = client_read_guard.standard_channels.read().await;
+            let std_channels_read_guard =
+                client_read_guard.standard_channels.read().await;
             let standard_channel = std_channels_read_guard
                 .get(&m.channel_id)
                 .expect("Standard channel must exist");
@@ -933,7 +1039,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 Some(m.maximum_target.into_static().into()),
             ) {
                 Ok(()) => {
-                    info!("Updated standard channel | channel_id: {}", m.channel_id);
+                    info!(
+                        "Updated standard channel | channel_id: {}",
+                        m.channel_id
+                    );
                     return Ok(Sv2ServerOutcome::Ok);
                 }
                 Err(e) => match e {
@@ -946,14 +1055,18 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 .try_into()
                                 .expect("error code must be valid string"),
                         };
-                        return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                                client_id,
-                                messages: vec![AnyMessage::Mining(Mining::UpdateChannelError(
-                                    update_channel_error,
-                                ))],
-                            })),
-                        )));
+                        return Ok(Sv2ServerOutcome::TriggerNewEvent(
+                            Box::new(Sv2ServerEvent::SendMessagesToClient(
+                                Box::new(Sv2MessagesToClient {
+                                    client_id,
+                                    messages: vec![AnyMessage::Mining(
+                                        Mining::UpdateChannelError(
+                                            update_channel_error,
+                                        ),
+                                    )],
+                                }),
+                            )),
+                        ));
                     }
                     StandardChannelError::RequestedMaxTargetOutOfRange => {
                         error!("UpdateChannelError: requested-max-target-out-of-range");
@@ -964,20 +1077,23 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 .try_into()
                                 .expect("error code must be valid string"),
                         };
-                        return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                                client_id,
-                                messages: vec![AnyMessage::Mining(Mining::UpdateChannelError(
-                                    update_channel_error,
-                                ))],
-                            })),
-                        )));
+                        return Ok(Sv2ServerOutcome::TriggerNewEvent(
+                            Box::new(Sv2ServerEvent::SendMessagesToClient(
+                                Box::new(Sv2MessagesToClient {
+                                    client_id,
+                                    messages: vec![AnyMessage::Mining(
+                                        Mining::UpdateChannelError(
+                                            update_channel_error,
+                                        ),
+                                    )],
+                                }),
+                            )),
+                        ));
                     }
                     _ => {
-                        return Err(Sv2ServerEventError::MiningHandlerError(format!(
-                            "Error updating standard channel: {:?}",
-                            e
-                        )));
+                        return Err(Sv2ServerEventError::MiningHandlerError(
+                            format!("Error updating standard channel: {:?}", e),
+                        ));
                     }
                 },
             };
@@ -985,7 +1101,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             // Scope the client_read_guard so it is dropped before the await
             let extended_channel = {
                 let client_read_guard = client.read().await;
-                let ext_channels_read_guard = client_read_guard.extended_channels.read().await;
+                let ext_channels_read_guard =
+                    client_read_guard.extended_channels.read().await;
                 ext_channels_read_guard
                     .get(&m.channel_id)
                     .expect("Extended channel must exist")
@@ -1002,7 +1119,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
             match update_result {
                 Ok(()) => {
-                    info!("Updated extended channel | channel_id: {}", m.channel_id);
+                    info!(
+                        "Updated extended channel | channel_id: {}",
+                        m.channel_id
+                    );
                     return Ok(Sv2ServerOutcome::Ok);
                 }
                 Err(e) => match e {
@@ -1015,14 +1135,18 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 .try_into()
                                 .expect("error code must be valid string"),
                         };
-                        return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                                client_id,
-                                messages: vec![AnyMessage::Mining(Mining::UpdateChannelError(
-                                    update_channel_error,
-                                ))],
-                            })),
-                        )));
+                        return Ok(Sv2ServerOutcome::TriggerNewEvent(
+                            Box::new(Sv2ServerEvent::SendMessagesToClient(
+                                Box::new(Sv2MessagesToClient {
+                                    client_id,
+                                    messages: vec![AnyMessage::Mining(
+                                        Mining::UpdateChannelError(
+                                            update_channel_error,
+                                        ),
+                                    )],
+                                }),
+                            )),
+                        ));
                     }
                     ExtendedChannelError::RequestedMaxTargetOutOfRange => {
                         error!("UpdateChannelError: requested-max-target-out-of-range");
@@ -1033,20 +1157,23 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 .try_into()
                                 .expect("error code must be valid string"),
                         };
-                        return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                            Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                                client_id,
-                                messages: vec![AnyMessage::Mining(Mining::UpdateChannelError(
-                                    update_channel_error,
-                                ))],
-                            })),
-                        )));
+                        return Ok(Sv2ServerOutcome::TriggerNewEvent(
+                            Box::new(Sv2ServerEvent::SendMessagesToClient(
+                                Box::new(Sv2MessagesToClient {
+                                    client_id,
+                                    messages: vec![AnyMessage::Mining(
+                                        Mining::UpdateChannelError(
+                                            update_channel_error,
+                                        ),
+                                    )],
+                                }),
+                            )),
+                        ));
                     }
                     _ => {
-                        return Err(Sv2ServerEventError::MiningHandlerError(format!(
-                            "Error updating extended channel: {:?}",
-                            e
-                        )));
+                        return Err(Sv2ServerEventError::MiningHandlerError(
+                            format!("Error updating extended channel: {:?}", e),
+                        ));
                     }
                 },
             }
@@ -1063,12 +1190,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     .expect("error code must be valid string"),
             };
             return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                    client_id,
-                    messages: vec![AnyMessage::Mining(Mining::UpdateChannelError(
-                        update_channel_error,
-                    ))],
-                })),
+                Sv2ServerEvent::SendMessagesToClient(Box::new(
+                    Sv2MessagesToClient {
+                        client_id,
+                        messages: vec![AnyMessage::Mining(
+                            Mining::UpdateChannelError(update_channel_error),
+                        )],
+                    },
+                )),
             )));
         }
     }
@@ -1105,25 +1234,30 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             None => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-channel-id ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-channel-id"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-channel-id"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
         };
 
         let mut standard_channel = standard_channel_arc.write().await;
-        let share_validation_result = standard_channel.validate_share(m.clone());
+        let share_validation_result =
+            standard_channel.validate_share(m.clone());
 
         match share_validation_result {
             Ok(ShareValidationResult::Valid) => {
@@ -1151,7 +1285,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 info!("SubmitSharesExtended: {} ✅", success);
 
                 {
-                    let share_accounting = standard_channel.get_share_accounting();
+                    let share_accounting =
+                        standard_channel.get_share_accounting();
                     let mut state = self.shared_state.write().await;
                     let best_share = share_accounting.get_best_diff();
                     state.best_share = if best_share > state.best_share {
@@ -1162,10 +1297,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     state.total_shares_submitted += 1;
                 }
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesSuccess(success))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesSuccess(success),
+                            )],
+                        },
+                    )),
                 )));
             }
             Ok(ShareValidationResult::BlockFound(template_id, coinbase)) => {
@@ -1216,92 +1355,112 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             Err(ShareValidationError::Invalid) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-share ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::Stale) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: stale-share ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "stale-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "stale-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::InvalidJobId) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-job-id ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-job-id"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-job-id"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::DoesNotMeetTarget) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: difficulty-too-low ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "difficulty-too-low"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "difficulty-too-low"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::DuplicateShare) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: duplicate-share ❌", m.channel_id, m.sequence_number);
 
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "duplicate-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "duplicate-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             _ => {
@@ -1340,25 +1499,30 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             None => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-channel-id ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-channel-id"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-channel-id"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
         };
 
         let mut extended_channel = extended_channel_arc.write().await;
-        let share_validation_result = extended_channel.validate_share(m.clone());
+        let share_validation_result =
+            extended_channel.validate_share(m.clone());
 
         match share_validation_result {
             Ok(ShareValidationResult::Valid) => {
@@ -1386,7 +1550,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 info!("SubmitSharesExtended: {} ✅", success);
 
                 {
-                    let share_accounting = extended_channel.get_share_accounting();
+                    let share_accounting =
+                        extended_channel.get_share_accounting();
                     let mut state = self.shared_state.write().await;
                     let best_share = share_accounting.get_best_diff();
                     state.best_share = if best_share > state.best_share {
@@ -1397,10 +1562,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     state.total_shares_submitted += 1;
                 }
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesSuccess(success))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesSuccess(success),
+                            )],
+                        },
+                    )),
                 )));
             }
             Ok(ShareValidationResult::BlockFound(template_id, coinbase)) => {
@@ -1451,92 +1620,112 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             Err(ShareValidationError::Invalid) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-share ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::Stale) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: stale-share ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "stale-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "stale-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::InvalidJobId) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: invalid-job-id ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "invalid-job-id"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "invalid-job-id"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::DoesNotMeetTarget) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: difficulty-too-low ❌", m.channel_id, m.sequence_number);
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "difficulty-too-low"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "difficulty-too-low"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             Err(ShareValidationError::DuplicateShare) => {
                 error!("SubmitSharesError: channel_id: {}, sequence_number: {}, error_code: duplicate-share ❌", m.channel_id, m.sequence_number);
 
                 return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                    Sv2ServerEvent::SendMessagesToClient(Box::new(Sv2MessagesToClient {
-                        client_id,
-                        messages: vec![AnyMessage::Mining(Mining::SubmitSharesError(
-                            SubmitSharesError {
-                                channel_id: m.channel_id,
-                                sequence_number: m.sequence_number,
-                                error_code: "duplicate-share"
-                                    .to_string()
-                                    .try_into()
-                                    .expect("error code must be valid string"),
-                            },
-                        ))],
-                    })),
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesError(SubmitSharesError {
+                                    channel_id: m.channel_id,
+                                    sequence_number: m.sequence_number,
+                                    error_code: "duplicate-share"
+                                        .to_string()
+                                        .try_into()
+                                        .expect(
+                                            "error code must be valid string",
+                                        ),
+                                }),
+                            )],
+                        },
+                    )),
                 )));
             }
             _ => {
@@ -1578,7 +1767,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         if coinbase::quorum_unverified(self.bitcoin_network) {
             warn!("quorum unverified: holding back mining jobs");
             return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-                Sv2ServerEvent::SendMessagesToClients(Box::new(messages_to_clients)),
+                Sv2ServerEvent::SendMessagesToClients(Box::new(
+                    messages_to_clients,
+                )),
             )));
         }
 
@@ -1590,12 +1781,17 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         if let Some(prev_hash) = &current_prev_hash {
             let mut pending = self.pending_tip.write().await;
             if !pending.is_empty() {
-                for (client_id, client_guard) in self.clients.read().await.iter() {
+                for (client_id, client_guard) in
+                    self.clients.read().await.iter()
+                {
                     let client = client_guard.write().await;
                     if let Some(group_guard) = &client.group_channel {
                         let mut group = group_guard.write().await;
-                        if pending.remove(&(*client_id, group.get_group_channel_id())) {
-                            let _ = group.on_set_new_prev_hash(prev_hash.clone());
+                        if pending
+                            .remove(&(*client_id, group.get_group_channel_id()))
+                        {
+                            let _ =
+                                group.on_set_new_prev_hash(prev_hash.clone());
                         }
                     }
                     for (channel_id, channel_guard) in
@@ -1603,7 +1799,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     {
                         let mut channel = channel_guard.write().await;
                         if pending.remove(&(*client_id, *channel_id)) {
-                            let _ = channel.on_set_new_prev_hash(prev_hash.clone());
+                            let _ =
+                                channel.on_set_new_prev_hash(prev_hash.clone());
                         }
                     }
                     for (channel_id, channel_guard) in
@@ -1611,7 +1808,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     {
                         let mut channel = channel_guard.write().await;
                         if pending.remove(&(*client_id, *channel_id)) {
-                            let _ = channel.on_set_new_prev_hash(prev_hash.clone());
+                            let _ =
+                                channel.on_set_new_prev_hash(prev_hash.clone());
                         }
                     }
                 }
@@ -1643,7 +1841,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 true => {
                     // if there's a group channel, process the template on it
                     if let Some(group_channel_guard) = &client.group_channel {
-                        let mut group_channel = group_channel_guard.write().await;
+                        let mut group_channel =
+                            group_channel_guard.write().await;
                         group_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1664,9 +1863,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                             Sv2ServerEventError::MiningHandlerError(format!("Error getting future job for template {:?} for group channel {:?}", template.template_id, group_channel.get_group_channel_id()))
                         })?;
 
-                        let group_extended_job = AnyMessage::Mining(Mining::NewExtendedMiningJob(
-                            future_job.get_job_message().clone(),
-                        ));
+                        let group_extended_job =
+                            AnyMessage::Mining(Mining::NewExtendedMiningJob(
+                                future_job.get_job_message().clone(),
+                            ));
 
                         info!("Sending future NewExtendedMiningJob message to channel {} of client {:?} for job id {:?}", group_channel.get_group_channel_id(), client_id, future_job_id);
                         messages_to_client.push(group_extended_job);
@@ -1674,8 +1874,11 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
                     // process standard channels
                     let standard_channels_arc = &client.standard_channels;
-                    for (_, standard_channel_guard) in standard_channels_arc.read().await.iter() {
-                        let mut standard_channel = standard_channel_guard.write().await;
+                    for (_, standard_channel_guard) in
+                        standard_channels_arc.read().await.iter()
+                    {
+                        let mut standard_channel =
+                            standard_channel_guard.write().await;
                         standard_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1713,9 +1916,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                             ))
                             })?;
 
-                        let future_standard_job = AnyMessage::Mining(Mining::NewMiningJob(
-                            future_job.get_job_message().clone(),
-                        ));
+                        let future_standard_job =
+                            AnyMessage::Mining(Mining::NewMiningJob(
+                                future_job.get_job_message().clone(),
+                            ));
 
                         info!("Sending future NewMiningJob message to channel {} of client {} for job id {}", standard_channel.get_channel_id(), client_id, future_job_id);
                         messages_to_client.push(future_standard_job);
@@ -1723,8 +1927,11 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
                     //process extended channels
                     let extended_channels_arc = &client.extended_channels;
-                    for (_, extended_channel_guard) in extended_channels_arc.read().await.iter() {
-                        let mut extended_channel = extended_channel_guard.write().await;
+                    for (_, extended_channel_guard) in
+                        extended_channels_arc.read().await.iter()
+                    {
+                        let mut extended_channel =
+                            extended_channel_guard.write().await;
                         extended_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1759,9 +1966,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                             ))
                         })?;
 
-                        let future_standard_job = AnyMessage::Mining(Mining::NewExtendedMiningJob(
-                            future_job.get_job_message().clone(),
-                        ));
+                        let future_standard_job =
+                            AnyMessage::Mining(Mining::NewExtendedMiningJob(
+                                future_job.get_job_message().clone(),
+                            ));
 
                         info!("Sending future NewExtendedMiningJob message to channel {} of client {} for job id {}", extended_channel.get_channel_id(), client_id, future_job_id);
                         messages_to_client.push(future_standard_job);
@@ -1776,7 +1984,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 false => {
                     // if there's a group channel, process the template on it
                     if let Some(group_channel_guard) = &client.group_channel {
-                        let mut group_channel = group_channel_guard.write().await;
+                        let mut group_channel =
+                            group_channel_guard.write().await;
                         group_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1787,17 +1996,22 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 ))
                             })?;
 
-                        let active_job = group_channel.get_active_job().ok_or_else(|| {
-                            error!("Error getting active job");
-                            Sv2ServerEventError::MiningHandlerError(format!(
+                        let active_job = group_channel
+                            .get_active_job()
+                            .ok_or_else(|| {
+                                error!("Error getting active job");
+                                Sv2ServerEventError::MiningHandlerError(
+                                    format!(
                                 "Error getting active job for group channel {}",
                                 group_channel.get_group_channel_id()
-                            ))
-                        })?;
+                            ),
+                                )
+                            })?;
 
-                        let group_extended_job = AnyMessage::Mining(Mining::NewExtendedMiningJob(
-                            active_job.get_job_message().clone(),
-                        ));
+                        let group_extended_job =
+                            AnyMessage::Mining(Mining::NewExtendedMiningJob(
+                                active_job.get_job_message().clone(),
+                            ));
 
                         info!("Sending non-future NewExtendedMiningJob message to channel {} of client {} for job id {}", group_channel.get_group_channel_id(), client_id, active_job.get_job_id());
                         messages_to_client.push(group_extended_job);
@@ -1805,8 +2019,11 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
                     // process standard channels
                     let std_channels_arc = &client.standard_channels;
-                    for (_, standard_channel_guard) in std_channels_arc.read().await.iter() {
-                        let mut standard_channel = standard_channel_guard.write().await;
+                    for (_, standard_channel_guard) in
+                        std_channels_arc.read().await.iter()
+                    {
+                        let mut standard_channel =
+                            standard_channel_guard.write().await;
                         standard_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1823,16 +2040,20 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 standard_channel.get_channel_id()
                             ))
                         })?;
-                        let standard_job = AnyMessage::Mining(Mining::NewMiningJob(
-                            active_job.get_job_message().clone(),
-                        ));
+                        let standard_job =
+                            AnyMessage::Mining(Mining::NewMiningJob(
+                                active_job.get_job_message().clone(),
+                            ));
                         info!("Sending non-future NewMiningJob message to channel {} of client {} for job id {}", standard_channel.get_channel_id(), client_id, active_job.get_job_id());
                         messages_to_client.push(standard_job);
                     }
                     //process extended channels
                     let extended_channels_arc = &client.extended_channels;
-                    for (_, extended_channel_guard) in extended_channels_arc.read().await.iter() {
-                        let mut extended_channel = extended_channel_guard.write().await;
+                    for (_, extended_channel_guard) in
+                        extended_channels_arc.read().await.iter()
+                    {
+                        let mut extended_channel =
+                            extended_channel_guard.write().await;
                         extended_channel
                             .on_new_template(template.clone(), coinbase_tx_outputs.clone())
                             .map_err(|e| {
@@ -1849,9 +2070,10 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                                 extended_channel.get_channel_id()
                             ))
                         })?;
-                        let standard_job = AnyMessage::Mining(Mining::NewExtendedMiningJob(
-                            active_job.get_job_message().clone(),
-                        ));
+                        let standard_job =
+                            AnyMessage::Mining(Mining::NewExtendedMiningJob(
+                                active_job.get_job_message().clone(),
+                            ));
                         info!("Sending non-future NewExtendedMiningJob message to channel {} of client {} for job id {}", extended_channel.get_channel_id(), client_id, active_job.get_job_id());
                         messages_to_client.push(standard_job);
                     }
@@ -1866,7 +2088,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         }
 
         Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-            Sv2ServerEvent::SendMessagesToClients(Box::new(messages_to_clients)),
+            Sv2ServerEvent::SendMessagesToClients(Box::new(
+                messages_to_clients,
+            )),
         )))
     }
 
@@ -1904,7 +2128,8 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
         let mut last_activated_future_template_guard =
             self.last_activated_future_template.write().await;
-        *last_activated_future_template_guard = Some(activated_future_template.clone());
+        *last_activated_future_template_guard =
+            Some(activated_future_template.clone());
 
         future_templates_guard.clear();
 
@@ -1926,13 +2151,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                         ))
                     })?;
 
-                let group_channel_active_job = group_channel.get_active_job().ok_or_else(|| {
-                    error!("Error getting active job");
-                    Sv2ServerEventError::MiningHandlerError(format!(
-                        "Error getting active job for group channel {:?}",
-                        group_channel.get_group_channel_id()
-                    ))
-                })?;
+                let group_channel_active_job =
+                    group_channel.get_active_job().ok_or_else(|| {
+                        error!("Error getting active job");
+                        Sv2ServerEventError::MiningHandlerError(format!(
+                            "Error getting active job for group channel {:?}",
+                            group_channel.get_group_channel_id()
+                        ))
+                    })?;
 
                 let active_job_id = group_channel_active_job.get_job_id();
 
@@ -1944,8 +2170,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     nbits: prev_hash.n_bits,
                 };
 
-                let set_new_prev_hash_mp =
-                    AnyMessage::Mining(Mining::SetNewPrevHash(set_new_prev_hash_mp));
+                let set_new_prev_hash_mp = AnyMessage::Mining(
+                    Mining::SetNewPrevHash(set_new_prev_hash_mp),
+                );
 
                 info!(
                     "Sending SetNewPrevHash message to channel {} of client {} for job id {}",
@@ -1958,7 +2185,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
             // process standard channels
             let std_channels_arc = &client_guard.standard_channels;
-            for (_, standard_channel_guard) in std_channels_arc.read().await.iter() {
+            for (_, standard_channel_guard) in
+                std_channels_arc.read().await.iter()
+            {
                 let mut standard_channel = standard_channel_guard.write().await;
 
                 standard_channel
@@ -1993,8 +2222,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     nbits: prev_hash.n_bits,
                 };
 
-                let set_new_prev_hash_mp =
-                    AnyMessage::Mining(Mining::SetNewPrevHash(set_new_prev_hash_mp));
+                let set_new_prev_hash_mp = AnyMessage::Mining(
+                    Mining::SetNewPrevHash(set_new_prev_hash_mp),
+                );
 
                 info!(
                     "Sending SetNewPrevHash message to channel {} of client {} for job id {}",
@@ -2007,7 +2237,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
 
             //process extended channels
             let extended_channels_arc = &client_guard.extended_channels;
-            for (_, extended_channel_guard) in extended_channels_arc.read().await.iter() {
+            for (_, extended_channel_guard) in
+                extended_channels_arc.read().await.iter()
+            {
                 let mut extended_channel = extended_channel_guard.write().await;
 
                 extended_channel
@@ -2042,8 +2274,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     nbits: prev_hash.n_bits,
                 };
 
-                let set_new_prev_hash_mp =
-                    AnyMessage::Mining(Mining::SetNewPrevHash(set_new_prev_hash_mp));
+                let set_new_prev_hash_mp = AnyMessage::Mining(
+                    Mining::SetNewPrevHash(set_new_prev_hash_mp),
+                );
 
                 info!(
                     "Sending SetNewPrevHash message to channel {} of client {} for job id {}",
@@ -2062,7 +2295,9 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         }
 
         Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
-            Sv2ServerEvent::SendMessagesToClients(Box::new(messages_to_clients)),
+            Sv2ServerEvent::SendMessagesToClients(Box::new(
+                messages_to_clients,
+            )),
         )))
     }
 }

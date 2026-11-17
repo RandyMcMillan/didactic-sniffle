@@ -13,7 +13,8 @@ use stratum_apps::stratum_core::channels_sv2::client::standard::StandardChannel;
 use stratum_apps::stratum_core::channels_sv2::extranonce_manager::ExtranoncePrefix;
 use stratum_apps::stratum_core::channels_sv2::target::u256_to_block_hash;
 use stratum_apps::stratum_core::mining_sv2::{
-    NewExtendedMiningJobOwned, NewMiningJobOwned, SetNewPrevHashOwned, SubmitSharesStandardOwned,
+    NewExtendedMiningJobOwned, NewMiningJobOwned, SetNewPrevHashOwned,
+    SubmitSharesStandardOwned,
 };
 use stratum_apps::stratum_core::parsers_sv2::MiningOwned;
 use stratum_apps::sync::SharedRw;
@@ -88,9 +89,9 @@ impl StandardChannelMiner {
 
     #[cfg(test)]
     pub fn active_job_id(&self) -> Result<Option<u32>, Sv2CpuMinerError> {
-        Ok(self
-            .standard_channel
-            .read(|channel| channel.get_active_job().map(|job| job.job_message.job_id))?)
+        Ok(self.standard_channel.read(|channel| {
+            channel.get_active_job().map(|job| job.job_message.job_id)
+        })?)
     }
 
     #[cfg(test)]
@@ -108,7 +109,9 @@ impl StandardChannelMiner {
     }
 
     #[cfg(test)]
-    pub fn share_accounting_totals(&self) -> Result<(u32, u32), Sv2CpuMinerError> {
+    pub fn share_accounting_totals(
+        &self,
+    ) -> Result<(u32, u32), Sv2CpuMinerError> {
         Ok(self.standard_channel.read(|channel| {
             let share_accounting = channel.get_share_accounting();
             (
@@ -122,8 +125,9 @@ impl StandardChannelMiner {
         &mut self,
         extranonce_prefix: ExtranoncePrefix,
     ) -> Result<(), Sv2CpuMinerError> {
-        self.standard_channel
-            .write(|channel| channel.set_extranonce_prefix(extranonce_prefix))??;
+        self.standard_channel.write(|channel| {
+            channel.set_extranonce_prefix(extranonce_prefix)
+        })??;
         Ok(())
     }
 
@@ -144,7 +148,8 @@ impl StandardChannelMiner {
         let cpu_usage_percent = self.cpu_usage_percent;
         let hash_delay = self.hash_delay;
         let nonce_partition = self.nonce_partition.clone();
-        let single_submit_cancellation_token = self.single_submit_cancellation_token.clone();
+        let single_submit_cancellation_token =
+            self.single_submit_cancellation_token.clone();
         let share_publisher = self.share_publisher.clone();
 
         tokio::spawn(async move {
@@ -169,8 +174,9 @@ impl StandardChannelMiner {
         &mut self,
         new_mining_job: NewMiningJobOwned,
     ) -> Result<(), Sv2CpuMinerError> {
-        self.standard_channel
-            .write(|channel| channel.on_new_mining_job(new_mining_job.clone()))??;
+        self.standard_channel.write(|channel| {
+            channel.on_new_mining_job(new_mining_job.clone())
+        })??;
 
         // this is a non-future job
         // we should start mining immediately
@@ -188,12 +194,14 @@ impl StandardChannelMiner {
         &mut self,
         new_extended_mining_job: NewExtendedMiningJobOwned,
     ) -> Result<(), Sv2CpuMinerError> {
-        self.standard_channel
-            .write(|channel| channel.on_new_group_channel_job(new_extended_mining_job.clone()))??;
+        self.standard_channel.write(|channel| {
+            channel.on_new_group_channel_job(new_extended_mining_job.clone())
+        })??;
 
         // this is a non-future job
         // we should start mining immediately
-        if let Some(_min_ntime) = new_extended_mining_job.min_ntime.into_inner() {
+        if let Some(_min_ntime) = new_extended_mining_job.min_ntime.into_inner()
+        {
             self.respawn_mining_task();
         }
 
@@ -205,15 +213,19 @@ impl StandardChannelMiner {
         &mut self,
         set_new_prev_hash: SetNewPrevHashOwned,
     ) -> Result<(), Sv2CpuMinerError> {
-        self.standard_channel
-            .write(|channel| channel.on_set_new_prev_hash(set_new_prev_hash.clone()))??;
+        self.standard_channel.write(|channel| {
+            channel.on_set_new_prev_hash(set_new_prev_hash.clone())
+        })??;
 
         self.respawn_mining_task();
 
         Ok(())
     }
 
-    pub fn set_target(&mut self, target: Target) -> Result<(), Sv2CpuMinerError> {
+    pub fn set_target(
+        &mut self,
+        target: Target,
+    ) -> Result<(), Sv2CpuMinerError> {
         self.standard_channel
             .write(|channel| channel.set_target(target))??;
         Ok(())
@@ -227,7 +239,10 @@ impl StandardChannelMiner {
         new_shares_sum: u64,
     ) -> Result<(u32, u64), Sv2CpuMinerError> {
         Ok(self.standard_channel.write(|channel| {
-            channel.on_share_acknowledgement(new_submits_accepted_count, new_shares_sum);
+            channel.on_share_acknowledgement(
+                new_submits_accepted_count,
+                new_shares_sum,
+            );
             let share_accounting = channel.get_share_accounting();
             (
                 share_accounting.get_acknowledged_shares(),
@@ -238,7 +253,10 @@ impl StandardChannelMiner {
 
     /// Records a `SubmitShares.Error` on the channel's share accounting.
     /// Returns the updated total of rejected shares.
-    pub fn on_share_rejection(&mut self, error_code: &str) -> Result<u32, Sv2CpuMinerError> {
+    pub fn on_share_rejection(
+        &mut self,
+        error_code: &str,
+    ) -> Result<u32, Sv2CpuMinerError> {
         Ok(self.standard_channel.write(|channel| {
             channel.on_share_rejection(error_code);
             channel.get_share_accounting().get_rejected_shares_count()
@@ -259,7 +277,9 @@ async fn mine_job(
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
 ) {
-    if let Some(ref single_submit_cancellation_token) = single_submit_cancellation_token {
+    if let Some(ref single_submit_cancellation_token) =
+        single_submit_cancellation_token
+    {
         if single_submit_cancellation_token.is_cancelled() {
             info!("Single submit enabled, cancelling miner task");
             return;
@@ -499,22 +519,24 @@ mod tests {
     // channel can derive its own job from a group job. The bytes come from the channels_sv2
     // client tests.
     const COINBASE_TX_PREFIX: &[u8] = &[
-        2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 34, 82, 0,
+        2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 34, 82, 0,
     ];
     const COINBASE_TX_SUFFIX: &[u8] = &[
-        255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20, 235, 225, 183, 220, 194, 147,
-        204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194, 8, 252, 0, 0, 0, 0, 0, 0, 0, 0,
-        38, 106, 36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209, 222, 253, 63, 169, 153, 223,
-        163, 105, 83, 117, 92, 105, 6, 137, 121, 153, 98, 180, 139, 235, 216, 54, 151, 78, 140,
-        249, 0, 0, 0, 0,
+        255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20, 235, 225,
+        183, 220, 194, 147, 204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88,
+        194, 8, 252, 0, 0, 0, 0, 0, 0, 0, 0, 38, 106, 36, 170, 33, 169, 237,
+        226, 246, 28, 63, 113, 209, 222, 253, 63, 169, 153, 223, 163, 105, 83,
+        117, 92, 105, 6, 137, 121, 153, 98, 180, 139, 235, 216, 54, 151, 78,
+        140, 249, 0, 0, 0, 0,
     ];
 
     /// A NewMiningJob that carries a min_ntime is already active (sv2-spec 5.3.15), so mining
     /// must restart on it at once instead of waiting for a SetNewPrevHash.
     #[tokio::test]
     async fn a_job_that_arrives_active_restarts_mining_at_once() {
-        let (mut miner, _receiver) = miner_with_active_job(Target::from_le_bytes([0xff; 32]));
+        let (mut miner, _receiver) =
+            miner_with_active_job(Target::from_le_bytes([0xff; 32]));
         let job_1_mining_task_token = miner.miner_cancellation_token.clone();
 
         miner
@@ -540,7 +562,8 @@ mod tests {
     /// standard channel derives its own job from it and mining must restart at once.
     #[tokio::test]
     async fn a_group_job_that_arrives_active_restarts_mining_at_once() {
-        let (mut miner, _receiver) = miner_with_active_job(Target::from_le_bytes([0xff; 32]));
+        let (mut miner, _receiver) =
+            miner_with_active_job(Target::from_le_bytes([0xff; 32]));
         let job_1_mining_task_token = miner.miner_cancellation_token.clone();
 
         miner
@@ -551,8 +574,14 @@ mod tests {
                 version: 536870912,
                 version_rolling_allowed: true,
                 merkle_path: vec![].try_into().unwrap(),
-                coinbase_tx_prefix: COINBASE_TX_PREFIX.to_vec().try_into().unwrap(),
-                coinbase_tx_suffix: COINBASE_TX_SUFFIX.to_vec().try_into().unwrap(),
+                coinbase_tx_prefix: COINBASE_TX_PREFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
+                coinbase_tx_suffix: COINBASE_TX_SUFFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
             })
             .unwrap();
 
@@ -567,7 +596,8 @@ mod tests {
 
     #[tokio::test]
     async fn shares_the_channel_accepts_are_submitted() {
-        let (miner, receiver) = miner_with_active_job(Target::from_le_bytes([0xff; 32]));
+        let (miner, receiver) =
+            miner_with_active_job(Target::from_le_bytes([0xff; 32]));
 
         assert!(
             timeout(Duration::from_secs(5), receiver.recv())
@@ -585,7 +615,8 @@ mod tests {
     async fn shares_the_channel_rejects_are_not_submitted() {
         let mut unreachable = [0u8; 32];
         unreachable[0] = 1;
-        let (mut miner, receiver) = miner_with_active_job(Target::from_le_bytes(unreachable));
+        let (mut miner, receiver) =
+            miner_with_active_job(Target::from_le_bytes(unreachable));
         miner.set_target(Target::from_le_bytes([0xff; 32])).unwrap();
 
         assert!(

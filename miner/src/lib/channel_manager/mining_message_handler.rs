@@ -12,15 +12,17 @@ use stratum_apps::stratum_core::channels_sv2::client::group::GroupChannel;
 use stratum_apps::stratum_core::channels_sv2::client::standard::StandardChannel;
 use stratum_apps::stratum_core::channels_sv2::extranonce_manager::ExtranoncePrefix;
 use stratum_apps::stratum_core::handlers_sv2::{
-    HandleMiningMessagesFromServerOwnedAsync, HandlerErrorType, SupportedChannelTypes,
+    HandleMiningMessagesFromServerOwnedAsync, HandlerErrorType,
+    SupportedChannelTypes,
 };
 use stratum_apps::stratum_core::mining_sv2::{
     CloseChannelOwned, MESSAGE_TYPE_SET_CUSTOM_MINING_JOB_ERROR,
-    MESSAGE_TYPE_SET_CUSTOM_MINING_JOB_SUCCESS, NewExtendedMiningJobOwned, NewMiningJobOwned,
-    OpenExtendedMiningChannelSuccessOwned, OpenMiningChannelErrorOwned,
-    OpenStandardMiningChannelSuccessOwned, SetCustomMiningJobErrorOwned,
-    SetCustomMiningJobSuccessOwned, SetExtranoncePrefixOwned, SetGroupChannelOwned,
-    SetNewPrevHashOwned, SetTargetOwned, SubmitSharesErrorOwned, SubmitSharesSuccessOwned,
+    MESSAGE_TYPE_SET_CUSTOM_MINING_JOB_SUCCESS, NewExtendedMiningJobOwned,
+    NewMiningJobOwned, OpenExtendedMiningChannelSuccessOwned,
+    OpenMiningChannelErrorOwned, OpenStandardMiningChannelSuccessOwned,
+    SetCustomMiningJobErrorOwned, SetCustomMiningJobSuccessOwned,
+    SetExtranoncePrefixOwned, SetGroupChannelOwned, SetNewPrevHashOwned,
+    SetTargetOwned, SubmitSharesErrorOwned, SubmitSharesSuccessOwned,
     UpdateChannelErrorOwned,
 };
 use stratum_apps::stratum_core::parsers_sv2::Tlv;
@@ -38,7 +40,10 @@ impl ChannelManager {
     }
 
     /// Full extranonce size of an open channel, which every member of a group must share.
-    fn full_extranonce_size(&self, channel_id: u32) -> Result<Option<usize>, Sv2CpuMinerError> {
+    fn full_extranonce_size(
+        &self,
+        channel_id: u32,
+    ) -> Result<Option<usize>, Sv2CpuMinerError> {
         if let Some(standard_miner) = self.standard_channels.get(&channel_id) {
             return Ok(Some(standard_miner.full_extranonce_size()?));
         }
@@ -61,8 +66,9 @@ impl ChannelManager {
         group_channel_id: u32,
         full_extranonce_size: usize,
     ) -> bool {
-        let reinterprets_channel = self.standard_channels.contains_key(&group_channel_id)
-            || self.extended_channels.contains_key(&group_channel_id);
+        let reinterprets_channel =
+            self.standard_channels.contains_key(&group_channel_id)
+                || self.extended_channels.contains_key(&group_channel_id);
         if reinterprets_channel
             || channel_id == group_channel_id
             || self.group_channels.contains_key(&channel_id)
@@ -95,11 +101,17 @@ impl ChannelManager {
 impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
     type Error = Sv2CpuMinerError;
 
-    fn get_channel_type_for_server(&self, _server_id: Option<usize>) -> SupportedChannelTypes {
+    fn get_channel_type_for_server(
+        &self,
+        _server_id: Option<usize>,
+    ) -> SupportedChannelTypes {
         SupportedChannelTypes::StandardAndExtended
     }
 
-    fn is_work_selection_enabled_for_server(&self, _server_id: Option<usize>) -> bool {
+    fn is_work_selection_enabled_for_server(
+        &self,
+        _server_id: Option<usize>,
+    ) -> bool {
         false
     }
 
@@ -140,7 +152,9 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             open_standard_mining_channel_success.channel_id,
             self.user_identity.clone(),
             extranonce_prefix,
-            Target::from_le_bytes(open_standard_mining_channel_success.target.to_array()),
+            Target::from_le_bytes(
+                open_standard_mining_channel_success.target.to_array(),
+            ),
             self.nominal_hashrate_per_channel,
             None,
         ) {
@@ -208,7 +222,9 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             open_extended_mining_channel_success.channel_id,
             self.user_identity.clone(),
             extranonce_prefix,
-            Target::from_le_bytes(open_extended_mining_channel_success.target.to_array()),
+            Target::from_le_bytes(
+                open_extended_mining_channel_success.target.to_array(),
+            ),
             self.nominal_hashrate_per_channel,
             true,
             open_extended_mining_channel_success.extranonce_size,
@@ -310,11 +326,17 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         info!("received SetExtranoncePrefix: {}", set_extranonce_prefix);
 
         // ExtranoncePrefix is not Clone, so mint one per branch from the wire bytes
-        let extranonce_prefix_bytes = set_extranonce_prefix.extranonce_prefix.to_owned_bytes();
-        let extranonce_prefix = match ExtranoncePrefix::from_wire(extranonce_prefix_bytes.clone()) {
+        let extranonce_prefix_bytes =
+            set_extranonce_prefix.extranonce_prefix.to_owned_bytes();
+        let extranonce_prefix = match ExtranoncePrefix::from_wire(
+            extranonce_prefix_bytes.clone(),
+        ) {
             Ok(extranonce_prefix) => extranonce_prefix,
             Err(e) => {
-                error!("Invalid extranonce_prefix in SetExtranoncePrefix: {:?}", e);
+                error!(
+                    "Invalid extranonce_prefix in SetExtranoncePrefix: {:?}",
+                    e
+                );
                 return Ok(());
             }
         };
@@ -336,10 +358,13 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                 Ok(()) => {
                     info!(
                         "updated standard channel with id: {}, new extranonce prefix: {}",
-                        set_extranonce_prefix.channel_id, set_extranonce_prefix.extranonce_prefix
+                        set_extranonce_prefix.channel_id,
+                        set_extranonce_prefix.extranonce_prefix
                     );
                 }
-                Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                Err(Sv2CpuMinerError::PoisonLock) => {
+                    return Err(Sv2CpuMinerError::PoisonLock);
+                }
                 Err(e) => {
                     error!(
                         "failed to set new extranonce prefix for standard channel with id: {}, error: {:?}",
@@ -355,23 +380,30 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                 .get_mut(&set_extranonce_prefix.channel_id)
                 .expect("channel id must exist");
 
-            let extranonce_prefix =
-                match ExtranoncePrefix::from_wire(extranonce_prefix_bytes.clone()) {
-                    Ok(extranonce_prefix) => extranonce_prefix,
-                    Err(e) => {
-                        error!("Invalid extranonce_prefix in SetExtranoncePrefix: {:?}", e);
-                        return Ok(());
-                    }
-                };
+            let extranonce_prefix = match ExtranoncePrefix::from_wire(
+                extranonce_prefix_bytes.clone(),
+            ) {
+                Ok(extranonce_prefix) => extranonce_prefix,
+                Err(e) => {
+                    error!(
+                        "Invalid extranonce_prefix in SetExtranoncePrefix: {:?}",
+                        e
+                    );
+                    return Ok(());
+                }
+            };
 
             match extended_channel.set_extranonce_prefix(extranonce_prefix) {
                 Ok(()) => {
                     info!(
                         "updated extended channel with id: {}, new extranonce prefix: {}",
-                        set_extranonce_prefix.channel_id, set_extranonce_prefix.extranonce_prefix
+                        set_extranonce_prefix.channel_id,
+                        set_extranonce_prefix.extranonce_prefix
                     );
                 }
-                Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                Err(Sv2CpuMinerError::PoisonLock) => {
+                    return Err(Sv2CpuMinerError::PoisonLock);
+                }
                 Err(e) => {
                     error!(
                         "failed to set new extranonce prefix for extended channel with id: {}, error: {:?}",
@@ -400,24 +432,27 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         info!("received SubmitShares.Success: {}", submit_shares_success);
 
         let channel_id = submit_shares_success.channel_id;
-        let acknowledgement =
-            if let Some(standard_channel) = self.standard_channels.get_mut(&channel_id) {
-                Some(standard_channel.on_share_acknowledgement(
-                    submit_shares_success.new_submits_accepted_count,
-                    submit_shares_success.new_shares_sum,
-                ))
-            } else if let Some(extended_channel) = self.extended_channels.get_mut(&channel_id) {
-                Some(extended_channel.on_share_acknowledgement(
-                    submit_shares_success.new_submits_accepted_count,
-                    submit_shares_success.new_shares_sum,
-                ))
-            } else {
-                error!(
-                    "Channel with ID: {} not found, ignoring SubmitShares.Success.",
-                    channel_id
-                );
-                None
-            };
+        let acknowledgement = if let Some(standard_channel) =
+            self.standard_channels.get_mut(&channel_id)
+        {
+            Some(standard_channel.on_share_acknowledgement(
+                submit_shares_success.new_submits_accepted_count,
+                submit_shares_success.new_shares_sum,
+            ))
+        } else if let Some(extended_channel) =
+            self.extended_channels.get_mut(&channel_id)
+        {
+            Some(extended_channel.on_share_acknowledgement(
+                submit_shares_success.new_submits_accepted_count,
+                submit_shares_success.new_shares_sum,
+            ))
+        } else {
+            error!(
+                "Channel with ID: {} not found, ignoring SubmitShares.Success.",
+                channel_id
+            );
+            None
+        };
 
         match acknowledgement {
             Some(Ok((acknowledged_shares, acknowledged_work_sum))) => {
@@ -448,10 +483,13 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
 
         let channel_id = submit_shares_error.channel_id;
         let error_code = submit_shares_error.error_code.as_utf8_or_hex();
-        let rejection = if let Some(standard_channel) = self.standard_channels.get_mut(&channel_id)
+        let rejection = if let Some(standard_channel) =
+            self.standard_channels.get_mut(&channel_id)
         {
             Some(standard_channel.on_share_rejection(&error_code))
-        } else if let Some(extended_channel) = self.extended_channels.get_mut(&channel_id) {
+        } else if let Some(extended_channel) =
+            self.extended_channels.get_mut(&channel_id)
+        {
             Some(extended_channel.on_share_rejection(&error_code))
         } else {
             error!(
@@ -496,14 +534,17 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                 );
             }
             Some(standard_channel) => {
-                match standard_channel.on_new_mining_job(new_mining_job.clone()) {
+                match standard_channel.on_new_mining_job(new_mining_job.clone())
+                {
                     Ok(()) => {
                         info!(
                             "NewMiningJob processed: Standard Channel ID: {}, Job ID: {}",
                             new_mining_job.channel_id, new_mining_job.job_id
                         );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process NewMiningJob for Standard Channel with ID: {}, error: {:?}",
@@ -526,7 +567,9 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         info!("Received NewExtendedMiningJob: {}", new_extended_mining_job);
 
         if self.requires_standard_jobs {
-            return Err(Sv2CpuMinerError::StandardJobsOnly("NewExtendedMiningJob"));
+            return Err(Sv2CpuMinerError::StandardJobsOnly(
+                "NewExtendedMiningJob",
+            ));
         }
 
         let channel_id = new_extended_mining_job.channel_id;
@@ -543,7 +586,9 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                     );
                 }
                 Some(extended_miner) => {
-                    match extended_miner.on_new_extended_mining_job(new_extended_mining_job) {
+                    match extended_miner
+                        .on_new_extended_mining_job(new_extended_mining_job)
+                    {
                         Ok(()) => {
                             info!(
                                 "NewExtendedMiningJob processed: Extended Channel ID: {}, Job ID: {}",
@@ -568,15 +613,21 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         // group broadcast: standard members derive their own merkle root from the extended job
         let members: Vec<u32> = group.get_channel_ids().copied().collect();
         for member_id in members {
-            if let Some(standard_miner) = self.standard_channels.get_mut(&member_id) {
-                match standard_miner.on_group_channel_job(new_extended_mining_job.clone()) {
+            if let Some(standard_miner) =
+                self.standard_channels.get_mut(&member_id)
+            {
+                match standard_miner
+                    .on_group_channel_job(new_extended_mining_job.clone())
+                {
                     Ok(()) => {
                         info!(
                             "NewExtendedMiningJob processed: Group Channel ID: {}, Standard Channel ID: {}, Job ID: {}",
                             channel_id, member_id, job_id
                         );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process group NewExtendedMiningJob for Standard Channel with ID: {}, error: {:?}",
@@ -584,15 +635,21 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                         );
                     }
                 }
-            } else if let Some(extended_miner) = self.extended_channels.get_mut(&member_id) {
-                match extended_miner.on_new_extended_mining_job(new_extended_mining_job.clone()) {
+            } else if let Some(extended_miner) =
+                self.extended_channels.get_mut(&member_id)
+            {
+                match extended_miner
+                    .on_new_extended_mining_job(new_extended_mining_job.clone())
+                {
                     Ok(()) => {
                         info!(
                             "NewExtendedMiningJob processed: Group Channel ID: {}, Extended Channel ID: {}, Job ID: {}",
                             channel_id, member_id, job_id
                         );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process group NewExtendedMiningJob for Extended Channel with ID: {}, error: {:?}",
@@ -619,16 +676,23 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
     ) -> Result<(), Self::Error> {
         info!("Received SetNewPrevHash: {}", set_new_prev_hash);
 
-        for channel_id in self.addressed_channels(set_new_prev_hash.channel_id) {
-            if let Some(standard_miner) = self.standard_channels.get_mut(&channel_id) {
-                match standard_miner.on_set_new_prev_hash(set_new_prev_hash.clone()) {
+        for channel_id in self.addressed_channels(set_new_prev_hash.channel_id)
+        {
+            if let Some(standard_miner) =
+                self.standard_channels.get_mut(&channel_id)
+            {
+                match standard_miner
+                    .on_set_new_prev_hash(set_new_prev_hash.clone())
+                {
                     Ok(()) => {
                         info!(
                             "SetNewPrevHash processed: Standard Channel ID: {}, Job ID: {}",
                             channel_id, set_new_prev_hash.job_id
                         );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process SetNewPrevHash for Standard Channel with ID: {}, error: {:?}",
@@ -636,15 +700,21 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                         );
                     }
                 }
-            } else if let Some(extended_miner) = self.extended_channels.get_mut(&channel_id) {
-                match extended_miner.on_set_new_prev_hash(set_new_prev_hash.clone()) {
+            } else if let Some(extended_miner) =
+                self.extended_channels.get_mut(&channel_id)
+            {
+                match extended_miner
+                    .on_set_new_prev_hash(set_new_prev_hash.clone())
+                {
                     Ok(()) => {
                         info!(
                             "SetNewPrevHash processed: Extended Channel ID: {}, Job ID: {}",
                             channel_id, set_new_prev_hash.job_id
                         );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process SetNewPrevHash for Extended Channel with ID: {}, error: {:?}",
@@ -697,15 +767,23 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
     ) -> Result<(), Self::Error> {
         info!("Received SetTarget: {}", set_target);
 
-        let target = Target::from_le_bytes(set_target.maximum_target.to_array());
+        let target =
+            Target::from_le_bytes(set_target.maximum_target.to_array());
 
         for channel_id in self.addressed_channels(set_target.channel_id) {
-            if let Some(standard_miner) = self.standard_channels.get_mut(&channel_id) {
+            if let Some(standard_miner) =
+                self.standard_channels.get_mut(&channel_id)
+            {
                 match standard_miner.set_target(target) {
                     Ok(()) => {
-                        info!("SetTarget processed: Standard Channel ID: {}", channel_id);
+                        info!(
+                            "SetTarget processed: Standard Channel ID: {}",
+                            channel_id
+                        );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process SetTarget for Standard Channel with ID: {}, error: {:?}",
@@ -713,12 +791,19 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                         );
                     }
                 }
-            } else if let Some(extended_miner) = self.extended_channels.get_mut(&channel_id) {
+            } else if let Some(extended_miner) =
+                self.extended_channels.get_mut(&channel_id)
+            {
                 match extended_miner.set_target(target) {
                     Ok(()) => {
-                        info!("SetTarget processed: Extended Channel ID: {}", channel_id);
+                        info!(
+                            "SetTarget processed: Extended Channel ID: {}",
+                            channel_id
+                        );
                     }
-                    Err(Sv2CpuMinerError::PoisonLock) => return Err(Sv2CpuMinerError::PoisonLock),
+                    Err(Sv2CpuMinerError::PoisonLock) => {
+                        return Err(Sv2CpuMinerError::PoisonLock);
+                    }
                     Err(e) => {
                         error!(
                             "Failed to process SetTarget for Extended Channel with ID: {}, error: {:?}",
@@ -765,14 +850,18 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         // validate the whole redefinition before touching any group
         let mut redefined_group = GroupChannel::new(group_channel_id);
         for &channel_id in &channel_ids {
-            let Some(full_extranonce_size) = self.full_extranonce_size(channel_id)? else {
+            let Some(full_extranonce_size) =
+                self.full_extranonce_size(channel_id)?
+            else {
                 error!(
                     "SetGroupChannel lists unknown Channel ID: {}, ignoring.",
                     channel_id
                 );
                 return Ok(());
             };
-            if let Err(e) = redefined_group.add_channel_id(channel_id, full_extranonce_size) {
+            if let Err(e) =
+                redefined_group.add_channel_id(channel_id, full_extranonce_size)
+            {
                 error!(
                     "Channel ID: {} cannot join Group Channel ID: {}: {:?}, ignoring SetGroupChannel.",
                     channel_id, group_channel_id, e
@@ -850,17 +939,20 @@ mod tests {
             version_rolling_allowed: true,
             merkle_path: vec![].try_into().unwrap(),
             coinbase_tx_prefix: vec![
-                2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 34, 82, 0,
+                2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255,
+                255, 34, 82, 0,
             ]
             .try_into()
             .unwrap(),
             coinbase_tx_suffix: vec![
-                255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20, 235, 225, 183, 220,
-                194, 147, 204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194, 8, 252, 0, 0, 0,
-                0, 0, 0, 0, 0, 38, 106, 36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209, 222,
-                253, 63, 169, 153, 223, 163, 105, 83, 117, 92, 105, 6, 137, 121, 153, 98, 180, 139,
-                235, 216, 54, 151, 78, 140, 249, 0, 0, 0, 0,
+                255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20,
+                235, 225, 183, 220, 194, 147, 204, 170, 14, 231, 67, 168, 111,
+                137, 223, 130, 88, 194, 8, 252, 0, 0, 0, 0, 0, 0, 0, 0, 38,
+                106, 36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209, 222,
+                253, 63, 169, 153, 223, 163, 105, 83, 117, 92, 105, 6, 137,
+                121, 153, 98, 180, 139, 235, 216, 54, 151, 78, 140, 249, 0, 0,
+                0, 0,
             ]
             .try_into()
             .unwrap(),
@@ -868,7 +960,8 @@ mod tests {
     }
 
     /// Opens standard channels 2 and 3 in group 1 and channel 5 in group 4.
-    async fn handler_with_two_groups() -> (ChannelManager, async_channel::Receiver<OutboundFrame>) {
+    async fn handler_with_two_groups()
+    -> (ChannelManager, async_channel::Receiver<OutboundFrame>) {
         let (mut handler, receiver) = handler(false);
         for (channel_id, group_channel_id) in [(2, 1), (3, 1), (5, 4)] {
             handler
@@ -892,7 +985,10 @@ mod tests {
     }
 
     /// (acknowledged shares, rejected shares) of a standard channel.
-    fn share_accounting_totals(handler: &ChannelManager, channel_id: u32) -> (u32, u32) {
+    fn share_accounting_totals(
+        handler: &ChannelManager,
+        channel_id: u32,
+    ) -> (u32, u32) {
         handler.standard_channels[&channel_id]
             .share_accounting_totals()
             .unwrap()
@@ -921,7 +1017,10 @@ mod tests {
                 SubmitSharesErrorOwned {
                     channel_id: 3,
                     sequence_number: 1,
-                    error_code: "difficulty-too-low".to_string().try_into().unwrap(),
+                    error_code: "difficulty-too-low"
+                        .to_string()
+                        .try_into()
+                        .unwrap(),
                 },
                 None,
             )
@@ -1087,7 +1186,8 @@ mod tests {
 
     // every member of a group must share the same full extranonce size (spec 5.2.3)
     #[tokio::test]
-    async fn channel_with_a_different_full_extranonce_size_cannot_join_a_group() {
+    async fn channel_with_a_different_full_extranonce_size_cannot_join_a_group()
+    {
         let (mut handler, _receiver) = handler_with_two_groups().await;
 
         handler
@@ -1117,7 +1217,11 @@ mod tests {
         let (mut handler, _receiver) = handler_with_two_groups().await;
 
         handler
-            .handle_open_standard_mining_channel_success(None, open_standard_success(6, 2), None)
+            .handle_open_standard_mining_channel_success(
+                None,
+                open_standard_success(6, 2),
+                None,
+            )
             .await
             .unwrap();
 
@@ -1197,7 +1301,10 @@ mod tests {
         let opened_with = Target::from_le_bytes([0xFF_u8; 32]);
         assert_eq!(handler.standard_channels[&2].target().unwrap(), expected);
         assert_eq!(handler.standard_channels[&3].target().unwrap(), expected);
-        assert_eq!(handler.standard_channels[&5].target().unwrap(), opened_with);
+        assert_eq!(
+            handler.standard_channels[&5].target().unwrap(),
+            opened_with
+        );
     }
 
     // a redefinition listing a channel that is not open cannot be honoured, so the whole
@@ -1337,7 +1444,8 @@ mod tests {
     // a SetNewPrevHash addressed to a group activates the referenced future job on every
     // member of that group and on no other channel (spec 5.3.17 + group addressing)
     #[tokio::test]
-    async fn set_new_prev_hash_addressed_to_a_group_activates_its_members_future_job() {
+    async fn set_new_prev_hash_addressed_to_a_group_activates_its_members_future_job()
+     {
         let (mut handler, _receiver) = handler_with_two_groups().await;
         handler
             .handle_new_extended_mining_job(None, group_job(1, 10), None)
@@ -1368,7 +1476,10 @@ mod tests {
             );
             assert!(future_job_ids(&handler, channel_id).is_empty());
         }
-        assert_eq!(handler.standard_channels[&5].active_job_id().unwrap(), None);
+        assert_eq!(
+            handler.standard_channels[&5].active_job_id().unwrap(),
+            None
+        );
     }
 
     // a refused channel opening or update only concerns that request: the other channels on
@@ -1393,14 +1504,18 @@ mod tests {
                 None,
                 UpdateChannelErrorOwned {
                     channel_id: 2,
-                    error_code: "max-target-out-of-range".to_string().try_into().unwrap(),
+                    error_code: "max-target-out-of-range"
+                        .to_string()
+                        .try_into()
+                        .unwrap(),
                 },
                 None,
             )
             .await
             .unwrap();
 
-        let mut open_channel_ids: Vec<u32> = handler.standard_channels.keys().copied().collect();
+        let mut open_channel_ids: Vec<u32> =
+            handler.standard_channels.keys().copied().collect();
         open_channel_ids.sort_unstable();
         assert_eq!(open_channel_ids, vec![2, 3, 5]);
     }
@@ -1453,7 +1568,10 @@ mod tests {
                 SubmitSharesErrorOwned {
                     channel_id: 9,
                     sequence_number: 1,
-                    error_code: "difficulty-too-low".to_string().try_into().unwrap(),
+                    error_code: "difficulty-too-low"
+                        .to_string()
+                        .try_into()
+                        .unwrap(),
                 },
                 None,
             )
@@ -1500,7 +1618,8 @@ mod tests {
             .unwrap();
 
         // the open channels kept every piece of state the messages above could have touched
-        let mut open_channel_ids: Vec<u32> = handler.standard_channels.keys().copied().collect();
+        let mut open_channel_ids: Vec<u32> =
+            handler.standard_channels.keys().copied().collect();
         open_channel_ids.sort_unstable();
         assert_eq!(open_channel_ids, vec![2, 3, 5]);
         for channel_id in [2, 3, 5] {
@@ -1520,7 +1639,11 @@ mod tests {
     async fn extended_job_on_a_standard_jobs_connection_is_fatal() {
         let (mut handler, _receiver) = handler(true);
         handler
-            .handle_open_standard_mining_channel_success(None, open_standard_success(2, 1), None)
+            .handle_open_standard_mining_channel_success(
+                None,
+                open_standard_success(2, 1),
+                None,
+            )
             .await
             .unwrap();
 

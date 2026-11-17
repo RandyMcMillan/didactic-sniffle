@@ -2,7 +2,9 @@
 // Pool does not produce: several groups on one connection, SetGroupChannel, and messages a
 // connection that declared REQUIRES_STANDARD_JOBS may not receive. A mock mining server plays them
 // out, with a Sniffer in front when the miner's own messages have to be observed.
-use cpu_miner_sv2::{client::Sv2CpuMiner, config::Sv2CpuMinerConfig, error::Sv2CpuMinerError};
+use cpu_miner_sv2::{
+    client::Sv2CpuMiner, config::Sv2CpuMinerConfig, error::Sv2CpuMinerError,
+};
 use integration_tests_sv2::{
     interceptor::MessageDirection,
     mock_roles::{MockUpstream, WithSetup},
@@ -21,14 +23,15 @@ use tokio::time::Instant;
 // A coinbase that parses once a 32-byte extranonce is inserted, so a standard channel can derive
 // its own merkle root from a group job. The bytes come from the channels_sv2 client tests.
 const COINBASE_TX_PREFIX: &[u8] = &[
-    2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 255, 255, 255, 255, 34, 82, 0,
+    2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 34, 82, 0,
 ];
 const COINBASE_TX_SUFFIX: &[u8] = &[
-    255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20, 235, 225, 183, 220, 194, 147, 204,
-    170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194, 8, 252, 0, 0, 0, 0, 0, 0, 0, 0, 38, 106,
-    36, 170, 33, 169, 237, 226, 246, 28, 63, 113, 209, 222, 253, 63, 169, 153, 223, 163, 105, 83,
-    117, 92, 105, 6, 137, 121, 153, 98, 180, 139, 235, 216, 54, 151, 78, 140, 249, 0, 0, 0, 0,
+    255, 255, 255, 255, 2, 0, 242, 5, 42, 1, 0, 0, 0, 22, 0, 20, 235, 225, 183,
+    220, 194, 147, 204, 170, 14, 231, 67, 168, 111, 137, 223, 130, 88, 194, 8,
+    252, 0, 0, 0, 0, 0, 0, 0, 0, 38, 106, 36, 170, 33, 169, 237, 226, 246, 28,
+    63, 113, 209, 222, 253, 63, 169, 153, 223, 163, 105, 83, 117, 92, 105, 6,
+    137, 121, 153, 98, 180, 139, 235, 216, 54, 151, 78, 140, 249, 0, 0, 0, 0,
 ];
 
 // Every channel belongs to a group and a mining server may run several on one connection
@@ -45,7 +48,8 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -65,6 +69,8 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -114,8 +120,14 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
                 version: 536870912,
                 version_rolling_allowed: true,
                 merkle_path: vec![].try_into().unwrap(),
-                coinbase_tx_prefix: COINBASE_TX_PREFIX.to_vec().try_into().unwrap(),
-                coinbase_tx_suffix: COINBASE_TX_SUFFIX.to_vec().try_into().unwrap(),
+                coinbase_tx_prefix: COINBASE_TX_PREFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
+                coinbase_tx_suffix: COINBASE_TX_SUFFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
             },
         )))
         .await
@@ -137,7 +149,12 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
     let mut submitting_channel_ids = Vec::new();
     while Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(
+                    share,
+                )),
+            )) => {
                 submitting_channel_ids.push(share.channel_id);
             }
             Some(_) => {}
@@ -172,7 +189,8 @@ async fn test_mining_client_set_group_channel_regroups() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(10));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -192,6 +210,8 @@ async fn test_mining_client_set_group_channel_regroups() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -251,8 +271,14 @@ async fn test_mining_client_set_group_channel_regroups() {
                 version: 536870912,
                 version_rolling_allowed: true,
                 merkle_path: vec![].try_into().unwrap(),
-                coinbase_tx_prefix: COINBASE_TX_PREFIX.to_vec().try_into().unwrap(),
-                coinbase_tx_suffix: COINBASE_TX_SUFFIX.to_vec().try_into().unwrap(),
+                coinbase_tx_prefix: COINBASE_TX_PREFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
+                coinbase_tx_suffix: COINBASE_TX_SUFFIX
+                    .to_vec()
+                    .try_into()
+                    .unwrap(),
             },
         )))
         .await
@@ -274,7 +300,12 @@ async fn test_mining_client_set_group_channel_regroups() {
     let mut submitting_channel_ids = BTreeSet::new();
     while submitting_channel_ids.len() < 2 && Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(
+                    share,
+                )),
+            )) => {
                 if share.job_id == 20 {
                     submitting_channel_ids.insert(share.channel_id);
                 }
@@ -296,7 +327,8 @@ async fn test_mining_client_set_group_channel_regroups() {
 // A connection that declared REQUIRES_STANDARD_JOBS may not receive NewExtendedMiningJob: the
 // client said it cannot process extended jobs, so the run ends naming the offending message.
 #[tokio::test]
-async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_required() {
+async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_required()
+ {
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -338,6 +370,8 @@ async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_requi
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -358,7 +392,8 @@ async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_requi
 
 // SetGroupChannel is forbidden on the same connections, since regrouping only serves group jobs.
 #[tokio::test]
-async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_required() {
+async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_required()
+ {
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -393,6 +428,8 @@ async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_req
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -448,6 +485,8 @@ async fn test_mining_client_open_channel_error_keeps_running() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,

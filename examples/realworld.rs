@@ -49,7 +49,12 @@ fn rpc_url(host: &str, port: u16, wallet: Option<&str>) -> String {
     }
 }
 
-fn rpc(host: &str, port: u16, method: &str, params: &str) -> Option<serde_json::Value> {
+fn rpc(
+    host: &str,
+    port: u16,
+    method: &str,
+    params: &str,
+) -> Option<serde_json::Value> {
     rpc_at(&rpc_url(host, port, None), method, params)
 }
 
@@ -82,10 +87,21 @@ struct Check {
 }
 
 impl Check {
-    fn run(name: &'static str, f: impl FnOnce() -> Result<String, String>) -> Self {
+    fn run(
+        name: &'static str,
+        f: impl FnOnce() -> Result<String, String>,
+    ) -> Self {
         match f() {
-            Ok(detail) => Self { name, ok: true, detail },
-            Err(detail) => Self { name, ok: false, detail },
+            Ok(detail) => Self {
+                name,
+                ok: true,
+                detail,
+            },
+            Err(detail) => Self {
+                name,
+                ok: false,
+                detail,
+            },
         }
     }
 }
@@ -112,7 +128,9 @@ fn decode_topic(entry: &str) -> String {
         let v: Vec<Option<u32>> = chunk.iter().map(|b| val(*b)).collect();
         let n = match chunk.len() {
             4 => match (v[0], v[1], v[2], v[3]) {
-                (Some(a), Some(b), Some(c), Some(d)) => (a << 18) | (b << 12) | (c << 6) | d,
+                (Some(a), Some(b), Some(c), Some(d)) => {
+                    (a << 18) | (b << 12) | (c << 6) | d
+                }
                 _ => break,
             },
             3 => match (v[0], v[1], v[2]) {
@@ -189,7 +207,10 @@ fn coinbase_split_shape(coinbase: &serde_json::Value) -> Result<usize, String> {
 }
 
 fn main() {
-    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "-V" || a == "--version")
+    {
         println!(
             "{} {} ({})",
             env!("CARGO_PKG_NAME"),
@@ -205,9 +226,11 @@ fn main() {
     let min_peers: usize = env("REALWORLD_MIN_PEERS", "2").parse().unwrap_or(2);
     let grow_secs: u64 = env("REALWORLD_GROW_SECS", "90").parse().unwrap_or(90);
     let expect_split = env("REALWORLD_SPLIT", "1") != "0";
-    let (chain_host, chain_port) = chain.split_once(':').unwrap_or((&chain, "18443"));
+    let (chain_host, chain_port) =
+        chain.split_once(':').unwrap_or((&chain, "18443"));
     let chain_port: u16 = chain_port.parse().unwrap_or(18443);
-    let (wallet_host, wallet_port) = wallet.split_once(':').unwrap_or((&wallet, "18643"));
+    let (wallet_host, wallet_port) =
+        wallet.split_once(':').unwrap_or((&wallet, "18643"));
     let wallet_port: u16 = wallet_port.parse().unwrap_or(18643);
 
     println!("real-world probe: base {base}, chain {chain}, wallet {wallet}");
@@ -215,8 +238,8 @@ fn main() {
     let mut checks = Vec::new();
 
     checks.push(Check::run("dashboard serves", || {
-        let (_, code) = curl(&[&format!("{base}/dashboard/")])
-            .ok_or("no HTTP answer")?;
+        let (_, code) =
+            curl(&[&format!("{base}/dashboard/")]).ok_or("no HTTP answer")?;
         (code == 200)
             .then(|| format!("HTTP {code}"))
             .ok_or_else(|| format!("HTTP {code}, expected 200"))
@@ -229,7 +252,8 @@ fn main() {
     }));
 
     checks.push(Check::run("pool topics subscribed", || {
-        let ls = api(&base, "/pubsub/ls").ok_or("CoreAPI /pubsub/ls unanswered")?;
+        let ls =
+            api(&base, "/pubsub/ls").ok_or("CoreAPI /pubsub/ls unanswered")?;
         // Kubo encodes topic names as multibase base64url (`u…` entries).
         let topics: Vec<String> = ls["Strings"]
             .as_array()
@@ -246,13 +270,17 @@ fn main() {
             .filter(|w| !topics.iter().any(|t| t == *w))
             .copied()
             .collect();
-        missing.is_empty().then(|| {
-            format!("{} topics incl. control + hashrate", topics.len())
-        }).ok_or_else(|| format!("missing topics: {}", missing.join(", ")))
+        missing
+            .is_empty()
+            .then(|| {
+                format!("{} topics incl. control + hashrate", topics.len())
+            })
+            .ok_or_else(|| format!("missing topics: {}", missing.join(", ")))
     }));
 
     checks.push(Check::run("mesh peers", || {
-        let peers = api(&base, "/swarm/peers").ok_or("CoreAPI /swarm/peers unanswered")?;
+        let peers = api(&base, "/swarm/peers")
+            .ok_or("CoreAPI /swarm/peers unanswered")?;
         let n = peers["Peers"].as_array().map(Vec::len).unwrap_or(0);
         (n >= min_peers)
             .then(|| format!("{n} swarm peers (min {min_peers})"))
@@ -306,8 +334,13 @@ fn main() {
             let tip = rpc(chain_host, chain_port, "getbestblockhash", "[]")
                 .and_then(|v| v.as_str().map(str::to_string))
                 .ok_or("getbestblockhash failed")?;
-            let block = rpc(chain_host, chain_port, "getblock", &format!("[\"{tip}\", 2]"))
-                .ok_or("getblock verbosity 2 failed")?;
+            let block = rpc(
+                chain_host,
+                chain_port,
+                "getblock",
+                &format!("[\"{tip}\", 2]"),
+            )
+            .ok_or("getblock verbosity 2 failed")?;
             let coinbase = block["tx"]
                 .as_array()
                 .and_then(|txs| txs.first())

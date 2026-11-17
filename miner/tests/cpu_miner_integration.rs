@@ -34,8 +34,10 @@ async fn test_mining_client_one_standard_channel() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -54,6 +56,8 @@ async fn test_mining_client_one_standard_channel() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -70,7 +74,10 @@ async fn test_mining_client_one_standard_channel() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     sniffer
-        .wait_for_message_type(MessageDirection::ToUpstream, MESSAGE_TYPE_SETUP_CONNECTION)
+        .wait_for_message_type(
+            MessageDirection::ToUpstream,
+            MESSAGE_TYPE_SETUP_CONNECTION,
+        )
         .await;
     sniffer
         .wait_for_message_type(
@@ -91,7 +98,10 @@ async fn test_mining_client_one_standard_channel() {
         )
         .await;
     sniffer
-        .wait_for_message_type(MessageDirection::ToDownstream, MESSAGE_TYPE_NEW_MINING_JOB)
+        .wait_for_message_type(
+            MessageDirection::ToDownstream,
+            MESSAGE_TYPE_NEW_MINING_JOB,
+        )
         .await;
     sniffer
         .wait_for_message_type(
@@ -121,8 +131,10 @@ async fn test_mining_client_one_extended_channel() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -141,6 +153,8 @@ async fn test_mining_client_one_extended_channel() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -157,7 +171,10 @@ async fn test_mining_client_one_extended_channel() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     sniffer
-        .wait_for_message_type(MessageDirection::ToUpstream, MESSAGE_TYPE_SETUP_CONNECTION)
+        .wait_for_message_type(
+            MessageDirection::ToUpstream,
+            MESSAGE_TYPE_SETUP_CONNECTION,
+        )
         .await;
     sniffer
         .wait_for_message_type(
@@ -212,8 +229,10 @@ async fn test_mining_client_mixed_channels() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -232,6 +251,8 @@ async fn test_mining_client_mixed_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -248,7 +269,10 @@ async fn test_mining_client_mixed_channels() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     sniffer
-        .wait_for_message_type(MessageDirection::ToUpstream, MESSAGE_TYPE_SETUP_CONNECTION)
+        .wait_for_message_type(
+            MessageDirection::ToUpstream,
+            MESSAGE_TYPE_SETUP_CONNECTION,
+        )
         .await;
     sniffer
         .wait_for_message_type(
@@ -281,7 +305,10 @@ async fn test_mining_client_mixed_channels() {
         )
         .await;
     sniffer
-        .wait_for_message_type(MessageDirection::ToDownstream, MESSAGE_TYPE_NEW_MINING_JOB)
+        .wait_for_message_type(
+            MessageDirection::ToDownstream,
+            MESSAGE_TYPE_NEW_MINING_JOB,
+        )
         .await;
     sniffer
         .wait_for_message_type(
@@ -322,8 +349,10 @@ async fn test_mining_client_two_standard_channels() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -342,6 +371,8 @@ async fn test_mining_client_two_standard_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -369,7 +400,9 @@ async fn test_mining_client_two_standard_channels() {
         match sniffer.next_message_from_upstream() {
             Some((
                 _,
-                AnyMessageOwned::Mining(MiningOwned::OpenStandardMiningChannelSuccess(success)),
+                AnyMessageOwned::Mining(
+                    MiningOwned::OpenStandardMiningChannelSuccess(success),
+                ),
             )) => {
                 opened_channel_ids.insert(success.channel_id);
             }
@@ -393,7 +426,12 @@ async fn test_mining_client_two_standard_channels() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while submitting_channel_ids.len() < 2 && Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(
+                    share,
+                )),
+            )) => {
                 submitting_channel_ids.insert(share.channel_id);
             }
             Some(_) => {}
@@ -420,8 +458,10 @@ async fn test_mining_client_two_extended_channels() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -440,6 +480,8 @@ async fn test_mining_client_two_extended_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -467,7 +509,9 @@ async fn test_mining_client_two_extended_channels() {
         match sniffer.next_message_from_upstream() {
             Some((
                 _,
-                AnyMessageOwned::Mining(MiningOwned::OpenExtendedMiningChannelSuccess(success)),
+                AnyMessageOwned::Mining(
+                    MiningOwned::OpenExtendedMiningChannelSuccess(success),
+                ),
             )) => {
                 opened_channel_ids.insert(success.channel_id);
             }
@@ -491,7 +535,12 @@ async fn test_mining_client_two_extended_channels() {
     let deadline = Instant::now() + Duration::from_secs(10);
     while submitting_channel_ids.len() < 2 && Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesExtended(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesExtended(
+                    share,
+                )),
+            )) => {
                 submitting_channel_ids.insert(share.channel_id);
             }
             Some(_) => {}
@@ -520,8 +569,10 @@ async fn test_mining_client_standard_channels_in_group_mode() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -540,6 +591,8 @@ async fn test_mining_client_standard_channels_in_group_mode() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -565,7 +618,9 @@ async fn test_mining_client_standard_channels_in_group_mode() {
         match sniffer.next_message_from_upstream() {
             Some((
                 _,
-                AnyMessageOwned::Mining(MiningOwned::OpenStandardMiningChannelSuccess(success)),
+                AnyMessageOwned::Mining(
+                    MiningOwned::OpenStandardMiningChannelSuccess(success),
+                ),
             )) => break success.group_channel_id,
             Some(_) => {}
             None => tokio::time::sleep(Duration::from_millis(100)).await,
@@ -589,7 +644,9 @@ async fn test_mining_client_standard_channels_in_group_mode() {
                 AnyMessageOwned::Mining(MiningOwned::NewMiningJob(job)) => {
                     per_channel_job_ids.insert(job.job_id);
                 }
-                AnyMessageOwned::Mining(MiningOwned::NewExtendedMiningJob(job)) => {
+                AnyMessageOwned::Mining(MiningOwned::NewExtendedMiningJob(
+                    job,
+                )) => {
                     assert_eq!(
                         job.channel_id, group_channel_id,
                         "extended jobs must be addressed to the group channel"
@@ -600,7 +657,12 @@ async fn test_mining_client_standard_channels_in_group_mode() {
             }
         }
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(
+                    share,
+                )),
+            )) => {
                 if group_job_ids.contains(&share.job_id)
                     && !per_channel_job_ids.contains(&share.job_id)
                 {
@@ -634,8 +696,10 @@ async fn test_mining_client_single_submit() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -654,6 +718,8 @@ async fn test_mining_client_single_submit() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -710,7 +776,8 @@ async fn test_mining_client_single_submit_with_a_static_job() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -729,6 +796,8 @@ async fn test_mining_client_single_submit_with_a_static_job() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -757,13 +826,15 @@ async fn test_mining_client_single_submit_with_a_static_job() {
     target[31] = 0;
     mock_upstream_sender
         .send(AnyMessageOwned::Mining(
-            MiningOwned::OpenStandardMiningChannelSuccess(OpenStandardMiningChannelSuccessOwned {
-                request_id: 0,
-                channel_id: 2,
-                target: target.into(),
-                extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
-                group_channel_id: 1,
-            }),
+            MiningOwned::OpenStandardMiningChannelSuccess(
+                OpenStandardMiningChannelSuccessOwned {
+                    request_id: 0,
+                    channel_id: 2,
+                    target: target.into(),
+                    extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
+                    group_channel_id: 1,
+                },
+            ),
         ))
         .await
         .unwrap();
@@ -826,7 +897,8 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -845,6 +917,8 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 2.5,
@@ -868,7 +942,12 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while advertised.len() < 2 && Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::OpenStandardMiningChannel(open)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(
+                    MiningOwned::OpenStandardMiningChannel(open),
+                ),
+            )) => {
                 advertised.push(open.nominal_hash_rate);
             }
             Some(_) => {}
@@ -878,8 +957,9 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
 
     assert_eq!(advertised.len(), 2, "both channels must be requested");
     for nominal_hash_rate in advertised {
-        let relative_error =
-            ((nominal_hash_rate - expected_per_channel) / expected_per_channel).abs();
+        let relative_error = ((nominal_hash_rate - expected_per_channel)
+            / expected_per_channel)
+            .abs();
         assert!(
             relative_error < 1e-4,
             "advertised {nominal_hash_rate} H/s, expected {expected_per_channel} H/s"
@@ -894,8 +974,10 @@ async fn test_mining_client_shutdown_returns_ok() {
     start_tracing();
 
     let (_tp, tp_addr) = start_template_provider(None, DifficultyLevel::Low);
-    let (_pool, pool_addr, _) = start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
-    let (sniffer, sniffer_addr) = start_sniffer("", pool_addr, false, vec![], None);
+    let (_pool, pool_addr, _) =
+        start_pool(sv2_tp_config(tp_addr), vec![], vec![], false).await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", pool_addr, false, vec![], None);
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -914,6 +996,8 @@ async fn test_mining_client_shutdown_returns_ok() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -956,7 +1040,8 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
     )
     .start()
     .await;
-    let (sniffer, sniffer_addr) = start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
 
     // Give sniffer time to initialize
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -975,6 +1060,8 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         hash_delay_ms: 0,
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
@@ -1001,13 +1088,15 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
     target[31] = 0;
     mock_upstream_sender
         .send(AnyMessageOwned::Mining(
-            MiningOwned::OpenStandardMiningChannelSuccess(OpenStandardMiningChannelSuccessOwned {
-                request_id: 0,
-                channel_id: 2,
-                target: target.into(),
-                extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
-                group_channel_id: 1,
-            }),
+            MiningOwned::OpenStandardMiningChannelSuccess(
+                OpenStandardMiningChannelSuccessOwned {
+                    request_id: 0,
+                    channel_id: 2,
+                    target: target.into(),
+                    extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
+                    group_channel_id: 1,
+                },
+            ),
         ))
         .await
         .unwrap();
@@ -1045,7 +1134,12 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
     let mut ntimes = Vec::new();
     while Instant::now() < deadline {
         match sniffer.next_message_from_downstream() {
-            Some((_, AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(share)))) => {
+            Some((
+                _,
+                AnyMessageOwned::Mining(MiningOwned::SubmitSharesStandard(
+                    share,
+                )),
+            )) => {
                 ntimes.push(share.ntime);
             }
             Some(_) => {}

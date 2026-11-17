@@ -78,6 +78,12 @@ nonce_stride = 1
 # Identity stamped on gossiped shares. Defaults to user_identity.
 # miner_id = "miner-1"
 
+# Pubsub topic the share announcements are published on. Defaults to the
+# build-time gnostr-pool topic (gnostr-pool/shares/v1); the gnostr-pool
+# coordinator overrides it (e.g. a chain-scoped namespace) so gossip follows
+# the mesh it joins.
+# shares_topic = "gnostr-pool/shares/v1"
+
 # Multiplier applied to the advertised nominal hashrate. Valid: > 0.0.
 nominal_hashrate_multiplier = 1.0
 

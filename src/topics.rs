@@ -91,7 +91,10 @@ mod tests {
         assert_eq!(from_key.proto_id, a1.proto_id);
         assert_eq!(
             from_key.transactions.as_deref(),
-            Some(format!("gnostr-pool/transactions/{}", a1.key.unwrap()).as_str())
+            Some(
+                format!("gnostr-pool/transactions/{}", a1.key.unwrap())
+                    .as_str()
+            )
         );
         assert!(d.transactions.is_none(), "no public transaction topic");
     }
@@ -108,7 +111,10 @@ mod tests {
             "gnostr-pool/shares/v1",
             "gnostr-pool/control/v1",
         ] {
-            assert_eq!(decode_base64url(&encode_topic(s)).unwrap(), s.as_bytes());
+            assert_eq!(
+                decode_base64url(&encode_topic(s)).unwrap(),
+                s.as_bytes()
+            );
         }
     }
 
@@ -172,11 +178,12 @@ impl MeshTopics {
             return default();
         };
         use sha2::{Digest, Sha256};
-        let key: String = Sha256::digest(format!("gnostr-pool:protocol:{s}").as_bytes())
-            .iter()
-            .take(8)
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let key: String =
+            Sha256::digest(format!("gnostr-pool:protocol:{s}").as_bytes())
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect();
         Self::from_key(&key)
     }
 
@@ -209,8 +216,4 @@ impl MeshTopics {
             &self.hashrate,
         ]
     }
-
-
-
-
 }

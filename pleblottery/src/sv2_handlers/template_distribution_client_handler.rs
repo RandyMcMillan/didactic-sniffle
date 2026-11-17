@@ -35,8 +35,12 @@ impl PlebLotteryTemplateDistributionClientHandler {
     }
 }
 
-impl Sv2TemplateDistributionClientHandler for PlebLotteryTemplateDistributionClientHandler {
-    async fn start(&mut self) -> Result<Sv2ClientOutcome<'static>, Sv2ClientEventError> {
+impl Sv2TemplateDistributionClientHandler
+    for PlebLotteryTemplateDistributionClientHandler
+{
+    async fn start(
+        &mut self,
+    ) -> Result<Sv2ClientOutcome<'static>, Sv2ClientEventError> {
         Ok(Sv2ClientOutcome::TriggerNewEvent(Box::new(
             Sv2ClientEvent::TemplateDistributionTrigger(
                 TemplateDistributionClientTrigger::SetCoinbaseOutputConstraints(
@@ -55,10 +59,11 @@ impl Sv2TemplateDistributionClientHandler for PlebLotteryTemplateDistributionCli
             "Received NewTemplate message from Template Provider: {}",
             template
         );
-        let current_height = match bip34_block_height(&template.coinbase_prefix.to_vec()) {
-            Ok(height) => height.checked_sub(1).unwrap_or(0), // Subtract 1 to get the **current** height
-            Err(_) => 0,
-        };
+        let current_height =
+            match bip34_block_height(&template.coinbase_prefix.to_vec()) {
+                Ok(height) => height.checked_sub(1).unwrap_or(0), // Subtract 1 to get the **current** height
+                Err(_) => 0,
+            };
 
         {
             let mut height = self.current_height.write().await;
@@ -70,7 +75,9 @@ impl Sv2TemplateDistributionClientHandler for PlebLotteryTemplateDistributionCli
 
         let outcome = Sv2ClientOutcome::TriggerNewEvent(Box::new(
             Sv2ClientEvent::SendEventToSiblingServerService(Box::new(
-                Sv2ServerEvent::MiningTrigger(MiningServerTrigger::NewTemplate(template)),
+                Sv2ServerEvent::MiningTrigger(
+                    MiningServerTrigger::NewTemplate(template),
+                ),
             )),
         ));
         Ok(outcome)
@@ -86,7 +93,9 @@ impl Sv2TemplateDistributionClientHandler for PlebLotteryTemplateDistributionCli
         );
         let outcome = Sv2ClientOutcome::TriggerNewEvent(Box::new(
             Sv2ClientEvent::SendEventToSiblingServerService(Box::new(
-                Sv2ServerEvent::MiningTrigger(MiningServerTrigger::SetNewPrevHash(prev_hash)),
+                Sv2ServerEvent::MiningTrigger(
+                    MiningServerTrigger::SetNewPrevHash(prev_hash),
+                ),
             )),
         ));
         Ok(outcome)
@@ -113,7 +122,9 @@ impl Sv2TemplateDistributionClientHandler for PlebLotteryTemplateDistributionCli
 mod tests {
     use bitcoin::consensus::{deserialize, serialize};
     use bitcoin::Transaction;
-    use sv2_services::roles_logic_sv2::codec_sv2::binary_sv2::{B0255, B064K, Seq0255};
+    use sv2_services::roles_logic_sv2::codec_sv2::binary_sv2::{
+        Seq0255, B0255, B064K,
+    };
     use sv2_services::roles_logic_sv2::job_creator::JobsCreators;
     use sv2_services::roles_logic_sv2::template_distribution_sv2::NewTemplate;
 

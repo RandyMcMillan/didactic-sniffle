@@ -8,10 +8,10 @@
 //! receive + change), so pool payouts to [`default_payout_address`] show up
 //! in that wallet and in the GUI.
 
-use bitcoin::{Address, CompressedPublicKey};
+use bitcoin::address::KnownHrp;
 #[cfg(test)]
 use bitcoin::Network;
-use bitcoin::address::KnownHrp;
+use bitcoin::{Address, CompressedPublicKey};
 use std::str::FromStr;
 
 /// BIP39 test mnemonic: "abandon" x23 + "art".
@@ -40,8 +40,8 @@ pub const FIRST_RECEIVE_PUBKEY: &str =
 /// Default pool payout address on regtest: P2WPKH of the first receive key,
 /// a `bcrt1q…` address spendable by the `miner-hd` wallet.
 pub fn default_payout_address() -> Address {
-    let pubkey =
-        CompressedPublicKey::from_str(FIRST_RECEIVE_PUBKEY).expect("valid test-vector pubkey");
+    let pubkey = CompressedPublicKey::from_str(FIRST_RECEIVE_PUBKEY)
+        .expect("valid test-vector pubkey");
     Address::p2wpkh(&pubkey, KnownHrp::Regtest)
 }
 
@@ -50,8 +50,8 @@ pub fn default_payout_address() -> Address {
 /// are never lost: the committed account xprv (`BIP44_ACCOUNT_XPRV`) spends
 /// them on any testnet-hrp network.
 pub fn default_payout_address_testnet5() -> Address {
-    let pubkey =
-        CompressedPublicKey::from_str(FIRST_RECEIVE_PUBKEY).expect("valid test-vector pubkey");
+    let pubkey = CompressedPublicKey::from_str(FIRST_RECEIVE_PUBKEY)
+        .expect("valid test-vector pubkey");
     Address::p2wpkh(&pubkey, KnownHrp::Testnets)
 }
 

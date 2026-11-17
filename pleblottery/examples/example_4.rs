@@ -1,6 +1,4 @@
-use bitcoin::opcodes::all::{
-    OP_2DROP, OP_DROP,
-};
+use bitcoin::opcodes::all::{OP_2DROP, OP_DROP};
 use bitcoin::script;
 
 fn main() {
@@ -12,9 +10,18 @@ fn main() {
 
     // 2. Programmatically verify BIP-110 compliance parameters
     assert!(tag.len() <= 256, "BIP-110 violation: tag push > 256 bytes");
-    assert!(field_id.len() <= 256, "BIP-110 violation: field_id push > 256 bytes");
-    assert!(content_type.len() <= 256, "BIP-110 violation: content_type push > 256 bytes");
-    assert!(payload.len() <= 256, "BIP-110 violation: payload push > 256 bytes");
+    assert!(
+        field_id.len() <= 256,
+        "BIP-110 violation: field_id push > 256 bytes"
+    );
+    assert!(
+        content_type.len() <= 256,
+        "BIP-110 violation: content_type push > 256 bytes"
+    );
+    assert!(
+        payload.len() <= 256,
+        "BIP-110 violation: payload push > 256 bytes"
+    );
 
     // 3. Assemble the linear Tapscript sequence cleanly
     let mut builder = script::Builder::new();
@@ -28,7 +35,7 @@ fn main() {
         // THE CLEANSING TAIL (Replaces the 4 bytes of control flow)
         .push_opcode(OP_2DROP) // Drops "Hello World!" and 0x00
         .push_opcode(OP_2DROP) // Drops "text/plain" and 0x01
-        .push_opcode(OP_DROP)  // Drops "ord"
+        .push_opcode(OP_DROP) // Drops "ord"
         .push_opcode(OP_DROP); // Consumes tracking flag/signature parameter from witness
 
     let script = builder.into_script();
@@ -37,22 +44,25 @@ fn main() {
     println!("===========================================================");
     println!("BITCOIN TAPSCRIPT BINDINGS & HEX ENGINE (LINEAR)");
     println!("===========================================================");
-    println!("BIP-110 Compliant: YES (No conditional branches, pushes <= 256B)");
+    println!(
+        "BIP-110 Compliant: YES (No conditional branches, pushes <= 256B)"
+    );
     println!("Total Script Size : {} bytes", script.len());
     println!("-----------------------------------------------------------");
     println!("Compiled Hex Stream:");
     println!("{}", hex::encode(script.as_bytes()));
     println!("-----------------------------------------------------------");
-    
+
     println!("Opcode Execution Log View:");
     for instruction in script.instructions() {
         match instruction {
             Ok(script::Instruction::Op(op)) => println!("  Opcode: {:?}", op),
             Ok(script::Instruction::PushBytes(bytes)) => {
                 let ascii = String::from_utf8_lossy(bytes.as_bytes());
-                println!("  Push (0x{:02x} bytes): Hex [{}] ASCII [{}]", 
-                    bytes.len(), 
-                    hex::encode(bytes.as_bytes()), 
+                println!(
+                    "  Push (0x{:02x} bytes): Hex [{}] ASCII [{}]",
+                    bytes.len(),
+                    hex::encode(bytes.as_bytes()),
                     ascii
                 );
             }

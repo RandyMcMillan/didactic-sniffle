@@ -1,7 +1,9 @@
 // This file contains integration tests for how `Sv2CpuMiner` validates the mining server's reply
 // to its `SetupConnection`. The spec requires the client to verify the version and feature flags
 // the server chose and act accordingly, so a reply it cannot honour must end the run.
-use cpu_miner_sv2::{client::Sv2CpuMiner, config::Sv2CpuMinerConfig, error::Sv2CpuMinerError};
+use cpu_miner_sv2::{
+    client::Sv2CpuMiner, config::Sv2CpuMinerConfig, error::Sv2CpuMinerError,
+};
 use integration_tests_sv2::{
     interceptor::{MessageDirection, ReplaceMessage},
     mock_roles::{MockUpstream, WithSetup},
@@ -45,6 +47,8 @@ async fn test_mining_client_setup_connection_error() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -88,6 +92,8 @@ async fn test_mining_client_rejects_undefined_flags() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -106,7 +112,8 @@ async fn test_mining_client_rejects_undefined_flags() {
 // REQUIRES_EXTENDED_CHANNELS means the mining server refuses standard channels, so a config that
 // asks for one cannot be served on this connection.
 #[tokio::test]
-async fn test_mining_client_rejects_required_extended_channels_with_standard_channels_configured() {
+async fn test_mining_client_rejects_required_extended_channels_with_standard_channels_configured()
+ {
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
@@ -132,6 +139,8 @@ async fn test_mining_client_rejects_required_extended_channels_with_standard_cha
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -150,22 +159,26 @@ async fn test_mining_client_rejects_required_extended_channels_with_standard_cha
 // The first message on the connection must be a SetupConnection reply. Here the mock never answers
 // the handshake, so the pushed OpenStandardMiningChannel.Success arrives in its place.
 #[tokio::test]
-async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection_reply() {
+async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection_reply()
+ {
     start_tracing();
 
     let mock_upstream_addr = get_available_address();
-    let mock_upstream_sender = MockUpstream::new(mock_upstream_addr, WithSetup::no())
-        .start()
-        .await;
+    let mock_upstream_sender =
+        MockUpstream::new(mock_upstream_addr, WithSetup::no())
+            .start()
+            .await;
     mock_upstream_sender
         .send(AnyMessageOwned::Mining(
-            MiningOwned::OpenStandardMiningChannelSuccess(OpenStandardMiningChannelSuccessOwned {
-                request_id: 0,
-                channel_id: 2,
-                target: [0xff_u8; 32].into(),
-                extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
-                group_channel_id: 1,
-            }),
+            MiningOwned::OpenStandardMiningChannelSuccess(
+                OpenStandardMiningChannelSuccessOwned {
+                    request_id: 0,
+                    channel_id: 2,
+                    target: [0xff_u8; 32].into(),
+                    extranonce_prefix: vec![0_u8; 8].try_into().unwrap(),
+                    group_channel_id: 1,
+                },
+            ),
         ))
         .await
         .unwrap();
@@ -185,6 +198,8 @@ async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,
@@ -255,6 +270,8 @@ async fn test_mining_client_rejects_a_version_that_was_not_offered() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
         miner_id: None,
         nominal_hashrate_multiplier: 1.0,
         log_file: None,

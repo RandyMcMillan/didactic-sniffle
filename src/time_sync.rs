@@ -55,7 +55,8 @@ pub fn system_unix() -> f64 {
 pub fn run(cfg: &TimeSyncConfig) -> ! {
     let mut clock =
         SyncState::new(cfg.f, &cfg.clock_file.with_extension("ckpt"));
-    let (mut sub, mut rx) = spawn_subscription(cfg.api, cfg.control_topic.as_str());
+    let (mut sub, mut rx) =
+        spawn_subscription(cfg.api, cfg.control_topic.as_str());
     println!(
         "{}: BFT time sync on {} (f={}, quorum {}+)",
         cfg.control_topic,

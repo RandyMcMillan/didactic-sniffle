@@ -7,7 +7,8 @@ use sv2_services::roles_logic_sv2::mining_sv2::{
     MESSAGE_TYPE_SUBMIT_SHARES_SUCCESS,
 };
 use sv2_services::roles_logic_sv2::template_distribution_sv2::{
-    MESSAGE_TYPE_NEW_TEMPLATE, MESSAGE_TYPE_SET_NEW_PREV_HASH, MESSAGE_TYPE_SUBMIT_SOLUTION,
+    MESSAGE_TYPE_NEW_TEMPLATE, MESSAGE_TYPE_SET_NEW_PREV_HASH,
+    MESSAGE_TYPE_SUBMIT_SOLUTION,
 };
 
 mod common;
@@ -17,7 +18,8 @@ use common::{load_config, load_miner_config};
 async fn test_submit_share_and_submit_solution() {
     start_tracing();
     let (_tp, tp_address) = start_template_provider(None);
-    let (tp_sniffer, tp_sniffer_addr) = start_sniffer("tp pleblottery", tp_address, false, vec![]);
+    let (tp_sniffer, tp_sniffer_addr) =
+        start_sniffer("tp pleblottery", tp_address, false, vec![]);
 
     let mut config = load_config();
     config.template_distribution_config.server_addr = tp_sniffer_addr;
@@ -28,7 +30,8 @@ async fn test_submit_share_and_submit_solution() {
     // Give sniffer time to initialize
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    let shared_state: SharedStateHandle = pleblottery::state::SharedStateHandle::default();
+    let shared_state: SharedStateHandle =
+        pleblottery::state::SharedStateHandle::default();
 
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
@@ -45,7 +48,8 @@ async fn test_submit_share_and_submit_solution() {
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",
@@ -107,7 +111,8 @@ async fn test_submit_share_and_submit_solution() {
 async fn test_submit_share_and_submit_solution_for_extended_channels() {
     start_tracing();
     let (_tp, tp_address) = start_template_provider(None);
-    let (tp_sniffer, tp_sniffer_addr) = start_sniffer("tp pleblottery", tp_address, false, vec![]);
+    let (tp_sniffer, tp_sniffer_addr) =
+        start_sniffer("tp pleblottery", tp_address, false, vec![]);
 
     let mut config = load_config();
     config.template_distribution_config.server_addr = tp_sniffer_addr;
@@ -118,7 +123,8 @@ async fn test_submit_share_and_submit_solution_for_extended_channels() {
     // Give sniffer time to initialize
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    let shared_state: SharedStateHandle = pleblottery::state::SharedStateHandle::default();
+    let shared_state: SharedStateHandle =
+        pleblottery::state::SharedStateHandle::default();
 
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
@@ -135,7 +141,8 @@ async fn test_submit_share_and_submit_solution_for_extended_channels() {
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",

@@ -3,15 +3,21 @@ use std::vec;
 use integration_tests_sv2::*;
 use pleblottery::{service::PlebLotteryService, state::SharedStateHandle};
 use sv2_services::roles_logic_sv2::{
-    common_messages_sv2::{MESSAGE_TYPE_SETUP_CONNECTION, MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS},
+    common_messages_sv2::{
+        MESSAGE_TYPE_SETUP_CONNECTION, MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS,
+    },
     mining_sv2::{
-        MESSAGE_TYPE_MINING_SET_NEW_PREV_HASH, MESSAGE_TYPE_NEW_EXTENDED_MINING_JOB,
-        MESSAGE_TYPE_NEW_MINING_JOB, MESSAGE_TYPE_OPEN_EXTENDED_MINING_CHANNEL,
-        MESSAGE_TYPE_OPEN_EXTENDED_MINING_CHANNEL_SUCCESS, MESSAGE_TYPE_OPEN_MINING_CHANNEL_ERROR,
+        MESSAGE_TYPE_MINING_SET_NEW_PREV_HASH,
+        MESSAGE_TYPE_NEW_EXTENDED_MINING_JOB, MESSAGE_TYPE_NEW_MINING_JOB,
+        MESSAGE_TYPE_OPEN_EXTENDED_MINING_CHANNEL,
+        MESSAGE_TYPE_OPEN_EXTENDED_MINING_CHANNEL_SUCCESS,
+        MESSAGE_TYPE_OPEN_MINING_CHANNEL_ERROR,
         MESSAGE_TYPE_OPEN_STANDARD_MINING_CHANNEL,
         MESSAGE_TYPE_OPEN_STANDARD_MINING_CHANNEL_SUCCESS,
     },
-    template_distribution_sv2::{MESSAGE_TYPE_NEW_TEMPLATE, MESSAGE_TYPE_SET_NEW_PREV_HASH},
+    template_distribution_sv2::{
+        MESSAGE_TYPE_NEW_TEMPLATE, MESSAGE_TYPE_SET_NEW_PREV_HASH,
+    },
 };
 
 mod common;
@@ -43,7 +49,8 @@ async fn test_connection_with_sv2_minig_device() {
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",
@@ -134,7 +141,8 @@ async fn test_connection_with_sv2_minig_device_with_extended_channel() {
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",
@@ -200,7 +208,8 @@ async fn test_connection_with_sv2_minig_device_with_extended_channel() {
 }
 
 #[tokio::test]
-async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_template() {
+async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_template(
+) {
     start_tracing();
     eprintln!(
         "\n============================================================\n\
@@ -231,7 +240,8 @@ async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_tem
     // Give sniffer time to initialize
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    let shared_state: SharedStateHandle = pleblottery::state::SharedStateHandle::default();
+    let shared_state: SharedStateHandle =
+        pleblottery::state::SharedStateHandle::default();
 
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
@@ -248,7 +258,8 @@ async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_tem
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",
@@ -302,7 +313,8 @@ async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_tem
 // In this case here, the template provider will send the NewTemplate message, but never activate it
 // because we are making the sniffer ignore the NewPrevHash message.
 #[tokio::test]
-async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_prev_hash() {
+async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_prev_hash(
+) {
     start_tracing();
     eprintln!(
         "\n============================================================\n\
@@ -333,7 +345,8 @@ async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_pre
     // Give sniffer time to initialize
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    let shared_state: SharedStateHandle = pleblottery::state::SharedStateHandle::default();
+    let shared_state: SharedStateHandle =
+        pleblottery::state::SharedStateHandle::default();
 
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
@@ -350,7 +363,8 @@ async fn test_connection_with_sv2_minig_device_expects_rejection_without_new_pre
     // wait for the service to start
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let pleblottery_address = format!("0.0.0.0:{}", config.mining_server_config.listening_port);
+    let pleblottery_address =
+        format!("0.0.0.0:{}", config.mining_server_config.listening_port);
 
     let (sniffer, sniffer_address) = start_sniffer(
         "sv2_device pleblottery",

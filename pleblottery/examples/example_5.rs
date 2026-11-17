@@ -1,5 +1,6 @@
 use bitcoin::opcodes::all::{
-    OP_2DROP, OP_DROP, OP_ELSE, OP_ENDIF, OP_FROMALTSTACK, OP_IF, OP_RETURN, OP_TOALTSTACK,
+    OP_2DROP, OP_DROP, OP_ELSE, OP_ENDIF, OP_FROMALTSTACK, OP_IF, OP_RETURN,
+    OP_TOALTSTACK,
 };
 use bitcoin::script;
 
@@ -38,7 +39,11 @@ fn main() {
     println!("  Compiled Hex      : {}", cond_hex);
     println!("  Detailed Mechanical Breakdown:");
     print_verbose_instructions(&cond_script);
-    assert_eq!(cond_script.len(), 35, "Proof Failed: Conditional script must be exactly 35 bytes.");
+    assert_eq!(
+        cond_script.len(),
+        35,
+        "Proof Failed: Conditional script must be exactly 35 bytes."
+    );
     println!("  -> PROOF VERIFIED: Match fee structure layout.");
     println!("-----------------------------------------------------------");
 
@@ -66,7 +71,11 @@ fn main() {
     println!("  Compiled Hex      : {}", linear_hex);
     println!("  Detailed Mechanical Breakdown:");
     print_verbose_instructions(&linear_script);
-    assert_eq!(linear_script.len(), 35, "Proof Failed: Linear script size mismatch.");
+    assert_eq!(
+        linear_script.len(),
+        35,
+        "Proof Failed: Linear script size mismatch."
+    );
     assert_eq!(
         linear_script.len(), 
         cond_script.len(), 
@@ -111,7 +120,11 @@ fn main() {
     println!("  Compiled Hex      : {}", alt_hex);
     println!("  Detailed Mechanical Breakdown:");
     print_verbose_instructions(&alt_script);
-    assert_eq!(alt_script.len(), 45, "Proof Failed: Altstack script size mismatch.");
+    assert_eq!(
+        alt_script.len(),
+        45,
+        "Proof Failed: Altstack script size mismatch."
+    );
     println!("  -> PROOF VERIFIED: Clean isolation state log verified.");
     println!("===========================================================");
 }
@@ -132,7 +145,8 @@ fn print_verbose_instructions(script: &script::Script) {
                 let hex_data = hex_encode(bytes.as_bytes());
                 let ascii_view = String::from_utf8_lossy(bytes.as_bytes());
                 // Handle non-printable characters cleanly for terminal viewing
-                let clean_ascii = ascii_view.replace(|c: char| c.is_control(), ".");
+                let clean_ascii =
+                    ascii_view.replace(|c: char| c.is_control(), ".");
                 println!(
                     "    [PushData]   Length: 0x{:02x} ({:2}B) | Hex: [{}] | Raw: \"{}\"",
                     len, len, hex_data, clean_ascii

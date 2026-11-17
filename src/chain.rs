@@ -241,8 +241,9 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     let wallet_dir = wallet_data_dir();
     let wallet_pat = wallet_dir.to_string_lossy().to_string();
     let _ = Command::new("pkill").args(["-f", &wallet_pat]).status();
-    let wallet_gone =
-        || util::run("pgrep", &["-f", &wallet_pat]).is_none_or(|p| p.is_empty());
+    let wallet_gone = || {
+        util::run("pgrep", &["-f", &wallet_pat]).is_none_or(|p| p.is_empty())
+    };
     for _ in 0..15 {
         if wallet_gone() {
             break;
@@ -294,8 +295,9 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     // canonical path itself so the pattern fits both argv forms.
     let data = chain_datadir(datadir);
     let datadir_pat = data.to_string_lossy().to_string();
-    let node_gone =
-        || util::run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty());
+    let node_gone = || {
+        util::run("pgrep", &["-f", &datadir_pat]).is_none_or(|p| p.is_empty())
+    };
     for _ in 0..30 {
         if node_gone() {
             break;
@@ -625,7 +627,10 @@ fn core_bin(name: &str, net: ChainNet) -> Option<String> {
 /// v32 answers "Unknown chain testnet5" and dies.
 pub fn start_wallet_sidecar(net: ChainNet) -> bool {
     if net == ChainNet::Testnet5
-        && std::env::var("BITCOIND_BIN").ok().filter(|p| !p.is_empty()).is_none()
+        && std::env::var("BITCOIND_BIN")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .is_none()
         && !root().join("testnet5/build/bin/bitcoind").exists()
     {
         eprintln!(
@@ -652,8 +657,7 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
             Path::new(&bin),
             "-version",
         );
-        let logf = match std::fs::File::create(root().join("wallet-node.log"))
-        {
+        let logf = match std::fs::File::create(root().join("wallet-node.log")) {
             Ok(f) => f,
             Err(e) => {
                 eprintln!("warning: could not create wallet-node.log: {e}");
@@ -721,7 +725,10 @@ pub fn start_wallet_sidecar(net: ChainNet) -> bool {
         return false;
     }
     // Attached or freshly started: make sure it peers with the chain node.
-    let _ = wbtc(None, &["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"]);
+    let _ = wbtc(
+        None,
+        &["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"],
+    );
     ensure_hd_wallet()
 }
 
@@ -898,7 +905,10 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
     // t5 build = loud error with the build recipe, no fallback.
     let t5_gui = root().join("testnet5/build/bin/bitcoin-gui");
     if net == ChainNet::Testnet5
-        && std::env::var("BITCOIN_QT_BIN").ok().filter(|p| !p.is_empty()).is_none()
+        && std::env::var("BITCOIN_QT_BIN")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .is_none()
         && !t5_gui.exists()
     {
         eprintln!(
@@ -932,7 +942,11 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
         return None;
     }
     // bitcoin-qt answers -version, not -V.
-    util::log_sidecar_version("sidecar bitcoin-qt", Path::new(&qt_bin), "-version");
+    util::log_sidecar_version(
+        "sidecar bitcoin-qt",
+        Path::new(&qt_bin),
+        "-version",
+    );
     let qt_datadir = qt_datadir();
     // bitcoin-qt (unlike bitcoind -daemon) refuses a missing datadir.
     if let Err(e) = std::fs::create_dir_all(&qt_datadir) {
@@ -1088,7 +1102,11 @@ pub fn ensure_reward_accounts(
     if miner_names.is_empty() {
         return;
     }
-    let node = if on_qt { "Qt GUI node" } else { "wallet sidecar" };
+    let node = if on_qt {
+        "Qt GUI node"
+    } else {
+        "wallet sidecar"
+    };
     let call = |wallet: Option<&str>, args: &[&str]| -> Option<String> {
         if on_qt {
             qbtc(wallet, args)
@@ -1114,9 +1132,7 @@ pub fn ensure_reward_accounts(
         // them, and re-running derives the same addresses again.
         let addr = match net {
             ChainNet::Regtest => call(Some(name), &["getnewaddress"]),
-            ChainNet::Testnet5 => {
-                deterministic_reward_address(&call, name, i)
-            }
+            ChainNet::Testnet5 => deterministic_reward_address(&call, name, i),
         };
         match addr {
             Some(addr) => {
@@ -1153,7 +1169,8 @@ fn deterministic_reward_address(
 ) -> Option<String> {
     let probe = format!("wpkh({HD_ACCOUNT_XPRV}/0/{index})");
     let info = call(None, &["getdescriptorinfo", &probe])?;
-    let desc = serde_json::from_str::<serde_json::Value>(&info).ok()?["descriptor"]
+    let desc = serde_json::from_str::<serde_json::Value>(&info).ok()?
+        ["descriptor"]
         .as_str()?
         .to_string();
     let imports = serde_json::json!([{
@@ -1260,23 +1277,22 @@ pub fn start_reward_split(
             // Verified rates per miner, one raw scores file per pool.
             let mut pool_scores: Vec<(String, String)> = Vec::new();
             for p in &pool_names {
-                if let Ok(text) =
-                    std::fs::read_to_string(ipfs_home.join(format!("{p}.scores")))
-                {
+                if let Ok(text) = std::fs::read_to_string(
+                    ipfs_home.join(format!("{p}.scores")),
+                ) {
                     pool_scores.push((p.clone(), text));
                 }
             }
 
             // Miner name -> reward-account address (created at spin-up).
             let accounts: std::collections::HashMap<String, String> =
-                std::fs::read_to_string(
-                    ipfs_home.join("reward-accounts.json"),
-                )
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .unwrap_or_default();
+                std::fs::read_to_string(ipfs_home.join("reward-accounts.json"))
+                    .ok()
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default();
 
-            let rates = aggregate_rates(&pool_scores, &accounts, now, stale_after);
+            let rates =
+                aggregate_rates(&pool_scores, &accounts, now, stale_after);
             // Miners with at least one fresh, payable score — the quorum-hold
             // view: every miner with a reward account must be in this set.
             let scored: std::collections::HashSet<String> =
@@ -1302,7 +1318,8 @@ pub fn start_reward_split(
                 first_score_at = None;
             }
 
-            let rates = aggregate_rates(&pool_scores, &accounts, now, stale_after);
+            let rates =
+                aggregate_rates(&pool_scores, &accounts, now, stale_after);
             let total: f64 = rates.iter().map(|(_, _, r)| r).sum();
 
             let path = coinbase_outputs_path(&ipfs_home);
@@ -1319,8 +1336,7 @@ pub fn start_reward_split(
                         })
                     })
                     .collect();
-                let body =
-                    serde_json::json!({ "updated": now, "outputs": outputs, "total_hashrate": total });
+                let body = serde_json::json!({ "updated": now, "outputs": outputs, "total_hashrate": total });
                 if let Ok(text) = serde_json::to_string_pretty(&body) {
                     // The Template Provider only emits SetNewPrevHash on tip
                     // changes; during the hold nobody mined, so the tip is
@@ -1334,12 +1350,11 @@ pub fn start_reward_split(
                     // ALWAYS write the split file — it is what unblocks the
                     // pool. The kick block (which mines one regtest block so
                     // the TP emits a fresh activation) is regtest-only.
-                    if std::fs::write(&path, text).is_ok() && first_split && kick {
-                        let _ = btc(&[
-                            "generatetoaddress",
-                            "1",
-                            &kick_addr,
-                        ]);
+                    if std::fs::write(&path, text).is_ok()
+                        && first_split
+                        && kick
+                    {
+                        let _ = btc(&["generatetoaddress", "1", &kick_addr]);
                         println!("quorum verified: kick block mined, templates resume");
                     }
                 }
@@ -1348,8 +1363,11 @@ pub fn start_reward_split(
                     .map(|(m, _, r)| format!("{m}={:.1}%", 100.0 * r / total))
                     .collect::<Vec<_>>()
                     .join(" ");
-                let summary =
-                    format!("{} — {}", crate::util::human_hashrate(total), summary);
+                let summary = format!(
+                    "{} — {}",
+                    crate::util::human_hashrate(total),
+                    summary
+                );
                 let changed = summary != last_summary;
                 // Debug quorum: fluctuating 4s-window scores would spam a
                 // new line every aggregation — announce the split once.
@@ -1364,7 +1382,6 @@ pub fn start_reward_split(
         }
     });
 }
-
 
 /// The consensus-split coinbase outputs the pool server reads (env
 /// `PLEBLOTTERY_COINBASE_OUTPUTS`): rewritten from the pools' verified
@@ -1411,16 +1428,15 @@ mod tests {
         let m: serde_json::Map<String, serde_json::Value> = entries
             .iter()
             .map(|(m, hr, ts)| {
-                (
-                    m.to_string(),
-                    serde_json::json!({"hashrate": hr, "ts": ts}),
-                )
+                (m.to_string(), serde_json::json!({"hashrate": hr, "ts": ts}))
             })
             .collect();
         serde_json::Value::Object(m).to_string()
     }
 
-    fn accounts(pairs: &[(&str, &str)]) -> std::collections::HashMap<String, String> {
+    fn accounts(
+        pairs: &[(&str, &str)],
+    ) -> std::collections::HashMap<String, String> {
         pairs
             .iter()
             .map(|(m, a)| (m.to_string(), a.to_string()))
@@ -1435,20 +1451,26 @@ mod tests {
         // across pools, not the mean — a single inflated attestation must
         // not move a miner's pay.
         let pool_scores = vec![
-            ("pool-1".into(), scores(&[
-                ("miner-1@a", 100.0, NOW),
-                ("miner-2@b", 200.0, NOW),
-            ])),
-            ("pool-2".into(), scores(&[
-                ("miner-1@a", 104.0, NOW),
-                ("miner-2@b", 208.0, NOW),
-                ("miner-3@c", 300.0, NOW),
-            ])),
-            ("pool-3".into(), scores(&[
-                ("miner-1@a", 10_000.0, NOW), // outlier: median ignores it
-                ("miner-2@b", 202.0, NOW),
-                ("miner-3@c", 360.0, NOW),
-            ])),
+            (
+                "pool-1".into(),
+                scores(&[("miner-1@a", 100.0, NOW), ("miner-2@b", 200.0, NOW)]),
+            ),
+            (
+                "pool-2".into(),
+                scores(&[
+                    ("miner-1@a", 104.0, NOW),
+                    ("miner-2@b", 208.0, NOW),
+                    ("miner-3@c", 300.0, NOW),
+                ]),
+            ),
+            (
+                "pool-3".into(),
+                scores(&[
+                    ("miner-1@a", 10_000.0, NOW), // outlier: median ignores it
+                    ("miner-2@b", 202.0, NOW),
+                    ("miner-3@c", 360.0, NOW),
+                ]),
+            ),
         ];
         let accts = accounts(&[
             ("miner-1@a", "addr1"),
@@ -1467,11 +1489,14 @@ mod tests {
 
     #[test]
     fn aggregate_stale_scores_excluded() {
-        let pool_scores = vec![("pool-1".into(), scores(&[
-            ("miner-1@a", 100.0, NOW),            // fresh
-            ("miner-2@b", 200.0, NOW - 179.0),    // fresh (just inside)
-            ("miner-3@c", 300.0, NOW - 181.0),    // stale
-        ]))];
+        let pool_scores = vec![(
+            "pool-1".into(),
+            scores(&[
+                ("miner-1@a", 100.0, NOW),         // fresh
+                ("miner-2@b", 200.0, NOW - 179.0), // fresh (just inside)
+                ("miner-3@c", 300.0, NOW - 181.0), // stale
+            ]),
+        )];
         let accts = accounts(&[
             ("miner-1@a", "addr1"),
             ("miner-2@b", "addr2"),
@@ -1486,10 +1511,10 @@ mod tests {
     fn aggregate_requires_reward_account() {
         // A verified miner with no reward account is measured but NOT paid
         // — the address lookup is what ties a score to a payout.
-        let pool_scores = vec![("pool-1".into(), scores(&[
-            ("miner-1@a", 100.0, NOW),
-            ("miner-2@b", 200.0, NOW),
-        ]))];
+        let pool_scores = vec![(
+            "pool-1".into(),
+            scores(&[("miner-1@a", 100.0, NOW), ("miner-2@b", 200.0, NOW)]),
+        )];
         let accts = accounts(&[("miner-1@a", "addr1")]);
         let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
         assert_eq!(rates.len(), 1);
@@ -1505,7 +1530,8 @@ mod tests {
             (
                 "pool-4".into(),
                 // entry missing ts must be skipped without killing the file
-                serde_json::json!({"miner-1@a": {"hashrate": 500.0}}).to_string(),
+                serde_json::json!({"miner-1@a": {"hashrate": 500.0}})
+                    .to_string(),
             ),
         ];
         let accts = accounts(&[("miner-1@a", "addr1")]);
@@ -1517,19 +1543,16 @@ mod tests {
     #[test]
     fn aggregate_zero_and_negative_medians_unpaid() {
         let pool_scores = vec![
-            ("pool-1".into(), scores(&[
-                ("miner-1@a", 0.0, NOW),
-                ("miner-2@b", -10.0, NOW),
-            ])),
-            ("pool-2".into(), scores(&[
-                ("miner-1@a", 0.0, NOW),
-                ("miner-2@b", -5.0, NOW),
-            ])),
+            (
+                "pool-1".into(),
+                scores(&[("miner-1@a", 0.0, NOW), ("miner-2@b", -10.0, NOW)]),
+            ),
+            (
+                "pool-2".into(),
+                scores(&[("miner-1@a", 0.0, NOW), ("miner-2@b", -5.0, NOW)]),
+            ),
         ];
-        let accts = accounts(&[
-            ("miner-1@a", "addr1"),
-            ("miner-2@b", "addr2"),
-        ]);
+        let accts = accounts(&[("miner-1@a", "addr1"), ("miner-2@b", "addr2")]);
         let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
         assert!(rates.is_empty());
     }

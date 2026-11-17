@@ -18,7 +18,8 @@ async fn test_template_provider_connection() {
     let mut config = load_config();
     config.template_distribution_config.server_addr = sniffer_addr;
 
-    let shared_state: SharedStateHandle = pleblottery::state::SharedStateHandle::default();
+    let shared_state: SharedStateHandle =
+        pleblottery::state::SharedStateHandle::default();
 
     // Give sniffer time to initialize
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

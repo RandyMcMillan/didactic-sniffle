@@ -11,6 +11,10 @@ fn default_nonce_stride() -> u32 {
     1
 }
 
+fn default_shares_topic() -> String {
+    crate::ipfs_publisher::DEFAULT_SHARES_TOPIC.to_string()
+}
+
 /// One run's configuration; see the example `config.toml` for the meaning of each field.
 #[derive(Clone, Deserialize)]
 pub struct Sv2CpuMinerConfig {
@@ -47,10 +51,15 @@ pub struct Sv2CpuMinerConfig {
     pub nonce_gaps: Option<Vec<[u32; 2]>>,
     /// Kubo RPC address of the IPFS node this miner gossips shares through,
     /// in `host:port` form (e.g. `127.0.0.1:5201`). Every submitted share is
-    /// stored via dag/put and announced on gnostr-pool/shares/v1 (Phase 1 of
+    /// stored via dag/put and announced on the shares topic (Phase 1 of
     /// GNOSTR_POOL_PLAN.md). Unset: share gossip is off.
     #[serde(default)]
     pub ipfs_api: Option<String>,
+    /// Pubsub topic share announcements are published on. Defaults to the
+    /// build-time gnostr-pool topic; the coordinator overrides it (e.g. a
+    /// chain-scoped namespace) so gossip follows the mesh it joins.
+    #[serde(default = "default_shares_topic")]
+    pub shares_topic: String,
     /// Identity stamped on gossiped shares. Defaults to `user_identity`.
     #[serde(default)]
     pub miner_id: Option<String>,
@@ -64,15 +73,18 @@ pub struct Sv2CpuMinerConfig {
 impl Sv2CpuMinerConfig {
     /// Splits `server_addr` into its host and port. The host may be a DNS name, an IPv4
     /// address, or a bracketed IPv6 address; the brackets are stripped from the result.
-    pub fn server_host_and_port(&self) -> Result<(&str, u16), Sv2CpuMinerError> {
-        let (host, port) =
-            self.server_addr
-                .rsplit_once(':')
-                .ok_or(Sv2CpuMinerError::InvalidConfig(
-                    "server_addr must be in host:port form",
-                ))?;
+    pub fn server_host_and_port(
+        &self,
+    ) -> Result<(&str, u16), Sv2CpuMinerError> {
+        let (host, port) = self.server_addr.rsplit_once(':').ok_or(
+            Sv2CpuMinerError::InvalidConfig(
+                "server_addr must be in host:port form",
+            ),
+        )?;
         let port = port.parse().map_err(|_| {
-            Sv2CpuMinerError::InvalidConfig("server_addr port must be a number between 0 and 65535")
+            Sv2CpuMinerError::InvalidConfig(
+                "server_addr port must be a number between 0 and 65535",
+            )
         })?;
         Ok((host.trim_start_matches('[').trim_end_matches(']'), port))
     }
@@ -128,7 +140,9 @@ impl Sv2CpuMinerConfig {
             let addr = api.trim_start_matches("http://");
             let valid = addr
                 .rsplit_once(':')
-                .map(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok())
+                .map(|(host, port)| {
+                    !host.is_empty() && port.parse::<u16>().is_ok()
+                })
                 .unwrap_or(false);
             if !valid {
                 return Err(Sv2CpuMinerError::InvalidConfig(
@@ -183,14 +197,18 @@ impl Sv2CpuMinerConfig {
     }
 
     /// The share gossip publisher, when `ipfs_api` is set. Shares are stamped
-    /// with `miner_id`, defaulting to `user_identity`.
-    pub fn share_publisher(&self) -> Option<crate::ipfs_publisher::SharePublisher> {
+    /// with `miner_id`, defaulting to `user_identity`, and announced on
+    /// `shares_topic`.
+    pub fn share_publisher(
+        &self,
+    ) -> Option<crate::ipfs_publisher::SharePublisher> {
         let api = self.ipfs_api.as_ref()?;
         Some(crate::ipfs_publisher::SharePublisher::new(
             api,
             self.miner_id
                 .clone()
                 .unwrap_or_else(|| self.user_identity.clone()),
+            &self.shares_topic,
         ))
     }
 }
@@ -214,6 +232,7 @@ mod tests {
             nonce_stride: 1,
             nonce_gaps: None,
             ipfs_api: None,
+            shares_topic: default_shares_topic(),
             miner_id: None,
             nominal_hashrate_multiplier: 1.0,
             requires_standard_jobs: false,
@@ -373,7 +392,9 @@ mod tests {
 
     #[test]
     fn rejects_a_host_that_cannot_fit_a_str0255() {
-        for server_addr in [":3333".to_string(), format!("{}:3333", "x".repeat(256))] {
+        for server_addr in
+            [":3333".to_string(), format!("{}:3333", "x".repeat(256))]
+        {
             let config = Sv2CpuMinerConfig {
                 server_addr: server_addr.clone(),
                 ..valid_config()

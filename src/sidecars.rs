@@ -225,8 +225,10 @@ pub fn start_mempool_feed(
             "txs": txs,
             "ts": ts,
         });
-        let _ =
-            node.pubsub_publish(mempool_topic.as_str(), payload.to_string().as_bytes());
+        let _ = node.pubsub_publish(
+            mempool_topic.as_str(),
+            payload.to_string().as_bytes(),
+        );
         std::thread::sleep(Duration::from_secs(2));
     });
 }
@@ -266,8 +268,10 @@ pub fn start_template_feed(
                 .unwrap_or(0),
             "ts": ts,
         });
-        let _ = node
-            .pubsub_publish(templates_topic.as_str(), payload.to_string().as_bytes());
+        let _ = node.pubsub_publish(
+            templates_topic.as_str(),
+            payload.to_string().as_bytes(),
+        );
         std::thread::sleep(Duration::from_secs(2));
     });
 }
@@ -301,7 +305,8 @@ pub fn start_time_sync(
         // Detect system-installed gnostr-time-sync via 'which' in release mode
         match Command::new("which").arg("gnostr-time-sync").output() {
             Ok(output) if output.status.success() => {
-                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                let path_str =
+                    String::from_utf8_lossy(&output.stdout).trim().to_string();
                 PathBuf::from(path_str)
             }
             _ => PathBuf::from("gnostr-time-sync"),
@@ -329,9 +334,7 @@ pub fn start_time_sync(
             "--peer",
             &node.peer,
             "--clock-file",
-            &home
-                .join(format!("{}.clock", node.name))
-                .to_string_lossy(),
+            &home.join(format!("{}.clock", node.name)).to_string_lossy(),
             "--control-topic",
             &topics.control,
             "--hashrate-topic",
@@ -400,9 +403,7 @@ pub fn start_hashrate(
             "--peer",
             &node.peer,
             "--clock-file",
-            &home
-                .join(format!("{}.clock", node.name))
-                .to_string_lossy(),
+            &home.join(format!("{}.clock", node.name)).to_string_lossy(),
             "--control-topic",
             &topics.control,
             "--hashrate-topic",
@@ -470,7 +471,9 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
             }
             match crate::chain::btc(&["sendrawtransaction", hex]) {
                 Some(txid) => println!("tx bridge: admitted {txid}"),
-                None => eprintln!("tx bridge: rbitcoin refused the transaction"),
+                None => {
+                    eprintln!("tx bridge: rbitcoin refused the transaction")
+                }
             }
         }
         let _ = sub.kill();

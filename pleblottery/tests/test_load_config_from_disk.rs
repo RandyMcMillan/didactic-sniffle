@@ -27,13 +27,15 @@ fn test_good_config() {
 #[test]
 #[should_panic(expected = "Invalid coinbase output address")]
 fn test_bad_address() {
-    let _ = PleblotteryConfig::from_file(config_path("bad_address.toml")).unwrap();
+    let _ =
+        PleblotteryConfig::from_file(config_path("bad_address.toml")).unwrap();
 }
 
 #[test]
 fn test_config_parsing_and_coinbase_output_constraint() {
-    let config = PleblotteryConfig::from_file("tests/test_data/good_config.toml")
-        .expect("Failed to parse config");
+    let config =
+        PleblotteryConfig::from_file("tests/test_data/good_config.toml")
+            .expect("Failed to parse config");
 
     assert!(
         config

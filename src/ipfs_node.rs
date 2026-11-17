@@ -99,10 +99,7 @@ pub fn reap_orphans(home: &Path) {
 
 /// Set dotted keys on a kubo repo's config (plain JSON patching — the node
 /// reads the file at start, so no CLI round-trip is needed).
-pub fn patch_config(
-    repo: &Path,
-    patches: Vec<(Vec<&str>, serde_json::Value)>,
-) {
+pub fn patch_config(repo: &Path, patches: Vec<(Vec<&str>, serde_json::Value)>) {
     let cfg_path = repo.join("config");
     let Ok(text) = std::fs::read_to_string(&cfg_path) else {
         return;

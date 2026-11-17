@@ -14,7 +14,8 @@ use pleblottery::config::{
 use pleblottery::config::{PlebLotteryWebConfig, PleblotteryConfig};
 
 // prevents get_available_port from ever returning the same port twice
-static UNIQUE_PORTS: Lazy<Mutex<HashSet<u16>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+static UNIQUE_PORTS: Lazy<Mutex<HashSet<u16>>> =
+    Lazy::new(|| Mutex::new(HashSet::new()));
 
 fn get_available_address() -> SocketAddr {
     let port = get_available_port();
@@ -51,21 +52,26 @@ pub fn load_config() -> PleblotteryConfig {
             .expect("Invalid private key"),
         cert_validity: 3600,
         inactivity_limit: 3600,
-        coinbase_output_script: Address::from_str("bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl")
-            .unwrap()
-            .assume_checked()
-            .script_pubkey(),
+        coinbase_output_script: Address::from_str(
+            "bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl",
+        )
+        .unwrap()
+        .assume_checked()
+        .script_pubkey(),
         coinbase_tag: "pleblottery".to_string(),
         share_batch_size: 1, // Reduce batch size for immediate feedback
         expected_shares_per_minute: 60.0, // Adjust expected frequency to prevent tight timeouts
         bitcoin_network: None,
     };
 
-    let template_distribution_config = PlebLotteryTemplateDistributionClientConfig {
-        server_addr: "127.0.0.1:8442".parse().expect("Invalid server address"),
-        auth_pk: None,
-        mining_server_config: Some(mining_server_config.clone()),
-    };
+    let template_distribution_config =
+        PlebLotteryTemplateDistributionClientConfig {
+            server_addr: "127.0.0.1:8442"
+                .parse()
+                .expect("Invalid server address"),
+            auth_pk: None,
+            mining_server_config: Some(mining_server_config.clone()),
+        };
 
     let web_config = PlebLotteryWebConfig {
         listening_port: web_server_available_addr.port(),

@@ -100,7 +100,8 @@ pub fn gaps_to_toml(spec: &str) -> Result<String, String> {
 /// `--delay` accepts a bare millisecond count, a 250ms form, or (fractional)
 /// seconds; normalize to milliseconds for CPU_MINER__HASH_DELAY_MS.
 pub fn delay_to_ms(spec: &str) -> Result<String, String> {
-    let bad = || format!("invalid --delay '{spec}' (want e.g. 250, 250ms or 2s)");
+    let bad =
+        || format!("invalid --delay '{spec}' (want e.g. 250, 250ms or 2s)");
     let digits = spec.strip_suffix("ms").unwrap_or(spec);
     if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
         return Ok(digits.to_string());

@@ -1,6 +1,9 @@
 use bitcoin::blockdata::locktime::absolute::LockTime;
 use bitcoin::transaction::Version;
-use bitcoin::{Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Witness};
+use bitcoin::{
+    Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn,
+    TxOut, Witness,
+};
 use serde::{Deserialize, Deserializer};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -20,7 +23,8 @@ use sv2_services::server::service::config::Sv2ServerTcpConfig;
 #[derive(Clone, Deserialize, Debug)]
 pub struct PleblotteryConfig {
     pub mining_server_config: PlebLotteryMiningServerConfig,
-    pub template_distribution_config: PlebLotteryTemplateDistributionClientConfig,
+    pub template_distribution_config:
+        PlebLotteryTemplateDistributionClientConfig,
     pub web_config: PlebLotteryWebConfig,
     /// Kubo RPC address (host:port) used to collect gossiped shares into the
     /// share DAG (Phase 1 of GNOSTR_POOL_PLAN.md). Unset: collection is off.
@@ -29,10 +33,12 @@ pub struct PleblotteryConfig {
 
 impl PleblotteryConfig {
     pub fn from_file<P: AsRef<Path>>(path: P) -> anyhow::Result<Self> {
-        let contents = fs::read_to_string(path)
-            .map_err(|e| anyhow::anyhow!("Failed to read config file: {}", e))?;
-        let mut config: Self = toml::from_str(&contents)
-            .map_err(|e| anyhow::anyhow!("Failed to parse config file: {}", e))?;
+        let contents = fs::read_to_string(path).map_err(|e| {
+            anyhow::anyhow!("Failed to read config file: {}", e)
+        })?;
+        let mut config: Self = toml::from_str(&contents).map_err(|e| {
+            anyhow::anyhow!("Failed to parse config file: {}", e)
+        })?;
         config.template_distribution_config.mining_server_config =
             Some(config.mining_server_config.clone());
         Ok(config)
@@ -43,7 +49,9 @@ impl PleblotteryConfig {
 /// getblockchaininfo` "chain" values (main, test, testnet4, signet,
 /// regtest) and the rust-bitcoin names (bitcoin, testnet, ...).
 pub fn parse_bitcoin_network(s: &str) -> Option<Network> {
-    Network::from_core_arg(s).ok().or_else(|| Network::from_str(s).ok())
+    Network::from_core_arg(s)
+        .ok()
+        .or_else(|| Network::from_str(s).ok())
 }
 
 // =====================
@@ -130,7 +138,9 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
             network: Option<String>,
         }
         let helper = Helper::deserialize(deserializer).map_err(|e| {
-            serde::de::Error::custom(format!("Failed to deserialize mining server config: {e}"))
+            serde::de::Error::custom(format!(
+                "Failed to deserialize mining server config: {e}"
+            ))
         })?;
 
         if helper.coinbase_tag.len() > 8 {
@@ -147,7 +157,9 @@ impl<'de> Deserialize<'de> for PlebLotteryMiningServerConfig {
         // (see crate::regtest).
         let parse_address = |a: &str| {
             Address::from_str(a).map_err(|e| {
-                serde::de::Error::custom(format!("Invalid coinbase output address: {e}"))
+                serde::de::Error::custom(format!(
+                    "Invalid coinbase output address: {e}"
+                ))
             })
         };
         let (address, bitcoin_network) = match helper.network {
@@ -232,7 +244,9 @@ pub struct PlebLotteryTemplateDistributionClientConfig {
     pub mining_server_config: Option<PlebLotteryMiningServerConfig>,
 }
 
-impl<'de> serde::Deserialize<'de> for PlebLotteryTemplateDistributionClientConfig {
+impl<'de> serde::Deserialize<'de>
+    for PlebLotteryTemplateDistributionClientConfig
+{
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
@@ -256,7 +270,9 @@ impl<'de> serde::Deserialize<'de> for PlebLotteryTemplateDistributionClientConfi
     }
 }
 
-impl From<PlebLotteryTemplateDistributionClientConfig> for Sv2ClientServiceConfig {
+impl From<PlebLotteryTemplateDistributionClientConfig>
+    for Sv2ClientServiceConfig
+{
     fn from(config: PlebLotteryTemplateDistributionClientConfig) -> Self {
         Sv2ClientServiceConfig {
             min_supported_version: 2,
@@ -269,16 +285,17 @@ impl From<PlebLotteryTemplateDistributionClientConfig> for Sv2ClientServiceConfi
             firmware: None,
             mining_config: None,
             job_declaration_config: None,
-            template_distribution_config: Some(Sv2ClientServiceTemplateDistributionConfig {
-
-                server_addr: config.server_addr,
-                auth_pk: config.auth_pk,
-                coinbase_output_constraints: config
-                    .mining_server_config
-                    .unwrap()
-                    .split_aware_constraints(),
-                setup_connection_flags: 0b0101,
-            }),
+            template_distribution_config: Some(
+                Sv2ClientServiceTemplateDistributionConfig {
+                    server_addr: config.server_addr,
+                    auth_pk: config.auth_pk,
+                    coinbase_output_constraints: config
+                        .mining_server_config
+                        .unwrap()
+                        .split_aware_constraints(),
+                    setup_connection_flags: 0b0101,
+                },
+            ),
         }
     }
 }
@@ -299,15 +316,22 @@ mod tests {
     use super::*;
 
     fn dummy_pub_key() -> Secp256k1PublicKey {
-        Secp256k1PublicKey::from_str("9bDuixKmZqAJnrmP746n8zU1wyAQRrus7th9dxnkPg6RzQvCnan").unwrap()
+        Secp256k1PublicKey::from_str(
+            "9bDuixKmZqAJnrmP746n8zU1wyAQRrus7th9dxnkPg6RzQvCnan",
+        )
+        .unwrap()
     }
 
     fn dummy_priv_key() -> Secp256k1SecretKey {
-        Secp256k1SecretKey::from_str("zmBEmPhqo3A92FkiLVvyCz6htc3e53ph3ZbD4ASqGaLjwnFLi").unwrap()
+        Secp256k1SecretKey::from_str(
+            "zmBEmPhqo3A92FkiLVvyCz6htc3e53ph3ZbD4ASqGaLjwnFLi",
+        )
+        .unwrap()
     }
 
     fn make_config(address: &str) -> PlebLotteryMiningServerConfig {
-        let address: Address = Address::from_str(address).unwrap().assume_checked();
+        let address: Address =
+            Address::from_str(address).unwrap().assume_checked();
         PlebLotteryMiningServerConfig {
             listening_port: 8332,
             pub_key: dummy_pub_key(),
@@ -433,7 +457,9 @@ mod tests {
     }
     #[test]
     fn test_coinbase_script_invalid_address_error() {
-        let result = std::panic::catch_unwind(|| make_config("this_is_not_a_valid_address"));
+        let result = std::panic::catch_unwind(|| {
+            make_config("this_is_not_a_valid_address")
+        });
         assert!(result.is_err(), "Expected panic for invalid address");
     }
 
@@ -442,19 +468,53 @@ mod tests {
         // Every network with a correctly-typed coinbase address parses, and
         // the declared network is recorded on the config.
         let cases = vec![
-            ("bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl", "regtest", Network::Regtest),
-            ("bc1qryhgpmfv03qjhhp2dj8nw8g4ewg08jzmgy3cyx", "main", Network::Bitcoin),
-            ("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "bitcoin", Network::Bitcoin),
+            (
+                "bcrt1q2nfxmhd4n3c8834pj72xagvyr9gl57n5r94fsl",
+                "regtest",
+                Network::Regtest,
+            ),
+            (
+                "bc1qryhgpmfv03qjhhp2dj8nw8g4ewg08jzmgy3cyx",
+                "main",
+                Network::Bitcoin,
+            ),
+            (
+                "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+                "bitcoin",
+                Network::Bitcoin,
+            ),
             // testnet / testnet4 / signet share address formats (tb1, m..., 2...).
-            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "test", Network::Testnet),
-            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "testnet4", Network::Testnet4),
-            ("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", "signet", Network::Signet),
-            ("mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn", "signet", Network::Signet),
+            (
+                "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82",
+                "test",
+                Network::Testnet,
+            ),
+            (
+                "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82",
+                "testnet4",
+                Network::Testnet4,
+            ),
+            (
+                "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82",
+                "signet",
+                Network::Signet,
+            ),
+            (
+                "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn",
+                "signet",
+                Network::Signet,
+            ),
         ];
         for (address, network, expected) in cases {
             let config = parse_mining_config(address, Some(network))
-                .unwrap_or_else(|e| panic!("{address} on {network} should parse: {e}"));
-            assert_eq!(config.bitcoin_network, Some(expected), "{address} on {network}");
+                .unwrap_or_else(|e| {
+                    panic!("{address} on {network} should parse: {e}")
+                });
+            assert_eq!(
+                config.bitcoin_network,
+                Some(expected),
+                "{address} on {network}"
+            );
         }
     }
 
@@ -481,12 +541,19 @@ mod tests {
     #[test]
     fn test_network_field_optional_and_names() {
         // No network declared: any address loads, network stays None.
-        let config = parse_mining_config("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", None)
-            .expect("address without network should parse");
+        let config = parse_mining_config(
+            "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82",
+            None,
+        )
+        .expect("address without network should parse");
         assert_eq!(config.bitcoin_network, None);
 
         // Unknown network names are rejected.
-        assert!(parse_mining_config("tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82", Some("venus")).is_err());
+        assert!(parse_mining_config(
+            "tb1qw8rnkgnk7s48h6w5c0mg7we7gvzykeyp2sze82",
+            Some("venus")
+        )
+        .is_err());
 
         // parse_bitcoin_network accepts both bitcoin-cli and crate names.
         assert_eq!(parse_bitcoin_network("main"), Some(Network::Bitcoin));
@@ -519,7 +586,9 @@ mod tests {
         assert_eq!(sigops, 0);
 
         // Taproot address
-        let config = make_config("bc1p2m7q0yn78rjqh200dz0kut5xcxdnfxk4wcsau7zydnrv9ns875eq37vmkz");
+        let config = make_config(
+            "bc1p2m7q0yn78rjqh200dz0kut5xcxdnfxk4wcsau7zydnrv9ns875eq37vmkz",
+        );
         let (size, sigops) = config.calculate_coinbase_output_constraints();
         assert_eq!(size, 43);
         assert_eq!(sigops, 0);

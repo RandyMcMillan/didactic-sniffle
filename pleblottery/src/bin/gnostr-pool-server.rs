@@ -59,7 +59,8 @@ impl BitcoindTemplateProvider {
                 use base64::{engine::general_purpose, Engine as _};
                 let auth_header = format!(
                     "Basic {}",
-                    general_purpose::STANDARD.encode(format!("{}:{}", user, pass))
+                    general_purpose::STANDARD
+                        .encode(format!("{}:{}", user, pass))
                 );
 
                 let resp = ureq::post(&rpc_url)
@@ -85,15 +86,24 @@ impl BitcoindTemplateProvider {
 
     /// Asks the node which chain it is on: main, test, testnet4, signet or
     /// regtest (the `chain` field of `getblockchaininfo`).
-    pub async fn fetch_chain(&self) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-        let info: BlockchainInfo = self.rpc_call("getblockchaininfo", serde_json::json!([])).await?;
+    pub async fn fetch_chain(
+        &self,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let info: BlockchainInfo = self
+            .rpc_call("getblockchaininfo", serde_json::json!([]))
+            .await?;
         Ok(info.chain)
     }
 
     /// Polls `bitcoind` for `getblocktemplate`.
-    pub async fn fetch_template(&self) -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
-        self.rpc_call("getblocktemplate", serde_json::json!([{"rules": ["segwit"]}]))
-            .await
+    pub async fn fetch_template(
+        &self,
+    ) -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
+        self.rpc_call(
+            "getblocktemplate",
+            serde_json::json!([{"rules": ["segwit"]}]),
+        )
+        .await
     }
 
     /// Starts the background sync loop that polls bitcoind
@@ -101,7 +111,10 @@ impl BitcoindTemplateProvider {
     where
         F: FnMut(BlockTemplate) + Send + 'static,
     {
-        println!("🌉 bitcoind TDP Bridge started ({chain}). Polling {}...", self.rpc_url);
+        println!(
+            "🌉 bitcoind TDP Bridge started ({chain}). Polling {}...",
+            self.rpc_url
+        );
         let mut last_hash = String::new();
 
         loop {
@@ -117,7 +130,10 @@ impl BitcoindTemplateProvider {
                     }
                 }
                 Err(e) => {
-                    eprintln!("⚠️ Failed to fetch block template from bitcoind: {}", e);
+                    eprintln!(
+                        "⚠️ Failed to fetch block template from bitcoind: {}",
+                        e
+                    );
                 }
             }
 
@@ -129,7 +145,10 @@ impl BitcoindTemplateProvider {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "-V" || a == "--version")
+    {
         println!(
             "gnostr-pool-server {} ({})",
             env!("CARGO_PKG_VERSION"),
@@ -157,7 +176,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|v| v.parse::<u32>().ok());
     let (_tp, tp_address) = start_template_provider(sv2_interval);
-    println!("📦 Upstream SV2 Template Provider running at {}", tp_address);
+    println!(
+        "📦 Upstream SV2 Template Provider running at {}",
+        tp_address
+    );
     // Hand the TP address to the launcher script through a file: grepping it
     // out of the log races with log truncation when runs overlap.
     if let Ok(path) = std::env::var("PLEBLOTTERY_TP_ADDR_FILE") {
@@ -169,26 +191,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 2. Load config (PLEBLOTTERY_CONFIG overrides the path; the run script
     // points it at a generated copy that pays the node's own regtest wallet)
     // and override server_addr with the dynamic provider address.
-    let config_path =
-        std::env::var("PLEBLOTTERY_CONFIG").unwrap_or_else(|_| "./config.toml".to_string());
-    let mut config = pleblottery::config::PleblotteryConfig::from_file(&config_path)
-        .unwrap_or_else(|e| panic!("Failed to load {config_path}: {e}"));
+    let config_path = std::env::var("PLEBLOTTERY_CONFIG")
+        .unwrap_or_else(|_| "./config.toml".to_string());
+    let mut config =
+        pleblottery::config::PleblotteryConfig::from_file(&config_path)
+            .unwrap_or_else(|e| panic!("Failed to load {config_path}: {e}"));
 
     config.template_distribution_config.server_addr = tp_address;
 
     let shared_state = SharedStateHandle::default();
 
-    println!("⚡ Starting Pleblottery Mining Server on port {}...", config.mining_server_config.listening_port);
+    println!(
+        "⚡ Starting Pleblottery Mining Server on port {}...",
+        config.mining_server_config.listening_port
+    );
 
-    // Phase 1 of GNOSTR_POOL_PLAN.md: collect shares gossiped on
-    // gnostr-pool/shares/v1 into the share DAG. PLEBLOTTERY_IPFS_API
-    // (host:port) overrides the config file's ipfs_api.
+    // Phase 1 of GNOSTR_POOL_PLAN.md: collect shares gossiped on the shares
+    // pubsub topic into the share DAG. PLEBLOTTERY_IPFS_API (host:port)
+    // overrides the config file's ipfs_api; PLEBLOTTERY_SHARES_TOPIC overrides
+    // the topic (the coordinator passes its chain-scoped namespace).
     let ipfs_api = std::env::var("PLEBLOTTERY_IPFS_API")
         .ok()
         .or_else(|| config.ipfs_api.clone());
+    let shares_topic = std::env::var("PLEBLOTTERY_SHARES_TOPIC")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| {
+            pleblottery::share_dag::DEFAULT_SHARES_TOPIC.to_string()
+        });
     if let Some(api) = ipfs_api {
         println!("🔗 Share DAG collector subscribing via IPFS API {api}");
-        pleblottery::share_dag::spawn_share_dag_task(&api, shared_state.clone());
+        pleblottery::share_dag::spawn_share_dag_task(
+            &api,
+            shared_state.clone(),
+            &shares_topic,
+        );
     }
 
     // 3. Initialize and start PlebLottery Service
@@ -214,8 +251,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let provider = BitcoindTemplateProvider::new(
         &std::env::var("PLEBLOTTERY_BITCOIN_RPC_URL")
             .unwrap_or_else(|_| "http://127.0.0.1:18443".to_string()),
-        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_USER").unwrap_or_else(|_| "pleb".to_string()),
-        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_PASS").unwrap_or_else(|_| "pleb".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_USER")
+            .unwrap_or_else(|_| "pleb".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_PASS")
+            .unwrap_or_else(|_| "pleb".to_string()),
     );
 
     // Detect the network from the node itself instead of assuming regtest.
@@ -245,9 +284,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bridge_chain = chain.clone();
     tokio::spawn(async move {
         let cb_chain = bridge_chain.clone();
-        provider.start_bridging(&bridge_chain, move |template| {
-            println!("🔄 Forwarding {cb_chain} template height {} to SV2 server", template.height);
-        }).await;
+        provider
+            .start_bridging(&bridge_chain, move |template| {
+                println!(
+                    "🔄 Forwarding {cb_chain} template height {} to SV2 server",
+                    template.height
+                );
+            })
+            .await;
     });
 
     println!("✅ Pleblottery + bitcoind ({chain}) bridge is live! Downstream miners can connect.");

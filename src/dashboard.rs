@@ -88,7 +88,9 @@ impl Dashboard {
         for topic in topics.all() {
             match node.pubsub_subscribe(topic) {
                 Ok(sub) => subs.push(sub),
-                Err(e) => eprintln!("warning: dashboard subscribe {topic}: {e}"),
+                Err(e) => {
+                    eprintln!("warning: dashboard subscribe {topic}: {e}")
+                }
             }
         }
 
@@ -110,7 +112,8 @@ impl Dashboard {
                     let payload = format!(
                         "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"ts\":{ts}}}"
                     );
-                    let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
+                    let _ = node
+                        .pubsub_publish(control.as_str(), payload.as_bytes());
                     thread::sleep(Duration::from_secs(5));
                 }
             })
@@ -258,11 +261,7 @@ pub fn start(
         cmd.env("POOL_DASHBOARD_PROTOCOL_KEY", key);
     }
     cmd.env("POOL_DASHBOARD_CHAIN", chain);
-    match cmd
-        .stdout(logf.try_clone().unwrap())
-        .stderr(logf)
-        .spawn()
-    {
+    match cmd.stdout(logf.try_clone().unwrap()).stderr(logf).spawn() {
         Ok(child) => {
             let dpid = track(&child);
             let _ = std::fs::write(

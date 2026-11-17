@@ -1,6 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use sv2_services::roles_logic_sv2::template_distribution_sv2::{NewTemplate, SetNewPrevHash};
+use sv2_services::roles_logic_sv2::template_distribution_sv2::{
+    NewTemplate, SetNewPrevHash,
+};
 use tokio::sync::RwLock;
 
 use crate::sv2_handlers::mining_server_handler::PleblotteryMiningClient;
@@ -20,7 +22,8 @@ pub struct SharedState {
     /// CID of the current chain tip.
     pub share_dag_len: u64,
     pub share_dag_tip: Option<String>,
-    pub clients: Arc<RwLock<HashMap<u32, Arc<RwLock<PleblotteryMiningClient>>>>>,
+    pub clients:
+        Arc<RwLock<HashMap<u32, Arc<RwLock<PleblotteryMiningClient>>>>>,
 }
 impl SharedState {
     pub fn format_best_share(&self) -> String {

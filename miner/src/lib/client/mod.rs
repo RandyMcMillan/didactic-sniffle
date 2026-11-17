@@ -7,12 +7,12 @@ use crate::error::Sv2CpuMinerError;
 use crate::miner::measure_hashrate;
 use stratum_apps::network_helpers::noise_connection::Connection;
 use stratum_apps::stratum_core::common_messages_sv2::{
-    MESSAGE_TYPE_SETUP_CONNECTION_ERROR, MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS, Protocol,
-    SetupConnectionOwned,
+    MESSAGE_TYPE_SETUP_CONNECTION_ERROR, MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS,
+    Protocol, SetupConnectionOwned,
 };
 use stratum_apps::stratum_core::handlers_sv2::{
-    HandleCommonMessagesFromServerOwnedAsync, HandleMiningMessagesFromServerOwnedAsync,
-    HandlerErrorType,
+    HandleCommonMessagesFromServerOwnedAsync,
+    HandleMiningMessagesFromServerOwnedAsync, HandlerErrorType,
 };
 use stratum_apps::stratum_core::noise_sv2::Initiator;
 use stratum_apps::utils::types::{
@@ -57,21 +57,27 @@ impl Sv2CpuMiner {
     /// both of which return `Ok`. Returns an error when connecting or the handshake fails, or
     /// when the mining server violates the protocol.
     pub async fn start(&mut self) -> Result<(), Sv2CpuMinerError> {
-        let socket = TcpStream::connect(self.config.server_addr.as_str()).await?;
-        let initiator = Initiator::new(self.config.auth_pk.as_ref().map(|k| k.0));
-        let (upstream_receiver, upstream_sender) = Connection::connect::<OutboundFrame>(
-            socket,
-            initiator,
-            self.cancellation_token.clone(),
+        let socket =
+            TcpStream::connect(self.config.server_addr.as_str()).await?;
+        let initiator =
+            Initiator::new(self.config.auth_pk.as_ref().map(|k| k.0));
+        let (upstream_receiver, upstream_sender) =
+            Connection::connect::<OutboundFrame>(
+                socket,
+                initiator,
+                self.cancellation_token.clone(),
+            )
+            .await?;
+
+        self.perform_setup_connection_handshake(
+            &upstream_sender,
+            &upstream_receiver,
         )
         .await?;
 
-        self.perform_setup_connection_handshake(&upstream_sender, &upstream_receiver)
-            .await?;
-
         // validate() rules out a config that opens no channels, so this never divides by zero
-        let total_channels =
-            self.config.n_standard_channels as f32 + self.config.n_extended_channels as f32;
+        let total_channels = self.config.n_standard_channels as f32
+            + self.config.n_extended_channels as f32;
         let mut channel_manager = ChannelManager::new(
             self.config.user_identity.clone(),
             self.nominal_hashrate / total_channels,
@@ -139,7 +145,8 @@ impl Sv2CpuMiner {
             0b000_u32
         };
 
-        let (endpoint_host, endpoint_port) = self.config.server_host_and_port()?;
+        let (endpoint_host, endpoint_port) =
+            self.config.server_host_and_port()?;
         let setup_connection = SetupConnectionOwned {
             protocol: Protocol::MiningProtocol,
             min_version: SUPPORTED_PROTOCOL_VERSION,
@@ -151,7 +158,9 @@ impl Sv2CpuMiner {
                 .expect("host length checked at config load"),
             endpoint_port,
             vendor: "".try_into().expect("empty string is valid Str0255"),
-            hardware_version: "".try_into().expect("empty string is valid Str0255"),
+            hardware_version: ""
+                .try_into()
+                .expect("empty string is valid Str0255"),
             firmware: "".try_into().expect("empty string is valid Str0255"),
             device_id: self
                 .config
@@ -160,7 +169,9 @@ impl Sv2CpuMiner {
                 .try_into()
                 .expect("device_id length checked at config load"),
         };
-        let frame = OutboundFrame::from_message(Message::Common(setup_connection.into()))?;
+        let frame = OutboundFrame::from_message(Message::Common(
+            setup_connection.into(),
+        ))?;
         upstream_sender.send(frame).await?;
 
         let mut incoming = upstream_receiver.recv().await?;
@@ -169,7 +180,8 @@ impl Sv2CpuMiner {
         if header.ext_type() != 0
             || !matches!(
                 header.msg_type(),
-                MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS | MESSAGE_TYPE_SETUP_CONNECTION_ERROR
+                MESSAGE_TYPE_SETUP_CONNECTION_SUCCESS
+                    | MESSAGE_TYPE_SETUP_CONNECTION_ERROR
             )
         {
             return Err(Sv2CpuMinerError::unexpected_message(
@@ -177,8 +189,12 @@ impl Sv2CpuMiner {
                 header.msg_type(),
             ));
         }
-        self.handle_common_message_frame_from_server(None, header, incoming.payload())
-            .await
+        self.handle_common_message_frame_from_server(
+            None,
+            header,
+            incoming.payload(),
+        )
+        .await
     }
 
     /// Cancels the connection and every mining task, making [`start`](Self::start) return.

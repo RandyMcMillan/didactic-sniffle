@@ -20,7 +20,10 @@
 use gnostr_pool_ffi::{self, dashboard::Dashboard};
 
 fn main() {
-    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "-V" || a == "--version")
+    {
         println!(
             "gnostr-pool-dashboard {} ({})",
             env!("CARGO_PKG_VERSION"),
@@ -40,7 +43,8 @@ fn main() {
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(8199);
-    let assets = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dashboard"));
+    let assets =
+        std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dashboard"));
 
     let topics = std::env::var("POOL_DASHBOARD_PROTOCOL_KEY")
         .ok()
@@ -58,8 +62,7 @@ fn main() {
         port,
         &topics,
         &chain,
-    )
-    {
+    ) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("dashboard start failed: {e}");

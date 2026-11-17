@@ -1,4 +1,6 @@
-use integration_tests_sv2::{interceptor, start_sniffer, start_template_provider};
+use integration_tests_sv2::{
+    interceptor, start_sniffer, start_template_provider,
+};
 use pleblottery::web::server::start_web_server;
 use pleblottery::{service::PlebLotteryService, state::SharedStateHandle};
 use reqwest12::Client;
@@ -24,7 +26,8 @@ use sv2_services::roles_logic_sv2::template_distribution_sv2::SetNewPrevHash;
 async fn test_shared_state_between_service_and_web() {
     // Start a simulated Template Provider and attach a sniffer to monitor its messages
     let (_tp, tp_address) = start_template_provider(None);
-    let (tp_sniffer, tp_sniffer_addr) = start_sniffer("", tp_address, false, vec![]);
+    let (tp_sniffer, tp_sniffer_addr) =
+        start_sniffer("", tp_address, false, vec![]);
     let mut config = load_config();
     config.template_distribution_config.server_addr = tp_sniffer_addr;
 
@@ -114,7 +117,8 @@ async fn test_shared_state_between_service_and_web() {
     );
 
     assert!(
-        resp_text.contains(&format!("{:02x}", set_new_prev_hash.n_bits).to_string()),
+        resp_text
+            .contains(&format!("{:02x}", set_new_prev_hash.n_bits).to_string()),
         "Response does not contain expected n_bits."
     );
 

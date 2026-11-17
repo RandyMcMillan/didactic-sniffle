@@ -219,7 +219,10 @@ mod tests {
                 vec![(a.clone(), 1.0), (b.clone(), 2.0), (c.clone(), 3.0)],
             ),
             (1, vec![(a.clone(), 0.5), (b.clone(), 0.5)]),
-            (3, vec![(a.clone(), 1.0), (b.clone(), 1.0), (c.clone(), 1.0)]),
+            (
+                3,
+                vec![(a.clone(), 1.0), (b.clone(), 1.0), (c.clone(), 1.0)],
+            ),
             (
                 777,
                 vec![(a.clone(), 0.1), (b.clone(), 0.2), (c.clone(), 0.7)],
@@ -227,7 +230,11 @@ mod tests {
             (100_000, vec![(a.clone(), 1.0)]),
             (
                 50_000_000_000,
-                vec![(a.clone(), 0.333), (b.clone(), 0.333), (c.clone(), 0.334)],
+                vec![
+                    (a.clone(), 0.333),
+                    (b.clone(), 0.333),
+                    (c.clone(), 0.334),
+                ],
             ),
         ];
         for (value, entries) in cases {
@@ -265,8 +272,7 @@ mod tests {
     #[test]
     fn distribute_zero_total_weight_falls_back() {
         let (a, b) = (regtest(1), regtest(2));
-        let outs =
-            distribute(500, triples(&[(a.clone(), 0.0)]), &script(&b));
+        let outs = distribute(500, triples(&[(a.clone(), 0.0)]), &script(&b));
         assert_eq!(outs.len(), 1);
         assert_eq!(outs[0].value.to_sat(), 500);
         assert_eq!(outs[0].script_pubkey, script(&b));
@@ -315,9 +321,7 @@ mod tests {
         assert!(parse_split("{\"outputs\": 42}", None).is_none());
         // Empty outputs is a valid file with no payable entries — the
         // quorum-unverified gate keys off exactly this distinction.
-        assert!(parse_split("{\"outputs\": []}", None)
-            .unwrap()
-            .is_empty());
+        assert!(parse_split("{\"outputs\": []}", None).unwrap().is_empty());
     }
 
     #[test]

@@ -267,7 +267,12 @@ fn emit_pool_identity(manifest_dir: &std::path::Path) {
     println!("cargo:rustc-env=GNOSTR_POOL_AGENT_SUFFIX={agent}");
     println!("cargo:rustc-env=GNOSTR_POOL_PROTO_ID={name}/{protocol}");
     for kind in [
-        "shares", "templates", "blocks", "control", "mempool", "hashrate",
+        "shares",
+        "templates",
+        "blocks",
+        "control",
+        "mempool",
+        "hashrate",
     ] {
         println!(
             "cargo:rustc-env=GNOSTR_POOL_TOPIC_{}={name}/{kind}/{protocol}",

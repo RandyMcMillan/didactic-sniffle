@@ -9,10 +9,9 @@
 //! call into [`run`].
 
 use crate::chain::{self, btc, BtcNode};
-use crate::cli::Args;
-use std::process::Command;
 use crate::child_reaper;
 use crate::cli;
+use crate::cli::Args;
 use crate::cpu_miner;
 use crate::dashboard;
 use crate::ipfs_node::{self, MeshNode, NodeKind};
@@ -23,6 +22,7 @@ use crate::swarm;
 use crate::util;
 use crate::PubSubSubscription;
 use clap::Parser;
+use std::process::Command;
 
 /// Boot one miner node and join a running mesh through the given peer.
 ///
@@ -46,12 +46,12 @@ pub fn connect_only(
     let mut skip: Vec<String> = Vec::new();
     let mut locks: Vec<String> = Vec::new();
     let Some(node) = ipfs_node::claim_and_start(
-            NodeKind::Miner,
-            &mut skip,
-            &mut locks,
-            args.public,
-            &paths::ipfs_home(),
-        ) else {
+        NodeKind::Miner,
+        &mut skip,
+        &mut locks,
+        args.public,
+        &paths::ipfs_home(),
+    ) else {
         eprintln!("error: no free miner indices");
         std::process::exit(1);
     };
@@ -62,7 +62,8 @@ pub fn connect_only(
         paths::ipfs_home().join(format!("{}.shares", node.name)),
     );
     let target =
-        match swarm::resolve_target(node.api, args.connect.as_deref().unwrap()) {
+        match swarm::resolve_target(node.api, args.connect.as_deref().unwrap())
+        {
             Some(t) => t,
             None => {
                 eprintln!(
@@ -94,18 +95,28 @@ pub fn connect_only(
     sidecars::subscribe_pool_topics(&node.handle, subs, topics);
     sidecars::start_time_sync(&node, &paths::ipfs_home(), topics);
     // This miner measures its hash rate for the mesh's pools.
-    sidecars::start_hashrate(&node, &ident, &paths::ipfs_home(), paths::debug_quorum(), topics);
+    sidecars::start_hashrate(
+        &node,
+        &ident,
+        &paths::ipfs_home(),
+        paths::debug_quorum(),
+        topics,
+    );
     sidecars::heartbeat(
-            node.name.clone(),
-            ident.clone(),
+        node.name.clone(),
+        ident.clone(),
+        node.handle.clone(),
+        node.peer.clone(),
+        btc_node.chain.clone(),
+        paths::ipfs_home(),
+        topics,
+    );
+    if args.public {
+        sidecars::start_discovery_sidecar(
+            node.api,
             node.handle.clone(),
-            node.peer.clone(),
-            btc_node.chain.clone(),
-            paths::ipfs_home(),
             topics,
         );
-    if args.public {
-        sidecars::start_discovery_sidecar(node.api, node.handle.clone(), topics);
     }
     sidecars::start_mempool_feed(node.handle.clone(), btc, topics);
     sidecars::start_template_feed(node.handle.clone(), btc, topics);
@@ -138,6 +149,7 @@ pub fn connect_only(
         gaps_toml,
         args.cpu_percent,
         delay_ms,
+        &topics.shares,
         &paths::ipfs_home(),
     );
 }
@@ -169,12 +181,12 @@ pub fn cluster_mesh(
     sidecars::start_ipfs_log_drain(&paths::ipfs_home());
     for _ in 0..pools {
         let Some(node) = ipfs_node::claim_and_start(
-                NodeKind::Pool,
-                &mut skip,
-                &mut locks,
-                args.public,
-                &paths::ipfs_home(),
-            ) else {
+            NodeKind::Pool,
+            &mut skip,
+            &mut locks,
+            args.public,
+            &paths::ipfs_home(),
+        ) else {
             eprintln!("error: could not start a pool node");
             std::process::exit(1);
         };
@@ -183,12 +195,12 @@ pub fn cluster_mesh(
     // One mesh node per declared miner — --miners N really runs N miners.
     for _ in 0..args.miners {
         let Some(node) = ipfs_node::claim_and_start(
-                NodeKind::Miner,
-                &mut skip,
-                &mut locks,
-                args.public,
-                &paths::ipfs_home(),
-            ) else {
+            NodeKind::Miner,
+            &mut skip,
+            &mut locks,
+            args.public,
+            &paths::ipfs_home(),
+        ) else {
             eprintln!("error: could not start a miner node");
             std::process::exit(1);
         };
@@ -226,17 +238,13 @@ pub fn cluster_mesh(
     );
 
     // Full-mesh connect within the new cluster.
-    let all: Vec<&MeshNode> =
-        nodes.iter().chain(miner_nodes.iter()).collect();
+    let all: Vec<&MeshNode> = nodes.iter().chain(miner_nodes.iter()).collect();
     for a in &all {
         for b in &all {
             if a.name != b.name {
                 swarm::connect_node(
                     a.api,
-                    &format!(
-                        "/ip4/127.0.0.1/tcp/{}/p2p/{}",
-                        b.swarm, b.peer
-                    ),
+                    &format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", b.swarm, b.peer),
                 );
             }
         }
@@ -269,16 +277,22 @@ pub fn cluster_mesh(
         // Pool-verified hash rate: miners measure in BFT-timed windows;
         // pools verify and attest (docs/DECENTRALIZED_MINING_STRATEGY.md).
         let ident = ident_of(n);
-        sidecars::start_hashrate(n, &ident, &paths::ipfs_home(), paths::debug_quorum(), topics);
+        sidecars::start_hashrate(
+            n,
+            &ident,
+            &paths::ipfs_home(),
+            paths::debug_quorum(),
+            topics,
+        );
         sidecars::heartbeat(
-                n.name.clone(),
-                ident,
-                n.handle.clone(),
-                n.peer.clone(),
-                btc_node.chain.clone(),
-                paths::ipfs_home(),
-                topics,
-            );
+            n.name.clone(),
+            ident,
+            n.handle.clone(),
+            n.peer.clone(),
+            btc_node.chain.clone(),
+            paths::ipfs_home(),
+            topics,
+        );
         if args.public {
             sidecars::start_discovery_sidecar(n.api, n.handle.clone(), topics);
         }
@@ -336,18 +350,20 @@ pub fn start_mining_stack(
     miner_nodes: &[MeshNode],
     gaps_toml: Option<&str>,
     delay_ms: Option<&str>,
+    topics: &crate::topics::MeshTopics,
 ) {
     println!(
         "coinbase: pool-verified split; mining holds until the quorum is verified"
     );
     let first_pool_api = nodes.first().map(|n| n.api);
     let _pool = pool_server::start_pool_server(
-            None,
-            first_pool_api,
-            &paths::ipfs_home(),
-            paths::debug_quorum(),
-        )
-        .expect("gnostr-pool-server failed to start");
+        None,
+        first_pool_api,
+        &topics.shares,
+        &paths::ipfs_home(),
+        paths::debug_quorum(),
+    )
+    .expect("gnostr-pool-server failed to start");
     pool_server::start_mining_status(paths::ipfs_home());
     pool_server::peer_tp_bitcoind(btc_node.p2p_port);
 
@@ -382,6 +398,7 @@ pub fn start_mining_stack(
         let gaps_owned = gaps.map(String::from);
         let delay = delay_ms.map(String::from);
         let cpu_percent = args.cpu_percent;
+        let shares_topic = topics.shares.clone();
         std::thread::spawn(move || {
             cpu_miner::start_cpu_miner(
                 &name,
@@ -391,6 +408,7 @@ pub fn start_mining_stack(
                 gaps_owned.as_deref(),
                 cpu_percent,
                 delay.as_deref(),
+                &shares_topic,
                 &paths::ipfs_home(),
             );
         });
@@ -495,7 +513,8 @@ pub fn run() {
             "private protocol pool: rbitcoin takes transactions ONLY from the protocol channel (p2p tx relay refused)"
         );
     }
-    let btc_node = chain::ensure_chain_node(&paths::datadir(), net, private_pool);
+    let btc_node =
+        chain::ensure_chain_node(&paths::datadir(), net, private_pool);
     let _wallet_ok = chain::start_wallet_sidecar(net);
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
@@ -552,6 +571,7 @@ pub fn run() {
         &miner_nodes,
         gaps_toml.as_deref(),
         delay_ms.as_deref(),
+        &topics,
     );
     loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));

@@ -149,7 +149,8 @@ use std::time::{Duration, Instant};
 
 const PROTOCOL: &str = env!("GNOSTR_POOL_PROTOCOL");
 const AGENT_SUFFIX: &str = "agent-chat/v1";
-const TOPIC_CHAT: &str = concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
+const TOPIC_CHAT: &str =
+    concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
 const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 
 #[derive(Clone)]
@@ -169,11 +170,12 @@ struct Args {
 }
 
 fn parse_args() -> Args {
-    let mut name = std::env::var("AGENT_CHAT_NAME").unwrap_or_else(|_| whoami());
+    let mut name =
+        std::env::var("AGENT_CHAT_NAME").unwrap_or_else(|_| whoami());
     let mut connects = Vec::new();
     let mut public = false;
-    let mut repo =
-        std::env::var("AGENT_CHAT_REPO").unwrap_or_else(|_| "./.gnostr/agent-chat".into());
+    let mut repo = std::env::var("AGENT_CHAT_REPO")
+        .unwrap_or_else(|_| "./.gnostr/agent-chat".into());
     let mut say = None;
     let mut linger: u64 = 10;
     let mut cmd = None;
@@ -199,7 +201,9 @@ fn parse_args() -> Args {
             "--public" => public = true,
             "--repo" => repo = it.next().unwrap_or(repo),
             "--say" => say = it.next(),
-            "--linger" => linger = it.next().and_then(|s| s.parse().ok()).unwrap_or(10),
+            "--linger" => {
+                linger = it.next().and_then(|s| s.parse().ok()).unwrap_or(10)
+            }
             "--cmd" => cmd = it.next(),
             "--json" => json = true,
             "-h" | "--help" => {
@@ -232,7 +236,16 @@ INTERACTIVE COMMANDS:
             }
         }
     }
-    Args { name, connects, public, repo, say, linger, cmd, json }
+    Args {
+        name,
+        connects,
+        public,
+        repo,
+        say,
+        linger,
+        cmd,
+        json,
+    }
 }
 
 fn whoami() -> String {
@@ -256,13 +269,21 @@ struct PoolSeen {
 }
 
 fn short_peer(peer: &str) -> &str {
-    if peer.len() > 8 { &peer[..8] } else { peer }
+    if peer.len() > 8 {
+        &peer[..8]
+    } else {
+        peer
+    }
 }
 
 /// Set `value` at the dotted-key path inside a JSON config object, creating
 /// intermediate objects as needed. Mirrors the patch helper in
 /// src/ipfs_node.rs — keep the two in sync.
-fn set_cfg(cfg: &mut serde_json::Value, path: &[&str], value: serde_json::Value) {
+fn set_cfg(
+    cfg: &mut serde_json::Value,
+    path: &[&str],
+    value: serde_json::Value,
+) {
     let mut node = cfg;
     for key in &path[..path.len() - 1] {
         if !node.get(key).is_some_and(|v| v.is_object()) {
@@ -306,8 +327,16 @@ fn init_repo(path: &str, public: bool) -> Result<(), String> {
     // message): the relay host constructor fails at startup. Verified stable
     // on the current vendored kubo (75s soak, relay+holepunch+AutoTLS).
     set_cfg(&mut cfg, &["Swarm", "EnableHolePunching"], true.into());
-    set_cfg(&mut cfg, &["Swarm", "RelayClient"], serde_json::json!({ "Enabled": true }));
-    set_cfg(&mut cfg, &["Swarm", "RelayService"], serde_json::json!({ "Enabled": false }));
+    set_cfg(
+        &mut cfg,
+        &["Swarm", "RelayClient"],
+        serde_json::json!({ "Enabled": true }),
+    );
+    set_cfg(
+        &mut cfg,
+        &["Swarm", "RelayService"],
+        serde_json::json!({ "Enabled": false }),
+    );
     set_cfg(
         &mut cfg,
         &["Swarm", "Transports", "Network", "Relay"],
@@ -376,7 +405,8 @@ fn main() {
             if attempt == 4 {
                 eprintln!(
                     "warning: connect {addr} failed: {}",
-                    gnostr_pool_ffi::last_error().unwrap_or_else(|| "unknown".into())
+                    gnostr_pool_ffi::last_error()
+                        .unwrap_or_else(|| "unknown".into())
                 );
             }
             std::thread::sleep(Duration::from_secs(3));
@@ -396,12 +426,17 @@ fn main() {
     }
 
     // Subscriptions: one thread each — PubSubSubscription::next blocks.
-    let chat_sub = node.pubsub_subscribe(TOPIC_CHAT).expect("subscribe chat topic");
-    let ctl_sub = node.pubsub_subscribe(TOPIC_CONTROL).expect("subscribe pool control topic");
+    let chat_sub = node
+        .pubsub_subscribe(TOPIC_CHAT)
+        .expect("subscribe chat topic");
+    let ctl_sub = node
+        .pubsub_subscribe(TOPIC_CONTROL)
+        .expect("subscribe pool control topic");
 
     let my_peer = peer.clone();
     let display = Arc::new(Mutex::new(args.name.clone()));
-    let pools: Arc<Mutex<HashMap<String, PoolSeen>>> = Arc::new(Mutex::new(HashMap::new()));
+    let pools: Arc<Mutex<HashMap<String, PoolSeen>>> =
+        Arc::new(Mutex::new(HashMap::new()));
     let json_mode = args.json;
 
     // --- incoming chat -----------------------------------------------------
@@ -412,13 +447,16 @@ fn main() {
                     continue; // own echo
                 }
                 let text = String::from_utf8_lossy(&m.data);
-                let (name, body) = match serde_json::from_str::<serde_json::Value>(&text) {
-                    Ok(v) => (
-                        v["name"].as_str().unwrap_or("?").to_string(),
-                        v["text"].as_str().unwrap_or(&text).to_string(),
-                    ),
-                    Err(_) => (short_peer(&m.from).to_string(), text.to_string()),
-                };
+                let (name, body) =
+                    match serde_json::from_str::<serde_json::Value>(&text) {
+                        Ok(v) => (
+                            v["name"].as_str().unwrap_or("?").to_string(),
+                            v["text"].as_str().unwrap_or(&text).to_string(),
+                        ),
+                        Err(_) => {
+                            (short_peer(&m.from).to_string(), text.to_string())
+                        }
+                    };
                 if json_mode {
                     println!(
                         "{}",
@@ -447,7 +485,9 @@ fn main() {
         std::thread::spawn(move || loop {
             match ctl_sub.next(Duration::from_secs(1)) {
                 Ok(Some(m)) => {
-                    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&m.data) else {
+                    let Ok(v) =
+                        serde_json::from_slice::<serde_json::Value>(&m.data)
+                    else {
                         continue;
                     };
                     if v["type"].as_str() != Some("health") {
@@ -458,7 +498,10 @@ fn main() {
                         let mut p = pools.lock().unwrap();
                         p.insert(
                             ident.clone(),
-                            PoolSeen { peer: m.from.clone(), last: Instant::now() },
+                            PoolSeen {
+                                peer: m.from.clone(),
+                                last: Instant::now(),
+                            },
                         );
                         p.len() == 1
                     };
@@ -491,7 +534,9 @@ fn main() {
                 .unwrap_or(0),
             "text": text,
         });
-        if let Err(e) = node.pubsub_publish(TOPIC_CHAT, env.to_string().as_bytes()) {
+        if let Err(e) =
+            node.pubsub_publish(TOPIC_CHAT, env.to_string().as_bytes())
+        {
             eprintln!("publish failed: {e}");
         }
     };
@@ -537,7 +582,10 @@ fn main() {
                     if ps.is_empty() {
                         println!("no pool heartbeats seen yet");
                     } else {
-                        println!("{:<28} {:<16} {:>8}", "pool", "peer", "last beat");
+                        println!(
+                            "{:<28} {:<16} {:>8}",
+                            "pool", "peer", "last beat"
+                        );
                         for p in ps {
                             println!(
                                 "{:<28} {:<16} {:>7.1}s",
@@ -555,7 +603,8 @@ fn main() {
                 } else {
                     let v = cmd_peers_json();
                     println!("self: {}", v["self"]);
-                    for p in v["swarm"].as_array().cloned().unwrap_or_default() {
+                    for p in v["swarm"].as_array().cloned().unwrap_or_default()
+                    {
                         println!("  {p}");
                     }
                     println!("chat mesh: {}", v["chat_mesh"]);
@@ -601,7 +650,11 @@ fn main() {
                         }
                         match node.pubsub_peers(TOPIC_CHAT) {
                             Ok(ps) => {
-                                println!("chat mesh ({}): {}", ps.len(), ps.join(", "))
+                                println!(
+                                    "chat mesh ({}): {}",
+                                    ps.len(),
+                                    ps.join(", ")
+                                )
                             }
                             Err(e) => eprintln!("chat mesh: {e}"),
                         }
@@ -612,16 +665,22 @@ fn main() {
                         println!("{}", cmd_pools_json());
                     } else {
                         let v = cmd_pools_json();
-                        let ps = v["pools"].as_array().cloned().unwrap_or_default();
+                        let ps =
+                            v["pools"].as_array().cloned().unwrap_or_default();
                         if ps.is_empty() {
                             println!("no pool heartbeats seen yet");
                         } else {
-                            println!("{:<28} {:<16} {:>8}", "pool", "peer", "last beat");
+                            println!(
+                                "{:<28} {:<16} {:>8}",
+                                "pool", "peer", "last beat"
+                            );
                             for p in ps {
                                 println!(
                                     "{:<28} {:<16} {:>7.1}s",
                                     p["pool"].as_str().unwrap_or("?"),
-                                    short_peer(p["peer"].as_str().unwrap_or("?")),
+                                    short_peer(
+                                        p["peer"].as_str().unwrap_or("?")
+                                    ),
                                     p["last_beat_s"].as_f64().unwrap_or(0.0)
                                 );
                             }

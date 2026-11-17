@@ -104,7 +104,6 @@ pub struct Args {
     #[arg(long, help_heading = "Gui")]
     pub gui: bool,
 
-
     /// Serve the pool dashboard on http://127.0.0.1:8199 (off by default).
     ///
     /// Runs are headless, terminal logging only. GNOSTR_POOL_DASHBOARD=0 forces
@@ -137,7 +136,6 @@ pub struct Args {
     /// build for the wallet sidecar.
     #[arg(long, help_heading = "Chain", default_value = "regtest")]
     pub chain: String,
-
 
     /// Mesh node only, do not mine.
     #[arg(long, help_heading = "Lifecycle")]

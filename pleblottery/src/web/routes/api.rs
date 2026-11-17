@@ -71,7 +71,9 @@ pub async fn serve_config_htmx() -> Html<String> {
     }
 }
 
-pub async fn get_latest_template(State(shared_state): State<SharedStateHandle>) -> Html<String> {
+pub async fn get_latest_template(
+    State(shared_state): State<SharedStateHandle>,
+) -> Html<String> {
     let state = shared_state.read().await;
     if let Some(template) = &state.latest_template {
         let rows = format!(
@@ -97,15 +99,18 @@ pub async fn get_latest_template(State(shared_state): State<SharedStateHandle>) 
     }
 }
 
-pub async fn get_latest_prev_hash(State(shared_state): State<SharedStateHandle>) -> Html<String> {
+pub async fn get_latest_prev_hash(
+    State(shared_state): State<SharedStateHandle>,
+) -> Html<String> {
     let state = shared_state.read().await;
     let mut rows = String::new();
 
     if let Some(template) = &state.latest_template {
-        let current_height = match bip34_block_height(&template.coinbase_prefix.to_vec()) {
-            Ok(height) => height.checked_sub(1).unwrap_or(0), // Subtract 1 to get the **current** height
-            Err(_) => 0,
-        };
+        let current_height =
+            match bip34_block_height(&template.coinbase_prefix.to_vec()) {
+                Ok(height) => height.checked_sub(1).unwrap_or(0), // Subtract 1 to get the **current** height
+                Err(_) => 0,
+            };
         rows.push_str(&format!(
             r#"
             <tr>
@@ -166,7 +171,9 @@ pub async fn get_latest_prev_hash(State(shared_state): State<SharedStateHandle>)
     Html(rows)
 }
 
-pub async fn get_mining_stats(State(shared_state): State<SharedStateHandle>) -> Html<String> {
+pub async fn get_mining_stats(
+    State(shared_state): State<SharedStateHandle>,
+) -> Html<String> {
     let state = shared_state.read().await;
     let mut rows = String::new();
 
@@ -217,7 +224,9 @@ pub async fn get_mining_stats(State(shared_state): State<SharedStateHandle>) -> 
     Html(rows)
 }
 
-pub async fn get_clients_stats(State(shared_state): State<SharedStateHandle>) -> Html<String> {
+pub async fn get_clients_stats(
+    State(shared_state): State<SharedStateHandle>,
+) -> Html<String> {
     let state = shared_state.read().await;
     let mut rows = String::new();
 

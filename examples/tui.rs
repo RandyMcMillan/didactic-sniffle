@@ -15,7 +15,10 @@ use std::io::stdout;
 use std::time::{Duration, Instant};
 
 fn main() -> std::io::Result<()> {
-    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "-V" || a == "--version")
+    {
         println!(
             "{} {} ({})",
             env!("CARGO_PKG_NAME"),

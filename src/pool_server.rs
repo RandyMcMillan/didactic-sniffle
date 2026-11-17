@@ -36,11 +36,15 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
         let split = std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home))
             .is_ok()
             .then(|| {
-                std::fs::read_to_string(chain::coinbase_outputs_path(&ipfs_home))
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                    .and_then(|v| v["total_hashrate"].as_f64())
-                    .map(crate::util::human_hashrate)
+                std::fs::read_to_string(chain::coinbase_outputs_path(
+                    &ipfs_home,
+                ))
+                .ok()
+                .and_then(|t| {
+                    serde_json::from_str::<serde_json::Value>(&t).ok()
+                })
+                .and_then(|v| v["total_hashrate"].as_f64())
+                .map(crate::util::human_hashrate)
             })
             .flatten();
         // The network the chain node follows, for scale: our verified
@@ -77,6 +81,7 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
 pub fn start_pool_server(
     payout_addr: Option<&str>,
     first_pool_api: Option<u16>,
+    shares_topic: &str,
     ipfs_home: &Path,
     debug_quorum: bool,
 ) -> Result<Child, String> {
@@ -85,13 +90,19 @@ pub fn start_pool_server(
     if let Some(api) = first_pool_api {
         envs.push(("PLEBLOTTERY_IPFS_API".into(), format!("127.0.0.1:{api}")));
     }
+    // The share DAG collects share announcements from the pool node's pubsub;
+    // the coordinator passes its (possibly chain-scoped) shares topic so the
+    // collector follows the mesh this server belongs to.
+    envs.push(("PLEBLOTTERY_SHARES_TOPIC".into(), shares_topic.into()));
     // Consensus-split coinbase: start_reward_split rewrites this file from
     // the pools' verified hashrate-scores; the pool server re-reads it on
     // every template, so the split follows new attestations without a
     // restart. A missing file means the single configured payout address.
     envs.push((
         "PLEBLOTTERY_COINBASE_OUTPUTS".into(),
-        chain::coinbase_outputs_path(ipfs_home).to_string_lossy().into_owned(),
+        chain::coinbase_outputs_path(ipfs_home)
+            .to_string_lossy()
+            .into_owned(),
     ));
     if debug_quorum {
         // Debug quorum: the pool picks the split up on the next template
@@ -151,8 +162,9 @@ pub fn start_pool_server(
     let mut cmd = Command::new(&bin);
     cmd.current_dir(root().join("pleblottery"))
         .stdout(
-            logf.try_clone()
-                .map_err(|e| format!("could not duplicate log file handle: {e}"))?,
+            logf.try_clone().map_err(|e| {
+                format!("could not duplicate log file handle: {e}")
+            })?,
         )
         .stderr(logf);
     for (k, v) in envs {

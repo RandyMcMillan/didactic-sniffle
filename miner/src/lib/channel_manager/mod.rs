@@ -85,7 +85,9 @@ impl ChannelManager {
         for i in 0..n_standard_channels {
             info!(
                 "Sending OpenStandardMiningChannel with nominal hashrate: {} H/s",
-                format_number_with_underscores(advertised_hashrate_per_channel as u64)
+                format_number_with_underscores(
+                    advertised_hashrate_per_channel as u64
+                )
             );
             let open_standard_mining_channel = OpenStandardMiningChannelOwned {
                 request_id: i as u32,
@@ -98,7 +100,9 @@ impl ChannelManager {
                 max_target: [0xFF_u8; 32].into(), // allow maximum possible target
             };
             let frame = OutboundFrame::from_message(Message::Mining(
-                MiningOwned::OpenStandardMiningChannel(open_standard_mining_channel),
+                MiningOwned::OpenStandardMiningChannel(
+                    open_standard_mining_channel,
+                ),
             ))?;
             self.upstream_sender.send(frame).await?;
         }
@@ -106,7 +110,9 @@ impl ChannelManager {
         for i in 0..n_extended_channels {
             info!(
                 "Sending OpenExtendedMiningChannel with nominal hashrate: {} H/s",
-                format_number_with_underscores(advertised_hashrate_per_channel as u64)
+                format_number_with_underscores(
+                    advertised_hashrate_per_channel as u64
+                )
             );
             let open_extended_mining_channel = OpenExtendedMiningChannelOwned {
                 request_id: i as u32 + n_standard_channels as u32,
@@ -120,7 +126,9 @@ impl ChannelManager {
                 min_extranonce_size: 0, // no extranonce rolling to avoid merkle root calculation overhead
             };
             let frame = OutboundFrame::from_message(Message::Mining(
-                MiningOwned::OpenExtendedMiningChannel(open_extended_mining_channel),
+                MiningOwned::OpenExtendedMiningChannel(
+                    open_extended_mining_channel,
+                ),
             ))?;
             self.upstream_sender.send(frame).await?;
         }

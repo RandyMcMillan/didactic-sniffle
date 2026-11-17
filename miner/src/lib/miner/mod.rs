@@ -140,7 +140,8 @@ pub async fn measure_hashrate(cpu_usage_percent: u64) -> f32 {
             let elapsed_in_window = window_start.elapsed().as_millis() as u64;
             if elapsed_in_window >= work_duration_ms {
                 // Time to sleep for the throttle period
-                tokio::time::sleep(Duration::from_millis(sleep_duration_ms)).await;
+                tokio::time::sleep(Duration::from_millis(sleep_duration_ms))
+                    .await;
                 window_start = std::time::Instant::now(); // Reset window
             }
         }
@@ -167,7 +168,9 @@ pub async fn measure_hashrate(cpu_usage_percent: u64) -> f32 {
                 ntime = match ntime.checked_add(1) {
                     Some(t) => t,
                     None => {
-                        error!("Both nonce and ntime overflowed during hashrate measurement");
+                        error!(
+                            "Both nonce and ntime overflowed during hashrate measurement"
+                        );
                         break;
                     }
                 };

@@ -59,22 +59,31 @@ impl fmt::Display for Sv2CpuMinerError {
             BadConfigDeserialize(e) => write!(f, "bad config: {e}"),
             InvalidConfig(msg) => write!(f, "invalid config: {msg}"),
             NetworkHelpers(e) => write!(f, "network error: {e}"),
-            ChannelErrorSender => write!(f, "channel send failed: connection closed"),
+            ChannelErrorSender => {
+                write!(f, "channel send failed: connection closed")
+            }
             ChannelErrorReceiver(e) => write!(f, "channel receive failed: {e}"),
             Parser(e) => write!(f, "parser error: {e}"),
             UnexpectedMessage(extension_type, message_type) => write!(
                 f,
                 "unexpected message: extension_type {extension_type}, message_type {message_type}"
             ),
-            SetupConnectionFailed => write!(f, "SetupConnection rejected by server"),
+            SetupConnectionFailed => {
+                write!(f, "SetupConnection rejected by server")
+            }
             StandardJobsOnly(message) => write!(
                 f,
                 "mining server sent {message} on a connection that declared REQUIRES_STANDARD_JOBS"
             ),
             SetupConnectionMismatch(reason) => {
-                write!(f, "SetupConnection.Success cannot be honoured: {reason}")
+                write!(
+                    f,
+                    "SetupConnection.Success cannot be honoured: {reason}"
+                )
             }
-            PoisonLock => write!(f, "channel lock poisoned by a panicking task"),
+            PoisonLock => {
+                write!(f, "channel lock poisoned by a panicking task")
+            }
             StandardChannel(e) => write!(f, "standard channel error: {e:?}"),
             ExtendedChannel(e) => write!(f, "extended channel error: {e:?}"),
         }
@@ -136,7 +145,10 @@ impl From<ExtendedChannelError> for Sv2CpuMinerError {
 }
 
 impl HandlerErrorType for Sv2CpuMinerError {
-    fn unexpected_message(extension_type: ExtensionType, message_type: MessageType) -> Self {
+    fn unexpected_message(
+        extension_type: ExtensionType,
+        message_type: MessageType,
+    ) -> Self {
         Self::UnexpectedMessage(extension_type, message_type)
     }
 

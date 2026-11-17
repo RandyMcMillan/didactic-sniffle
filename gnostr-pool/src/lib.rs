@@ -124,7 +124,8 @@ impl PoolConfig {
     /// Topic name for an arbitrary kind string (custom protocol
     /// extensions): `<prefix>/<name>/<version>[/<protocol_string>]`.
     pub fn named_topic(&self, name: &str) -> String {
-        let base = format!("{}/{}/{}", self.topic_prefix, name, self.protocol_version);
+        let base =
+            format!("{}/{}/{}", self.topic_prefix, name, self.protocol_version);
         match &self.protocol_string {
             Some(s) if !s.trim_matches('/').is_empty() => {
                 format!("{}/{}", base, s.trim_matches('/'))
@@ -328,7 +329,8 @@ impl PoolNode {
                 Ok(())
             } else {
                 Err(Error::Ffi(
-                    gnostr_pool_ffi::last_error().unwrap_or_else(|| format!("connect to {addr} failed")),
+                    gnostr_pool_ffi::last_error()
+                        .unwrap_or_else(|| format!("connect to {addr} failed")),
                 ))
             }
         })
@@ -338,38 +340,51 @@ impl PoolNode {
 
     /// Stores a codec-tagged block (default use: DAG-CBOR share/template
     /// entries) and returns its CID.
-    pub async fn dag_put(&self, codec: &str, data: &[u8], pin: bool) -> Result<String> {
+    pub async fn dag_put(
+        &self,
+        codec: &str,
+        data: &[u8],
+        pin: bool,
+    ) -> Result<String> {
         let node = self.node.clone();
         let codec = codec.to_string();
         let data = data.to_vec();
-        tokio::task::spawn_blocking(move || node.dag_put(&codec, &data, pin).map_err(Error::from))
-            .await
-            .map_err(|e| Error::Join(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            node.dag_put(&codec, &data, pin).map_err(Error::from)
+        })
+        .await
+        .map_err(|e| Error::Join(e.to_string()))?
     }
 
     /// Fetches the raw block bytes for a CID (Bitswap fetch if not local).
     pub async fn dag_get(&self, cid: &str) -> Result<Vec<u8>> {
         let node = self.node.clone();
         let cid = cid.to_string();
-        tokio::task::spawn_blocking(move || node.dag_get(&cid).map_err(Error::from))
-            .await
-            .map_err(|e| Error::Join(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            node.dag_get(&cid).map_err(Error::from)
+        })
+        .await
+        .map_err(|e| Error::Join(e.to_string()))?
     }
 
     pub async fn pin_add(&self, cid: &str) -> Result<()> {
         let node = self.node.clone();
         let cid = cid.to_string();
-        tokio::task::spawn_blocking(move || node.pin_add(&cid).map_err(Error::from))
-            .await
-            .map_err(|e| Error::Join(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            node.pin_add(&cid).map_err(Error::from)
+        })
+        .await
+        .map_err(|e| Error::Join(e.to_string()))?
     }
 
     pub async fn pin_rm(&self, cid: &str) -> Result<()> {
         let node = self.node.clone();
         let cid = cid.to_string();
-        tokio::task::spawn_blocking(move || node.pin_rm(&cid).map_err(Error::from))
-            .await
-            .map_err(|e| Error::Join(e.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            node.pin_rm(&cid).map_err(Error::from)
+        })
+        .await
+        .map_err(|e| Error::Join(e.to_string()))?
     }
 
     /// Pinned root CIDs.
@@ -381,7 +396,11 @@ impl PoolNode {
     }
 
     /// Publishes a JSON-serializable pool message on a PubSub topic.
-    pub async fn publish<T: Serialize + Send + 'static>(&self, topic: &str, msg: &T) -> Result<()> {
+    pub async fn publish<T: Serialize + Send + 'static>(
+        &self,
+        topic: &str,
+        msg: &T,
+    ) -> Result<()> {
         let data = serde_json::to_vec(msg)?;
         self.publish_raw(topic, data).await
     }
@@ -400,7 +419,11 @@ impl PoolNode {
     /// Subscribes to a PubSub topic. Messages arrive as JSON-deserialized
     /// values on the returned channel; malformed payloads are skipped (a
     /// malicious peer can send garbage — never fail the pump on it).
-    pub async fn subscribe<T>(&self, topic: &str, buf: usize) -> Result<mpsc::Receiver<T>>
+    pub async fn subscribe<T>(
+        &self,
+        topic: &str,
+        buf: usize,
+    ) -> Result<mpsc::Receiver<T>>
     where
         T: for<'de> Deserialize<'de> + Send + 'static,
     {
@@ -427,9 +450,10 @@ impl PoolNode {
     ) -> Result<mpsc::Receiver<Vec<u8>>> {
         let node = self.node.clone();
         let topic = topic.to_string();
-        let sub = tokio::task::spawn_blocking(move || node.pubsub_subscribe(&topic))
-            .await
-            .map_err(|e| Error::Join(e.to_string()))??;
+        let sub =
+            tokio::task::spawn_blocking(move || node.pubsub_subscribe(&topic))
+                .await
+                .map_err(|e| Error::Join(e.to_string()))??;
 
         let (tx, rx) = mpsc::channel(buf);
         // The FFI poll is blocking; run it on a dedicated OS thread so it
@@ -441,7 +465,7 @@ impl PoolNode {
                         return; // receiver dropped
                     }
                 }
-                Ok(None) => {} // poll timeout, loop again
+                Ok(None) => {}    // poll timeout, loop again
                 Err(_) => return, // subscription closed
             }
         });
@@ -490,7 +514,10 @@ mod tests {
             protocol_string: Some("pool-42".into()),
             ..Default::default()
         };
-        assert_eq!(cfg.topic(TopicKind::Shares), "gnostr-pool/shares/v1/pool-42");
+        assert_eq!(
+            cfg.topic(TopicKind::Shares),
+            "gnostr-pool/shares/v1/pool-42"
+        );
         assert_eq!(cfg.named_topic("nonce1"), "gnostr-pool/nonce1/v1/pool-42");
 
         // Slashes are trimmed; empty string behaves like unset.
@@ -498,7 +525,10 @@ mod tests {
             protocol_string: Some("/pool-42/".into()),
             ..Default::default()
         };
-        assert_eq!(cfg.topic(TopicKind::Control), "gnostr-pool/control/v1/pool-42");
+        assert_eq!(
+            cfg.topic(TopicKind::Control),
+            "gnostr-pool/control/v1/pool-42"
+        );
         let cfg = PoolConfig {
             protocol_string: Some("".into()),
             ..Default::default()
@@ -512,7 +542,10 @@ mod tests {
             protocol_string: Some("custom".into()),
             ..Default::default()
         };
-        assert_eq!(cfg.topic(TopicKind::Shares), "gnostr/pool/shares/1.0.0/custom");
+        assert_eq!(
+            cfg.topic(TopicKind::Shares),
+            "gnostr/pool/shares/1.0.0/custom"
+        );
     }
 
     #[test]

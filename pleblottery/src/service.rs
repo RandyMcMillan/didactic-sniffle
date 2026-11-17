@@ -17,8 +17,10 @@ use tracing::debug;
 #[derive(Clone)]
 pub struct PlebLotteryService {
     server_service: Sv2ServerService<PlebLotteryMiningServerHandler>,
-    client_service:
-        Sv2ClientService<NullSv2MiningClientHandler, PlebLotteryTemplateDistributionClientHandler>,
+    client_service: Sv2ClientService<
+        NullSv2MiningClientHandler,
+        PlebLotteryTemplateDistributionClientHandler,
+    >,
     cancellation_token: CancellationToken,
 }
 
@@ -28,8 +30,10 @@ impl PlebLotteryService {
         template_distribution_client_config: PlebLotteryTemplateDistributionClientConfig,
         shared_state: SharedStateHandle,
     ) -> Result<Self> {
-        let server_config: Sv2ServerServiceConfig = mining_server_config.clone().into();
-        let client_config: Sv2ClientServiceConfig = template_distribution_client_config.into();
+        let server_config: Sv2ServerServiceConfig =
+            mining_server_config.clone().into();
+        let client_config: Sv2ClientServiceConfig =
+            template_distribution_client_config.into();
 
         let cancellation_token = CancellationToken::new();
 
@@ -58,12 +62,13 @@ impl PlebLotteryService {
                     .1,
             );
 
-        let (server_service, sibling_server_io) = Sv2ServerService::new_with_sibling_io(
-            server_config.clone(),
-            mining_server_handler,
-            cancellation_token.clone(),
-        )
-        .map_err(|_| anyhow::anyhow!("Failed to create server service"))?;
+        let (server_service, sibling_server_io) =
+            Sv2ServerService::new_with_sibling_io(
+                server_config.clone(),
+                mining_server_handler,
+                cancellation_token.clone(),
+            )
+            .map_err(|_| anyhow::anyhow!("Failed to create server service"))?;
         let client_service = Sv2ClientService::new_from_sibling_io(
             client_config.clone(),
             NullSv2MiningClientHandler,

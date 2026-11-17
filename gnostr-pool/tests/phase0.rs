@@ -39,7 +39,9 @@ async fn phase0_pubsub_and_dag_roundtrip() {
     let coordinator = PoolNode::start(&temp_repo("coordinator"))
         .await
         .expect("coordinator node");
-    let miner = PoolNode::start(&temp_repo("miner")).await.expect("miner node");
+    let miner = PoolNode::start(&temp_repo("miner"))
+        .await
+        .expect("miner node");
 
     connect(&miner, &coordinator).await;
 
@@ -50,7 +52,8 @@ async fn phase0_pubsub_and_dag_roundtrip() {
         .expect("subscribe");
 
     let announcement = ShareAnnouncement {
-        cid: "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi".into(),
+        cid: "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
+            .into(),
         share_difficulty: 1.5,
         timestamp: 1_761_800_000,
         miner_id: "miner-1".into(),
@@ -79,7 +82,8 @@ async fn phase0_pubsub_and_dag_roundtrip() {
     // DAG-CBOR put on coordinator, fetch by CID from miner (Bitswap).
     // Valid CBOR: {"hello": "world"} — the pinner must be able to walk it.
     let share_cbor = vec![
-        0xa1, 0x65, b'h', b'e', b'l', b'l', b'o', 0x65, b'w', b'o', b'r', b'l', b'd',
+        0xa1, 0x65, b'h', b'e', b'l', b'l', b'o', 0x65, b'w', b'o', b'r', b'l',
+        b'd',
     ];
     let cid = coordinator
         .dag_put("dag-cbor", &share_cbor, true)

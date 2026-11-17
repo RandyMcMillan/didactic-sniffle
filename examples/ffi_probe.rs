@@ -1,5 +1,8 @@
 fn main() {
-    if std::env::args().skip(1).any(|a| a == "-V" || a == "--version") {
+    if std::env::args()
+        .skip(1)
+        .any(|a| a == "-V" || a == "--version")
+    {
         println!(
             "{} {} ({})",
             env!("CARGO_PKG_NAME"),
