@@ -21,7 +21,8 @@ sha2 = "0.10"
 # new external crates are introduced. The toy's DefaultHasher stand-ins
 # (SipHash, non-cryptographic) are gone; these are the real algorithms.
 bitcoin = "0.32"
-secp256k1 = "0.28"
+secp256k1 = { version = "0.28", features = ["rand"] }
+rand = "0.8"
 # pubsub: a persistent, connection-reusing HTTP client. One process
 # instead of one curl exec per published share — exec churn was feeding
 # macOS syspolicyd signature scans hard enough to starve the box.
@@ -30,6 +31,12 @@ reqwest = { version = "0.12", default-features = false, features = [
     "multipart",
     "rustls-tls",
 ] }
+# jobs::sealed: ECDH-sealed per-miner audit payloads (AES-256-GCM + HKDF;
+# secp256k1's ecdh feature is already in the lock). The encrypted audit
+# trail — miners and sub-pools seal their own records to their own
+# pubkeys; only the holder reads them.
+aes-gcm = "0.10"
+hkdf = "0.12"
 
 [dev-dependencies]
 ratatui = "0.30"

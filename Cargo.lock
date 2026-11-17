@@ -2502,13 +2502,16 @@ dependencies = [
 name = "gnostr-pool-ffi"
 version = "0.5.17"
 dependencies = [
+ "aes-gcm",
  "bitcoin",
  "clap",
  "crossterm",
  "ctrlc",
  "gnostr-pool",
+ "hkdf",
  "libc",
  "log",
+ "rand 0.8.8",
  "ratatui",
  "reqwest 0.12.28",
  "secp256k1 0.28.2",
