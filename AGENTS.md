@@ -91,6 +91,14 @@ messages defensively. An empty chain keeps the unscoped legacy form. The
 coordinator passes `--chain`; child processes (dashboard, hashrate sidecar,
 cpu miner, pool server) receive the scoped topics/suffix from it.
 
+Gotcha: the vendored kubo fork overrides `AgentVersion` with its own
+version string (`gnostr-pool/0.43.1`) — the chain-scoped
+`Version.AgentSuffix` is written to every repo config but does NOT appear
+on `/api/v0/id` or libp2p identify. Nothing may parse the agent string
+for the chain (the dashboard reads the chain from the node's own `pubsub
+ls` subscriptions instead); the suffix code stays because it is correct
+for stock kubo and documents intent.
+
 ## Build
 
 Prereqs: Rust (edition 2021), Go (>= 1.21), and for the GUI/testnet5
