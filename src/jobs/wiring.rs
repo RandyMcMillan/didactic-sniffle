@@ -202,14 +202,38 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
 }
 
 /// RPC against the demo wallet nodes: Qt GUI node first (it holds the
-/// miner reward accounts), wallet sidecar fallback. Same chain, same
-/// credentials — the demo's pleb/pleb cookie pair on fixed ports.
+/// miner reward accounts), wallet sidecar fallback. Both run the demo
+/// pleb/pleb pair on fixed ports — explicit Basic auth, NOT the main
+/// node's cookie path (that was the demo's first failure: the headless
+/// run's wallet sidecar rejected cookie auth from chain::rpc).
 fn wallet_rpc(args: &[&str]) -> Option<String> {
     const QT: u16 = 18543;
     const SIDECAR: u16 = 18643;
+    let params = args[1..]
+        .iter()
+        .map(|a| serde_json::to_string(a).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(",");
+    let body = format!(
+        "{{\"id\":\"trail\",\"jsonrpc\":\"1.0\",\"method\":\"{}\",\"params\":[{}]}}",
+        args[0], params,
+    );
     for port in [QT, SIDECAR] {
-        if let Some(out) = crate::chain::rpc(port, None, args) {
-            return Some(out);
+        let out = crate::util::run("curl", &[
+            "--disable",
+            "-sf",
+            "-m",
+            "5",
+            "-X",
+            "POST",
+            "--user",
+            &format!("{}:{}", crate::chain::RPC_USER, crate::chain::RPC_PASSWORD),
+            "--data-binary",
+            &body,
+            &format!("http://127.0.0.1:{port}/"),
+        ]);
+        if out.is_some() {
+            return out;
         }
     }
     None
