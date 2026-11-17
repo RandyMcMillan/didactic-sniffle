@@ -631,11 +631,14 @@ pub fn run() {
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
         chain::start_tx_notes(args.tx_notes, &btc_node.chain);
-    } else if args.tx_spam > 0.0 {
+    } else if args.tx_spam > 0.0 || args.tx_notes > 0.0 {
         eprintln!(
             "note: --tx-spam/--tx-notes are regtest-only; ignored on {}",
             net.as_str()
         );
+    }
+    if net == chain::ChainNet::Signet {
+        chain::start_signet_minter(args.signet_block_time, net);
     }
     if args.gui {
         chain::start_gui(net);

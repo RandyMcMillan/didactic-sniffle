@@ -1013,6 +1013,28 @@ fn note_text(from: &str, to: &str, origin: &str, tick: u64) -> String {
     )
 }
 
+/// Custom signet has no miner of its own: `--signet-block-time` only
+/// sets the consensus spacing, and rbitcoin's RPC miner (enabled for
+/// OP_TRUE signets) must be DRIVEN. Mine one block to the network's
+/// payout address every `secs` seconds so the chain advances on a
+/// schedule — the audit trail's anchors then land per block.
+pub fn start_signet_minter(secs: u16, net: ChainNet) {
+    if secs == 0 || net != ChainNet::Signet {
+        return;
+    }
+    let addr = net.payout_addr().to_string();
+    println!("signet minter: one block every {secs}s to {addr}");
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(u64::from(secs)));
+        match btc(&["generatetoaddress", "1", &addr]) {
+            Some(h) => log::debug!("signet minter: block at height {h}"),
+            None => {
+                eprintln!("signet minter: generatetoaddress failed (chain up?)")
+            }
+        }
+    });
+}
+
 /// Small cyclic sends between Alice/Bob/Charlie, every transaction
 /// labeled on both sides: the receiving address is pre-labeled "from
 /// <name>" in the destination wallet (the GUI then renders the origin
