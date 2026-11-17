@@ -48,6 +48,11 @@ struct Args {
     #[arg(long)]
     hashrate_topic: Option<String>,
 
+    /// Bitcoin network this mesh mines on; tagged on attestations. Empty
+    /// when run standalone (coordinator passes its --chain).
+    #[arg(long, default_value = "")]
+    chain: String,
+
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
     #[arg(long, default_value_t = 18)]
@@ -92,6 +97,7 @@ fn main() {
         hashrate_topic: args
             .hashrate_topic
             .unwrap_or_else(|| hashrate::DEFAULT_HASHRATE_TOPIC.into()),
+        chain: args.chain,
         share_bits: args.share_bits,
         window_secs: args.window_secs,
         lead_secs: args.lead_secs,

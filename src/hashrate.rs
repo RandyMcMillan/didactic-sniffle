@@ -52,6 +52,9 @@ pub struct HashrateConfig {
     pub control_topic: String,
     /// Shares topic (resolved the same way).
     pub hashrate_topic: String,
+    /// Bitcoin network this mesh mines on, tagged on every attestation so
+    /// consumers can drop foreign-chain scores. Empty when unknown.
+    pub chain: String,
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
     pub share_bits: u32,
@@ -421,6 +424,8 @@ pub fn run_verifier(args: &HashrateConfig) {
     let (mut hr_sub, mut hr_rx) =
         spawn_subscription(args.api, args.hashrate_topic.as_str());
     let mut windows: HashMap<(String, u64), WindowState> = HashMap::new();
+    // Chain tagged on every attestation payload.
+    let chain = args.chain.as_str();
     // Latest attested score per miner name; rewritten to the `<name>.scores`
     // sidecar file so the coordinator can aggregate the pools' verified
     // rates into the reward split.
@@ -566,6 +571,7 @@ pub fn run_verifier(args: &HashrateConfig) {
             };
             let attestation = format!(
                 "{{\"type\":\"hashrate-score\",\"pool\":\"{}\",\
+                 \"chain\":\"{chain}\",\
                  \"miner\":\"{miner}\",\"miner_name\":\"{}\",\
                  \"window\":{:.6},\"shares\":{},\
                  \"avg_bits\":{avg:.2},\"hashrate\":{score:.1}}}",

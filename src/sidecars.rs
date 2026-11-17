@@ -172,8 +172,10 @@ pub fn start_mempool_feed(
     node: Arc<Node>,
     btc: fn(&[&str]) -> Option<String>,
     topics: &crate::topics::MeshTopics,
+    chain: &str,
 ) {
     let mempool_topic = topics.mempool.clone();
+    let chain = chain.to_string();
     println!("mempool feed: publishing {mempool_topic} every 2s");
     std::thread::spawn(move || loop {
         let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
@@ -216,6 +218,7 @@ pub fn start_mempool_feed(
             .as_secs();
         let payload = serde_json::json!({
             "type": "mempool",
+            "chain": chain,
             "height": height,
             "size": info["size"].as_u64().unwrap_or(0),
             "bytes": info["bytes"].as_u64().unwrap_or(0),
@@ -239,8 +242,10 @@ pub fn start_template_feed(
     node: Arc<Node>,
     btc: fn(&[&str]) -> Option<String>,
     topics: &crate::topics::MeshTopics,
+    chain: &str,
 ) {
     let templates_topic = topics.templates.clone();
+    let chain = chain.to_string();
     println!("template feed: publishing {templates_topic} every 2s");
     std::thread::spawn(move || loop {
         let tpl: Option<serde_json::Value> =
@@ -256,6 +261,7 @@ pub fn start_template_feed(
             .as_secs();
         let payload = serde_json::json!({
             "type": "template",
+            "chain": chain,
             "height": tpl["height"].as_u64().unwrap_or(0),
             "prev_hash": tpl["previousblockhash"].as_str().unwrap_or(""),
             "bits": tpl["bits"].as_str().unwrap_or(""),
@@ -373,6 +379,7 @@ pub fn start_hashrate(
     home: &Path,
     debug_quorum: bool,
     topics: &crate::topics::MeshTopics,
+    chain: &str,
 ) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
@@ -408,6 +415,8 @@ pub fn start_hashrate(
             &topics.control,
             "--hashrate-topic",
             &topics.hashrate,
+            "--chain",
+            chain,
         ])
         // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
         // chain::start_gui): cap grinding workers — one-per-core per miner

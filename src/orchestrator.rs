@@ -102,6 +102,7 @@ pub fn connect_only(
         &paths::ipfs_home(),
         paths::debug_quorum(),
         topics,
+        btc_node.chain.as_str(),
     );
     sidecars::heartbeat(
         node.name.clone(),
@@ -119,8 +120,18 @@ pub fn connect_only(
             topics,
         );
     }
-    sidecars::start_mempool_feed(node.handle.clone(), btc, topics);
-    sidecars::start_template_feed(node.handle.clone(), btc, topics);
+    sidecars::start_mempool_feed(
+        node.handle.clone(),
+        btc,
+        topics,
+        btc_node.chain.as_str(),
+    );
+    sidecars::start_template_feed(
+        node.handle.clone(),
+        btc,
+        topics,
+        btc_node.chain.as_str(),
+    );
     sidecars::start_tx_bridge(node.api, topics);
 
     println!("{ident} up: peer {}", node.peer);
@@ -286,6 +297,7 @@ pub fn cluster_mesh(
             &paths::ipfs_home(),
             paths::debug_quorum(),
             topics,
+            btc_node.chain.as_str(),
         );
         sidecars::heartbeat(
             n.name.clone(),
@@ -308,8 +320,18 @@ pub fn cluster_mesh(
         paths::debug_quorum(),
         args.net(),
     );
-    sidecars::start_mempool_feed(nodes[0].handle.clone(), btc, topics);
-    sidecars::start_template_feed(nodes[0].handle.clone(), btc, topics);
+    sidecars::start_mempool_feed(
+        nodes[0].handle.clone(),
+        btc,
+        topics,
+        btc_node.chain.as_str(),
+    );
+    sidecars::start_template_feed(
+        nodes[0].handle.clone(),
+        btc,
+        topics,
+        btc_node.chain.as_str(),
+    );
     sidecars::start_tx_bridge(nodes[0].api, topics);
 
     println!("IPFS pool cluster up ({} nodes):", all.len());
