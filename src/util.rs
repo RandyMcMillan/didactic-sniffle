@@ -15,6 +15,25 @@ pub fn run(cmd: &str, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Like [`run`], but the failure carries the exit status and stderr —
+/// the difference between "connection refused", "HTTP 500: wallet is
+/// rescanning", and "timed out" is the whole diagnosis, and `run`'s
+/// bare None made the demo loop guess.
+pub fn run_diagnosed(cmd: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(cmd)
+        .args(args)
+        .output()
+        .map_err(|e| format!("spawn {cmd}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{cmd} exited {}: {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 /// Print one `<name>: <version>` line for a sidecar binary we are about to
 /// spawn, so every run's log (and the dashboard of what a smoke actually
 /// exercised) records exactly which build of each sidecar took part. The

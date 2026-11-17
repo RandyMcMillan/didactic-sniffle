@@ -268,7 +268,7 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
             Some(w) => format!("/wallet/{w}"),
             None => String::new(),
         };
-        let out = crate::util::run("curl", &[
+        match crate::util::run_diagnosed("curl", &[
             "--disable",
             "-sf",
             "-m",
@@ -286,9 +286,9 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
             "-H",
             "content-type: application/json",
             &format!("http://127.0.0.1:{port}{path}"),
-        ]);
-        if out.is_some() {
-            return out;
+        ]) {
+            Ok(out) => return Some(out),
+            Err(e) => log::trace!("wallet_rpc :{port}{path} {args:?}: {e}"),
         }
     }
     None
