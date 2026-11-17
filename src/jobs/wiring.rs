@@ -222,19 +222,34 @@ struct CollectedRun {
 }
 
 /// Gather one auditable run from the current files; None when the
-/// state is incomplete (no split yet, no scores, no tip).
+/// state is incomplete (no split yet, no scores, no tip). Every skip
+/// is trace-logged — a silent watcher is the hardest thing to debug.
 fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
     let split_text = std::fs::read_to_string(
         crate::chain::coinbase_outputs_path(&cfg.home),
     )
+    .map_err(|e| {
+        log::trace!("trail: no split file yet ({e})");
+        e
+    })
     .ok()?;
-    let split: serde_json::Value = serde_json::from_str(&split_text).ok()?;
-    let accounts = split_accounts(&split)?;
+    let split: serde_json::Value = serde_json::from_str(&split_text)
+        .map_err(|e| {
+            log::trace!("trail: split file unreadable ({e})");
+            e
+        })
+        .ok()?;
+    let accounts = split_accounts(&split).inspect(|_| {
+        log::trace!("trail: split file has no usable outputs");
+    })?;
 
-    let (scores_material, window) = canonical_scores(&cfg.home)?;
-    let tip = crate::chain::btc(&["getbestblockhash"])?;
+    let (scores_material, window) = canonical_scores(&cfg.home)
+        .inspect(|_| log::trace!("trail: no pool .scores files yet"))?;
+    let tip = crate::chain::btc(&["getbestblockhash"])
+        .inspect(|_| log::trace!("trail: chain node not answering tip"))?;
     let tip = tip.trim().to_string();
     if tip.len() != 64 {
+        log::trace!("trail: tip answer malformed ({tip})");
         return None;
     }
 

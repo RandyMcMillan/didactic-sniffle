@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # audit-trail.sh — SEE the jobs pipeline working locally on regtest:
 # boots a headless mesh with GNOSTR_ANCHOR_SUBMIT=1, waits for the
 # verified split, and prints the live artifacts — the payout-audit
@@ -25,7 +25,7 @@ rm -f "$JSONL"
 
 echo "== boot: --clean --miners 2 --debug-quorum, GNOSTR_ANCHOR_SUBMIT=1 =="
 GNOSTR_ANCHOR_SUBMIT=1 "$BIN" --clean --miners 2 --debug-quorum \
-  >audit-run.log 2>&1 &
+  --logging trace >audit-run.log 2>&1 &
 RUN=$!
 trap 'kill "$RUN" 2>/dev/null || true; wait "$RUN" 2>/dev/null || true' EXIT
 
