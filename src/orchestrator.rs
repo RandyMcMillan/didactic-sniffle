@@ -561,8 +561,12 @@ pub fn run() {
         // The bare URL on a line by itself — copy-paste friendly.
         println!("http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
     }
-    let btc_node =
-        chain::ensure_chain_node(&paths::datadir(), net, private_pool);
+    let btc_node = chain::ensure_chain_node(
+        &paths::datadir(),
+        net,
+        private_pool,
+        args.signet_block_time,
+    );
     let _wallet_ok = chain::start_wallet_sidecar(net);
     if net.bootstrap() {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);

@@ -130,12 +130,22 @@ pub struct Args {
 
     /// Chain to boot the cluster on.
     ///
-    /// "regtest" (default) or "testnet5" — the BIP95 draft whose rules
-    /// rbitcoin validates. Testnet5 ships no seeds: peer with
+    /// "regtest" (default), "testnet5" — the BIP95 draft whose rules
+    /// rbitcoin validates — or "signet": a custom signet with an OP_TRUE
+    /// challenge (51 hex), real consensus rules, blocks minted on a timer
+    /// with --signet-block-time. Testnet5 ships no seeds: peer with
     /// GNOSTR_T5_ADDNODE, and point BITCOIND_BIN at a testnet5-capable
     /// build for the wallet sidecar.
     #[arg(long, help_heading = "Chain", default_value = "regtest")]
     pub chain: String,
+
+    /// Custom signet: mint a signed block every SECS (0 = off).
+    ///
+    /// rbitcoin produces the block itself against the OP_TRUE challenge,
+    /// so the chain advances without a miner — the payout loop runs on a
+    /// schedule. Signet only; ignored on other chains.
+    #[arg(long, help_heading = "Chain", default_value_t = 0)]
+    pub signet_block_time: u16,
 
     /// Mesh node only, do not mine.
     #[arg(long, help_heading = "Lifecycle")]
@@ -163,8 +173,8 @@ pub struct Args {
 
     /// Bitcoin node datadir (created if missing).
     ///
-    /// Defaults to ./data/<chain> (./data/regtest, ./data/testnet5)
-    /// so networks never share a store.
+    /// Defaults to ./data/<chain> (./data/regtest, ./data/testnet5,
+    /// ./data/signet) so networks never share a store.
     #[arg(long, help_heading = "Chain", default_value = "./data")]
     pub datadir: PathBuf,
 
@@ -258,7 +268,7 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
     }
     if crate::chain::ChainNet::parse(&args.chain).is_none() {
         eprintln!(
-            "--chain must be 'regtest' or 'testnet5' (got '{}')",
+            "--chain must be 'regtest', 'testnet5' or 'signet' (got '{}')",
             args.chain
         );
         std::process::exit(1);

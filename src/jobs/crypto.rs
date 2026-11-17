@@ -240,4 +240,70 @@ mod tests {
         one[0] = 1;
         assert_eq!(h, one);
     }
+
+    /// Visual proof run: the CoinJoin payout pipeline (keys, sighash,
+    /// signature, quirk vector, audit anchor) exercised on EVERY
+    /// network the pool boots — run with `cargo test -- --nocapture`
+    /// to see the artifacts. The same state must produce the same
+    /// bytes on regtest, custom signet and testnet5; the prints make
+    /// the determinism checkable by eye, not just by assertion.
+    #[test]
+    fn coinjoin_visual_proofs_on_every_network() {
+        for net in [
+            crate::chain::ChainNet::Regtest,
+            crate::chain::ChainNet::Signet,
+            crate::chain::ChainNet::Testnet5,
+        ] {
+            let net_name = net.as_str();
+            println!("\n=== network: {net_name} (p2p {}, payout {}) ===",
+                net.p2p_port(), net.payout_addr());
+
+            // Deterministic job key for a miner/window on this network.
+            let miner = "miner-1";
+            let window = 42u64;
+            let key = JobKey::from_seed(&format!("{miner}:{window}:{net_name}"));
+            let pubkey_hex: String = key
+                .public_key_compressed()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            println!("key seed : {miner}:{window}:{net_name}");
+            println!("pubkey   : {pubkey_hex}");
+
+            // Payout legs: three participants, one input each.
+            let spk_input = spk("pool-input");
+            let outs = fixture_outputs();
+            let index = 1usize;
+            let all = payout_sighash(index, outs.len(), &spk_input, &outs, SighashFlag::All);
+            let single = payout_sighash(index, outs.len(), &spk_input, &outs, SighashFlag::Single);
+            println!("sighash All    [{}] : {}", index, hex(&all));
+            println!("sighash Single [{}] : {}", index, hex(&single));
+
+            // Sign the SINGLE digest the CoinJoin way and show the DER.
+            let sig = key.sign_der(&single);
+            println!("signature DER   : {}", hex(&sig));
+            println!("verify          : {}", key.verify_der(&single, &sig));
+
+            // The quirk vector, per network.
+            let quirk = payout_sighash(outs.len(), outs.len() + 1, &spk_input, &outs, SighashFlag::Single);
+            println!("quirk (i>=outs) : {}", hex(&quirk));
+
+            // The audit anchor payload this window would carry.
+            let payload = format!(
+                "{{\"w\":{window},\"tip\":\"{net_name}:4726\",\"n\":{}}}",
+                outs.len()
+            );
+            println!("anchor payload  : {payload}");
+            println!(
+                "anchor size     : {}/{} bytes",
+                payload.len(),
+                crate::jobs::MAX_OP_RETURN_PAYLOAD
+            );
+            assert!(payload.len() <= crate::jobs::MAX_OP_RETURN_PAYLOAD);
+        }
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
 }

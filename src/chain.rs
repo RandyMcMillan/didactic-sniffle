@@ -51,12 +51,28 @@ pub const REGTEST_PAYOUT_ADDR: &str =
 pub const TESTNET5_PAYOUT_ADDR: &str =
     "tb1qz754rp9kk9vdewx4wm7pstvm0u2rwlgycr8h77";
 
-/// Chain the cluster boots on: the local regtest, or the BIP95 testnet5
-/// draft whose rules rbitcoin now validates end to end.
+/// Pool payout address on custom signet: signet uses the testnet bech32
+/// hrp (`tb1q…`), so the SAME committed BIP39 test-vector receive key as
+/// [`TESTNET5_PAYOUT_ADDR`] spends it — the account xprv
+/// (`HD_ACCOUNT_XPRV`) covers both. Never real funds.
+pub const SIGNET_PAYOUT_ADDR: &str = TESTNET5_PAYOUT_ADDR;
+
+/// Signet challenge for the demo's custom signet: the trivially-true
+/// script `OP_TRUE` (0x51). Anyone's block satisfies it, which is exactly
+/// what a private test signet wants — real consensus validation and
+/// block-production rules, zero ceremony. Hex form for rbitcoin's
+/// `--signet-challenge`.
+pub const SIGNET_CHALLENGE_OP_TRUE: &str = "51";
+
+/// Chain the cluster boots on: the local regtest, the BIP95 testnet5
+/// draft whose rules rbitcoin now validates end to end, or a custom
+/// signet (real consensus rules with an OP_TRUE challenge the pool can
+/// satisfy itself — rbitcoin can even mint blocks on a timer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChainNet {
     Regtest,
     Testnet5,
+    Signet,
 }
 
 impl ChainNet {
@@ -65,6 +81,7 @@ impl ChainNet {
         match self {
             Self::Regtest => "regtest",
             Self::Testnet5 => "testnet5",
+            Self::Signet => "signet",
         }
     }
 
@@ -72,6 +89,7 @@ impl ChainNet {
         match s.to_ascii_lowercase().as_str() {
             "regtest" => Some(Self::Regtest),
             "testnet5" => Some(Self::Testnet5),
+            "signet" => Some(Self::Signet),
             _ => None,
         }
     }
@@ -83,6 +101,7 @@ impl ChainNet {
         match self {
             Self::Regtest => P2P_PORT,
             Self::Testnet5 => 18353,
+            Self::Signet => 38333,
         }
     }
 
@@ -91,14 +110,32 @@ impl ChainNet {
         match self {
             Self::Regtest => REGTEST_PAYOUT_ADDR,
             Self::Testnet5 => TESTNET5_PAYOUT_ADDR,
+            Self::Signet => SIGNET_PAYOUT_ADDR,
         }
     }
 
-    /// Only regtest bootstraps its own chain (the maturity pad below height
-    /// 101). Testnet5 is mined for real or not at all.
+    /// Only regtest bootstraps its own chain (the maturity pad below
+    /// height 101). Testnet5 is mined for real or not at all; custom
+    /// signet mints via `--signet-block-time` when the operator asks.
     pub fn bootstrap(self) -> bool {
         matches!(self, Self::Regtest)
     }
+}
+
+/// Network-dependent rbitcoin-node argv: the chain selector plus, for
+/// custom signet, the challenge and optional auto-mint interval.
+/// Extracted so the signet wiring is unit-testable without a node.
+fn network_argv(net: ChainNet, signet_block_time: u16) -> Vec<String> {
+    let mut v = vec!["--network".into(), net.as_str().into()];
+    if net == ChainNet::Signet {
+        v.push("--signet-challenge".into());
+        v.push(SIGNET_CHALLENGE_OP_TRUE.into());
+        if signet_block_time > 0 {
+            v.push("--signet-block-time".into());
+            v.push(signet_block_time.to_string());
+        }
+    }
+    v
 }
 
 /// BIP39 test-vector HD account key at m/44'/1'/0' — the demo wallet that
@@ -421,6 +458,7 @@ pub fn ensure_chain_node(
     datadir: &Path,
     net: ChainNet,
     private_pool: bool,
+    signet_block_time: u16,
 ) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
@@ -445,9 +483,8 @@ pub fn ensure_chain_node(
         // Network, datadir and listeners explicit on the command line (no
         // conf file) so the node can never boot onto the wrong chain.
         // rbitcoin has no -daemon; it stays our child and dies with us.
-        let mut argv: Vec<String> = vec![
-            "--network".into(),
-            net.as_str().into(),
+        let mut argv: Vec<String> = network_argv(net, signet_block_time);
+        argv.extend([
             "--datadir".into(),
             data.to_string_lossy().into_owned(),
             "--rpc-listen".into(),
@@ -458,7 +495,7 @@ pub fn ensure_chain_node(
             SV2_TP_ADDR.into(),
             "--sv2-tp-authority-sec-file".into(),
             key_path.to_string_lossy().into_owned(),
-        ];
+        ]);
         // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
         // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
         // conf key is `connect` (repeatable outbound dial target).
@@ -1138,7 +1175,9 @@ pub fn ensure_reward_accounts(
         // them, and re-running derives the same addresses again.
         let addr = match net {
             ChainNet::Regtest => call(Some(name), &["getnewaddress"]),
-            ChainNet::Testnet5 => deterministic_reward_address(&call, name, i),
+            ChainNet::Testnet5 | ChainNet::Signet => {
+                deterministic_reward_address(&call, name, i)
+            }
         };
         match addr {
             Some(addr) => {
@@ -1407,26 +1446,73 @@ mod tests {
     fn chain_net_maps_the_supported_networks() {
         assert_eq!(ChainNet::parse("regtest"), Some(ChainNet::Regtest));
         assert_eq!(ChainNet::parse("TESTNET5"), Some(ChainNet::Testnet5));
+        assert_eq!(ChainNet::parse("signet"), Some(ChainNet::Signet));
         assert_eq!(ChainNet::parse("testnet4"), None);
         assert_eq!(ChainNet::parse("mainnet"), None);
         assert_eq!(ChainNet::parse(""), None);
 
         assert_eq!(ChainNet::Regtest.as_str(), "regtest");
         assert_eq!(ChainNet::Testnet5.as_str(), "testnet5");
+        assert_eq!(ChainNet::Signet.as_str(), "signet");
 
         // p2p: rbitcoin's network default; regtest keeps the historical
-        // constant, testnet5 is Core's CTestNet5Params port.
+        // constant, testnet5 is Core's CTestNet5Params port, signet is
+        // Core's CSignetParams port.
         assert_eq!(ChainNet::Regtest.p2p_port(), P2P_PORT);
         assert_eq!(ChainNet::Testnet5.p2p_port(), 18353);
+        assert_eq!(ChainNet::Signet.p2p_port(), 38333);
 
         // Payout: same test-vector key, different hrp. Never lose the coins.
         assert_eq!(ChainNet::Regtest.payout_addr(), REGTEST_PAYOUT_ADDR);
         assert!(ChainNet::Testnet5.payout_addr().starts_with("tb1q"));
+        assert_eq!(ChainNet::Signet.payout_addr(), SIGNET_PAYOUT_ADDR);
+        assert_eq!(ChainNet::Signet.payout_addr(), TESTNET5_PAYOUT_ADDR);
         assert!(REGTEST_PAYOUT_ADDR.starts_with("bcrt1q"));
 
-        // Only regtest bootstraps/kick-mines its own chain.
+        // Only regtest bootstraps/kick-mines its own chain; signet mints
+        // via --signet-block-time instead.
         assert!(ChainNet::Regtest.bootstrap());
         assert!(!ChainNet::Testnet5.bootstrap());
+        assert!(!ChainNet::Signet.bootstrap());
+    }
+
+    /// Custom signet wiring: the OP_TRUE challenge and the optional
+    /// auto-mint interval appear only for signet, in a stable order —
+    /// this argv is what makes a private test signet come up with real
+    /// consensus rules and zero ceremony.
+    #[test]
+    fn signet_network_argv_carries_challenge_and_block_time() {
+        // Signet always carries the OP_TRUE challenge (51 hex).
+        let argv = network_argv(ChainNet::Signet, 0);
+        assert_eq!(
+            argv,
+            vec![
+                "--network",
+                "signet",
+                "--signet-challenge",
+                SIGNET_CHALLENGE_OP_TRUE,
+            ]
+        );
+        assert_eq!(SIGNET_CHALLENGE_OP_TRUE, "51");
+
+        // A mint interval is appended when asked for.
+        let argv = network_argv(ChainNet::Signet, 30);
+        assert_eq!(
+            argv,
+            vec![
+                "--network",
+                "signet",
+                "--signet-challenge",
+                "51",
+                "--signet-block-time",
+                "30",
+            ]
+        );
+
+        // Other chains never carry signet flags.
+        for net in [ChainNet::Regtest, ChainNet::Testnet5] {
+            assert_eq!(network_argv(net, 30), vec!["--network", net.as_str()]);
+        }
     }
 
     /// A pool scores file: miner ident -> {hashrate, ts}.
