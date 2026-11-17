@@ -29,7 +29,7 @@ and a Core `bitcoind` wallet sidecar.
 ## Repository layout
 
 - `Cargo.toml` — workspace root; the root crate `gnostr-pool-ffi`
-  (currently v0.5.15) is the Kubo FFI binding plus the orchestrator
+  (currently v0.5.16) is the Kubo FFI binding plus the orchestrator
   library. Members: `.`, `gnostr-pool/` (async tokio bridge between Sv2
   and kubo-ffi, re-exports `stratum-core` as `sv2`), `miner/` (the
   `cpu_miner_sv2` CPU miner), `pleblottery/` (SV2 pool server, binary
@@ -79,6 +79,17 @@ code; change the Cargo metadata. The runtime default topics come from the
 `GNOSTR_POOL_*` env vars; `--protocol <STRING>` on the coordinator derives
 a private, segregated namespace from the SHA-256 of the string (the string
 itself never appears on the wire).
+
+Both namespaces are **chain-scoped at runtime**: every topic, the protocol
+id, and the agent suffix carry the bitcoin network
+(`gnostr-pool/shares/v1/regtest`, `gnostr/pool/v1/regtest`), derived by
+`topics::MeshTopics::derive(custom, chain)` and `ipfs_node::agent_suffix`.
+A regtest mesh and a testnet5 mesh on one LAN join disjoint gossipsub
+topic sets and cannot exchange data; data feeds and attestations also tag
+their payloads (`"chain":"regtest"`) so consumers drop foreign-chain
+messages defensively. An empty chain keeps the unscoped legacy form. The
+coordinator passes `--chain`; child processes (dashboard, hashrate sidecar,
+cpu miner, pool server) receive the scoped topics/suffix from it.
 
 ## Build
 
@@ -183,7 +194,7 @@ SIGINT child reaping verified (no stray processes afterwards —
   process-priority policy with tx labeling made both harder to review and
   revert.)
 - Version bumps are their own commit, and `Cargo.lock` always rides the
-  version bump. Tag format is `v<version>` (current: v0.5.15).
+  version bump. Tag format is `v<version>` (current: v0.5.16).
 - Push only when asked. Check `git status` / `git log` before committing —
   the owner works in the same tree in parallel. Never force-push; never
   touch `.github/` (the workflows there are vendored from the upstream
@@ -224,17 +235,19 @@ SIGINT child reaping verified (no stray processes afterwards —
 machine or others) to talk to each other and to monitor pool meshes, with
 no server: GossipSub pubsub over in-process Kubo FFI nodes.
 
-- Run it: `cargo run --example agent-chat -- --name <who>`. Two instances
-  on one machine find each other via mDNS; across machines dial the
-  startup-printed `listening <MULTIADDR>/p2p/<PEER_ID>` line verbatim (the
-  `/p2p/` suffix is required). `--public` joins the public IPFS DHT with
-  hole punching + relay client enabled.
+- Run it: `cargo run --example agent-chat -- --name <who> [--chain regtest]`.
+  Two instances on one machine find each other via mDNS; across machines
+  dial the startup-printed `listening <MULTIADDR>/p2p/<PEER_ID>` line
+  verbatim (the `/p2p/` suffix is required). `--public` joins the public
+  IPFS DHT with hole punching + relay client enabled. `--chain` selects
+  the chain-scoped control topic (default regtest; use testnet5 to
+  monitor a testnet5 mesh).
 - Scripting: `--say "text" --linger 15` publishes once and exits;
   `--cmd pools|peers|whoami --json` prints one machine-readable result.
   stdout is parse-safe in `--json` mode (diagnostics go to stderr).
 - `/pools` lists every pool/coordinator/dashboard seen via control-topic
-  heartbeats — the same mesh graph the dashboard draws, reachable from a
-  script.
+  heartbeats, each with the chain it mines on — the same mesh graph the
+  dashboard draws, reachable from a script.
 - IMPORTANT when driving it from automation: the process exits when stdin
   hits EOF. Background it with stdin held open
   (`sleep N | agent-chat ... &`) or it dies silently after startup.
