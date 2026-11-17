@@ -15,13 +15,15 @@
 //!     {"v":1,"name":"miner-ops-1","peer":"12D3KooW…","ts":1762560000,"text":"hello"}
 //!     ```
 //!
-//!   * the pool control topic (`GNOSTR_POOL_TOPIC_CONTROL`) — every pool
-//!     node, coordinator and dashboard publishes a
-//!     `{"type":"health","pool":"pool-1@abcd…","peer":"12D3…","ts":…}` heartbeat
-//!     every 5 s. agent-chat subscribes to it, so `/pools` shows the live
-//!     mesh graph — pools on this machine AND on other LAN machines — with
-//!     seconds-since-last-beat ages. This is the same graph the dashboard
-//!     draws; use it to monitor remote pools from a shell or a script.
+//!   * the pool control topic (chain-scoped: `gnostr-pool/control/v1/
+//!     <chain>`, `--chain` selects the network, default regtest) — every
+//!     pool node, coordinator and dashboard publishes a
+//!     `{"type":"health","pool":"pool-1@abcd…","peer":"12D3…","chain":"regtest","ts":…}`
+//!     heartbeat every 5 s. agent-chat subscribes to it, so `/pools` shows
+//!     the live mesh graph — pools on this machine AND on other LAN
+//!     machines — with each pool's chain and seconds-since-last-beat age.
+//!     This is the same graph the dashboard draws; use it to monitor
+//!     remote pools from a shell or a script.
 //!
 //! # Running it
 //!
@@ -151,7 +153,6 @@ const PROTOCOL: &str = env!("GNOSTR_POOL_PROTOCOL");
 const AGENT_SUFFIX: &str = "agent-chat/v1";
 const TOPIC_CHAT: &str =
     concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
-const TOPIC_CONTROL: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 
 #[derive(Clone)]
 struct Args {
@@ -159,6 +160,9 @@ struct Args {
     connects: Vec<String>,
     public: bool,
     repo: String,
+    /// Bitcoin network whose control topic we join (coordinator heartbeats
+    /// are chain-scoped: gnostr-pool/control/v1/<chain>).
+    chain: String,
     /// Publish this text instead of opening the prompt, then exit.
     say: Option<String>,
     /// Seconds to stay joined in --say/--cmd mode so the mesh can graft.
@@ -176,6 +180,8 @@ fn parse_args() -> Args {
     let mut public = false;
     let mut repo = std::env::var("AGENT_CHAT_REPO")
         .unwrap_or_else(|_| "./.gnostr/agent-chat".into());
+    let mut chain = std::env::var("AGENT_CHAT_CHAIN")
+        .unwrap_or_else(|_| "regtest".into());
     let mut say = None;
     let mut linger: u64 = 10;
     let mut cmd = None;
@@ -200,6 +206,7 @@ fn parse_args() -> Args {
             }
             "--public" => public = true,
             "--repo" => repo = it.next().unwrap_or(repo),
+            "--chain" => chain = it.next().unwrap_or(chain),
             "--say" => say = it.next(),
             "--linger" => {
                 linger = it.next().and_then(|s| s.parse().ok()).unwrap_or(10)
@@ -212,13 +219,16 @@ fn parse_args() -> Args {
 
 USAGE:
   agent-chat [--name NAME] [--connect MULTIADDR]... [--public] [--repo DIR]
-             [--say TEXT [--linger SECS]] [--cmd COMMAND] [--json]
+             [--chain CHAIN] [--say TEXT [--linger SECS]] [--cmd COMMAND]
+             [--json]
 
 OPTIONS:
   --name NAME       display name in chat (default $USER@hostname)
   --connect ADDR    dial a peer; ADDR must end in /p2p/<PEER_ID>; repeatable
   --public          join the public IPFS DHT (default bootstrap peers)
   --repo DIR        kubo repo dir (default ./.gnostr/agent-chat, persistent)
+  --chain CHAIN     bitcoin network to monitor (default regtest; the pool
+                    control topic is chain-scoped, control/v1/<CHAIN>)
   --say TEXT        publish TEXT, linger, exit (scripting mode)
   --linger SECS     how long --say/--cmd stay joined (default 10)
   --cmd COMMAND     run one slash command non-interactively (whoami/peers/pools)
@@ -241,6 +251,7 @@ INTERACTIVE COMMANDS:
         connects,
         public,
         repo,
+        chain,
         say,
         linger,
         cmd,
@@ -265,6 +276,8 @@ fn whoami() -> String {
 /// A pool / coordinator / dashboard seen via its control-topic heartbeat.
 struct PoolSeen {
     peer: String,
+    /// Bitcoin network the pool mines on (heartbeat "chain" field).
+    chain: String,
     last: Instant,
 }
 
@@ -374,9 +387,14 @@ fn init_repo(path: &str, public: bool) -> Result<(), String> {
 
 fn main() {
     let args = parse_args();
+    // Pool control heartbeats are chain-scoped (gnostr-pool/control/v1/
+    // <chain>); join the chain this agent monitors.
+    let control_topic =
+        gnostr_pool_ffi::topics::MeshTopics::derive(None, args.chain.trim())
+            .control;
     eprintln!(
-        "agent-chat {PROTOCOL} — name '{}', repo '{}'",
-        args.name, args.repo
+        "agent-chat {PROTOCOL} — name '{}', repo '{}', chain '{}' ({control_topic})",
+        args.name, args.repo, args.chain
     );
 
     if let Err(e) = init_repo(&args.repo, args.public) {
@@ -430,7 +448,7 @@ fn main() {
         .pubsub_subscribe(TOPIC_CHAT)
         .expect("subscribe chat topic");
     let ctl_sub = node
-        .pubsub_subscribe(TOPIC_CONTROL)
+        .pubsub_subscribe(control_topic.as_str())
         .expect("subscribe pool control topic");
 
     let my_peer = peer.clone();
@@ -494,12 +512,15 @@ fn main() {
                         continue;
                     }
                     let ident = v["pool"].as_str().unwrap_or("?").to_string();
+                    let chain =
+                        v["chain"].as_str().unwrap_or("?").to_string();
                     let is_new = {
                         let mut p = pools.lock().unwrap();
                         p.insert(
                             ident.clone(),
                             PoolSeen {
                                 peer: m.from.clone(),
+                                chain,
                                 last: Instant::now(),
                             },
                         );
@@ -548,6 +569,7 @@ fn main() {
             "pools": p.iter().map(|(ident, seen)| serde_json::json!({
                 "pool": ident,
                 "peer": seen.peer,
+                "chain": seen.chain,
                 "last_beat_s": seen.last.elapsed().as_secs_f64(),
             })).collect::<Vec<_>>(),
         })
@@ -583,14 +605,15 @@ fn main() {
                         println!("no pool heartbeats seen yet");
                     } else {
                         println!(
-                            "{:<28} {:<16} {:>8}",
-                            "pool", "peer", "last beat"
+                            "{:<28} {:<16} {:<10} {:>8}",
+                            "pool", "peer", "chain", "last beat"
                         );
                         for p in ps {
                             println!(
-                                "{:<28} {:<16} {:>7.1}s",
+                                "{:<28} {:<16} {:<10} {:>7.1}s",
                                 p["pool"].as_str().unwrap_or("?"),
                                 short_peer(p["peer"].as_str().unwrap_or("?")),
+                                p["chain"].as_str().unwrap_or("?"),
                                 p["last_beat_s"].as_f64().unwrap_or(0.0)
                             );
                         }
@@ -671,16 +694,17 @@ fn main() {
                             println!("no pool heartbeats seen yet");
                         } else {
                             println!(
-                                "{:<28} {:<16} {:>8}",
-                                "pool", "peer", "last beat"
+                                "{:<28} {:<16} {:<10} {:>8}",
+                                "pool", "peer", "chain", "last beat"
                             );
                             for p in ps {
                                 println!(
-                                    "{:<28} {:<16} {:>7.1}s",
+                                    "{:<28} {:<16} {:<10} {:>7.1}s",
                                     p["pool"].as_str().unwrap_or("?"),
                                     short_peer(
                                         p["peer"].as_str().unwrap_or("?")
                                     ),
+                                    p["chain"].as_str().unwrap_or("?"),
                                     p["last_beat_s"].as_f64().unwrap_or(0.0)
                                 );
                             }
