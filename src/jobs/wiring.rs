@@ -142,7 +142,7 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
     let input = select_utxo()?;
     let change_addr = wallet_rpc(Some("miner-hd"), &["getnewaddress"])
         .ok_or("no wallet node answered getnewaddress")?;
-    let raw = wallet_rpc(
+    let raw_resp = wallet_rpc(
         Some("miner-hd"),
         &[
             "createrawtransaction",
@@ -151,28 +151,32 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
                 input.0, input.1
             ),
             &format!(
-                "{{\"data\":\"{script_hex}\",\"{change_addr}\":{}}}",
-                input.2
+                "{{\"data\":\"{script_hex}\",\"{change_addr}\":{:.8}}}",
+                input.2 as f64 / 1e8
             ),
         ],
     )
-    .and_then(|r| {
-        // Envelope -> result -> the raw hex string.
-        serde_json::from_str::<serde_json::Value>(&r).ok()
-            .and_then(|v| v["result"].as_str().map(String::from))
-    })
-    .and_then(|raw| {
-        let t = raw.trim().trim_matches('"');
-        if t.len() % 2 == 0
-            && t.chars().all(|c| c.is_ascii_hexdigit())
-            && t.len() >= 20
-        {
-            Some(t.to_string())
-        } else {
-            None
+    .ok_or("createrawtransaction: no answer")?;
+    let raw = serde_json::from_str::<serde_json::Value>(&raw_resp)
+        .ok()
+        .and_then(|v| v["result"].as_str().map(String::from))
+        .filter(|t| {
+            t.len() % 2 == 0
+                && t.chars().all(|c| c.is_ascii_hexdigit())
+                && t.len() >= 20
+        });
+    let raw = match raw {
+        Some(r) => r,
+        None => {
+            let err = serde_json::from_str::<serde_json::Value>(&raw_resp)
+                .ok()
+                .and_then(|v| {
+                    v["error"]["message"].as_str().map(String::from)
+                })
+                .unwrap_or_else(|| "unknown".into());
+            return Err(format!("createrawtransaction failed: {err}"));
         }
-    })
-    .ok_or("createrawtransaction failed")?;
+    };
     let signed = wallet_rpc(
         Some("miner-hd"),
         &["signrawtransactionwithwallet", &raw],
