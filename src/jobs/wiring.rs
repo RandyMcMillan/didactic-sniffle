@@ -214,15 +214,23 @@ fn select_utxo() -> Result<(String, u32, u64), String> {
 fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
     const QT: u16 = 18543;
     const SIDECAR: u16 = 18643;
-    let params = args[1..]
+    // Params follow chain::rpc's contract: parse as JSON when possible
+    // ("1" -> number) so typed RPC params (listunspent's minconf) get
+    // their real types — Core strictly rejects string-typed numbers.
+    let params: Vec<serde_json::Value> = args[1..]
         .iter()
-        .map(|a| serde_json::to_string(a).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join(",");
-    let body = format!(
-        "{{\"id\":\"trail\",\"jsonrpc\":\"1.0\",\"method\":\"{}\",\"params\":[{}]}}",
-        args[0], params,
-    );
+        .map(|a| {
+            serde_json::from_str(a)
+                .unwrap_or_else(|_| serde_json::Value::String(a.to_string()))
+        })
+        .collect();
+    let body = serde_json::json!({
+        "jsonrpc": "1.0",
+        "id": "trail",
+        "method": args[0],
+        "params": params,
+    })
+    .to_string();
     for port in [QT, SIDECAR] {
         let path = match wallet {
             Some(w) => format!("/wallet/{w}"),
