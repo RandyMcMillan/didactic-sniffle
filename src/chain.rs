@@ -955,6 +955,12 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
     }
     let cli_datadir = qt_datadir.clone();
     let chain_arg = format!("-chain={}", net.as_str());
+    // The CLI must know the chain too: stock Core answers "Unknown chain
+    // testnet5" and dies, which used to stall this wait for the full 90s
+    // and leave the GUI without reward wallets (core_bin picks the in-tree
+    // t5 build on testnet5).
+    let cli_bin = core_bin("bitcoin-cli", net)
+        .unwrap_or_else(|| "bitcoin-cli".to_string());
     let cli = move |args: &[&str]| -> Option<String> {
         let mut a: Vec<String> = vec![
             chain_arg.clone(),
@@ -965,7 +971,7 @@ pub fn start_gui(net: ChainNet) -> Option<String> {
         ];
         a.extend(args.iter().map(|s| s.to_string()));
         let aref: Vec<&str> = a.iter().map(String::as_str).collect();
-        util::run("bitcoin-cli", &aref)
+        util::run(&cli_bin, &aref)
     };
 
     // A Qt on this datadir already holds the lock: attach when its RPC
