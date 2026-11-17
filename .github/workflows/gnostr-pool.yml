@@ -1,0 +1,51 @@
+# Project CI for the gnostr-pool workspace (the other workflows in this
+# directory are vendored from the upstream kubo fork and are not project
+# CI — see AGENTS.md). This one gates the coordinator library, binaries,
+# and examples: zero-warning build, the full lib test suite (includes
+# the sidecar launcher/binary flag-contract tests and the jobs pipeline
+# crypto tests), and the Python curl-defaults regression test.
+
+name: gnostr-pool
+
+on:
+  push:
+    branches:
+      - "master"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  rust-workspace:
+    name: Build and test the workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ipfs/test/rust-ffi-test
+
+      - name: Build all bins and examples
+        run: cargo build --bins --examples 2>&1 | tee build.log && ! grep -qE '^warning|^error' build.log
+
+      - name: Run lib tests (jobs pipeline + sidecar flag contracts)
+        run: cargo test
+
+      - name: Curl-defaults regression (Python)
+        run: python3 tests/test_curl_defaults.py
