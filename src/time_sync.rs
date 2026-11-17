@@ -68,9 +68,20 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
     // Latest heartbeat per peer: (advertised ts, when we received it).
     let mut samples: HashMap<String, (f64, Instant)> = HashMap::new();
     let mut round = 0u64;
+    // Wedge detection: a healthy control stream carries heartbeats every
+    // 5s from every node, so an interval with ZERO messages means the
+    // stream wedged open-but-silent (recv_timeout returns Timeout either
+    // way — see hashrate.rs SUB_STALE_SECS for the full story). Two
+    // consecutive empty rounds force a resubscribe.
+    let mut empty_rounds = 0u8;
+    // Arm wedge detection only after a peer heartbeat has been seen: a
+    // solo node legitimately receives nothing (own heartbeats are
+    // filtered), and resubscribing every other interval would churn.
+    let mut saw_peer_heartbeat = false;
     loop {
         // Drain heartbeats for one interval.
         let deadline = Instant::now() + Duration::from_secs_f64(cfg.interval);
+        let mut got_msg = false;
         loop {
             let now = Instant::now();
             if now >= deadline {
@@ -78,6 +89,7 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
             }
             match rx.recv_timeout(deadline - now) {
                 Ok(line) => {
+                    got_msg = true;
                     let Ok(v) =
                         serde_json::from_str::<serde_json::Value>(&line)
                     else {
@@ -94,6 +106,7 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
                     if peer == cfg.peer {
                         continue;
                     }
+                    saw_peer_heartbeat = true;
                     samples.insert(peer.to_string(), (ts, Instant::now()));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
@@ -107,6 +120,24 @@ pub fn run(cfg: &TimeSyncConfig) -> ! {
                     eprintln!("{}: pubsub subscription restarted", cfg.name);
                     break;
                 }
+            }
+        }
+        if got_msg {
+            empty_rounds = 0;
+        } else if saw_peer_heartbeat {
+            empty_rounds += 1;
+            if empty_rounds >= 2 {
+                eprintln!(
+                    "{}: heartbeat stream silent for {} intervals; \
+                     resubscribing",
+                    cfg.name, empty_rounds,
+                );
+                let _ = sub.kill();
+                let (new_sub, new_rx) =
+                    spawn_subscription(cfg.api, cfg.control_topic.as_str());
+                sub = new_sub;
+                rx = new_rx;
+                empty_rounds = 0;
             }
         }
 
