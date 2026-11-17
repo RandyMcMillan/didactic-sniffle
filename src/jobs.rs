@@ -14,9 +14,10 @@ use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+pub mod audit;
 pub mod crypto;
 pub mod payout;
-pub mod audit;
+pub mod trail;
 
 /// Core's `MAX_OP_RETURN_RELAY` policy limit: the maximum payload an
 /// OP_RETURN output carries under standardness rules. The audit anchor
