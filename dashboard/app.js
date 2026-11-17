@@ -39,6 +39,7 @@ function refreshTheme() {
         onAccent: v("--on-accent", "#04140a"),
         selfFill: v("--node-self-fill", "#00331a"),
         meshPeer: v("--mesh-peer", "#58a6ff"),
+        chainForeign: v("--chain-foreign", "#f85149"),
         edgeHot: v("--edge-hot", "#8b949e"),
         slew: v("--slew", "#ffd740"),
     };
@@ -177,7 +178,11 @@ function loadState() {
     state.names = snap.names || {};
     state.clocks = snap.clocks || {};
     state.protocols = snap.protocols || {};
-    state.chains = snap.chains || {};
+    // The chain heartbeat-count aggregate is NOT restored: after switching
+    // the mined network (regtest -> testnet5) a restored tally would keep
+    // reporting the old chain as "mixed" until every stale entry timed out.
+    // Live heartbeats rebuild it within seconds.
+    state.chains = {};
     for (const [peer, m] of Object.entries(snap.miners || {})) {
         state.miners[peer] = { ...m, lastSeen: new Date(m.lastSeen || Date.now()) };
     }
@@ -423,6 +428,14 @@ function poolChain() {
     if (seen.length === 1) return seen[0];
     if (seen.length > 1) return "mixed: " + seen.join(", ");
     return null;
+}
+
+// Foreign-chain guard: chain-scoped topics keep foreign payloads off the
+// wire entirely, so a chain mismatch means a misconfigured peer. Never let
+// such a payload drive the UI.
+function isForeignChain(obj) {
+    return !!obj && !!obj.chain && !!state.localChain &&
+        obj.chain !== state.localChain;
 }
 
 // Display form of the agent string: nodes announce themselves as
@@ -1270,16 +1283,26 @@ function drawMesh() {
     ids.forEach((id) => {
         const p = pos[id];
         const isSelf = state.self && id === state.self.ID;
+        const nodeChain = state.nodeChain[id];
+        // A node heartbeating a different chain (misconfigured peer) is
+        // drawn dashed in the foreign color — visible, but never mistaken
+        // for a member of this mesh.
+        const foreignChain = nodeChain && state.localChain &&
+            nodeChain !== state.localChain;
         const inMesh = Object.values(state.edges).some(
             (e) => (e.a === id || e.b === id) && Object.keys(e.topics).length
         );
         ctx.fillStyle = isSelf ? THEME.selfFill : THEME.panel;
-        ctx.strokeStyle = isSelf ? THEME.accent : inMesh ? THEME.meshPeer : THEME.border;
+        ctx.strokeStyle = isSelf ? THEME.accent
+            : foreignChain ? THEME.chainForeign
+            : inMesh ? THEME.meshPeer : THEME.border;
+        ctx.setLineDash(foreignChain ? [4, 3] : []);
         ctx.lineWidth = isSelf ? 3 : 2;
         ctx.beginPath();
         ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
+        ctx.setLineDash([]);
 
         // The node whose detail panel is open gets a marker ring.
         if (state.meshDetailPeer === id) {
@@ -1503,7 +1526,8 @@ function pushMessage(topic, msg) {
     // verifies share PoW over the BFT-timed window and gossips the score it
     // computed. Only the latest window per miner is kept; a new window
     // replaces the previous pool set.
-    if (obj && obj.type === "hashrate-score" && obj.miner && obj.pool) {
+    if (obj && obj.type === "hashrate-score" && obj.miner && obj.pool &&
+        !isForeignChain(obj)) {
         const entry = state.scores[obj.miner] ||
             (state.scores[obj.miner] = { window: 0, pools: {}, when: null });
         if (obj.window >= entry.window) {
@@ -1755,6 +1779,7 @@ let tplLastTs = 0;
 
 function handleTemplate(t) {
     if (VIEW !== "local") return;
+    if (isForeignChain(t)) return;
     if (t.ts && t.ts <= tplLastTs) return; // duplicate/stale feed message
     tplLastTs = t.ts || 0;
     if (!el("tpl-height")) return;
@@ -1776,6 +1801,7 @@ function handleTemplate(t) {
 
 function handleMempool(m) {
     if (VIEW !== "mempool") return;
+    if (isForeignChain(m)) return;
     if (m.ts && m.ts <= mp.lastTs) return; // duplicate/stale feed message
     mp.lastTs = m.ts || 0;
     state.lastMempool = m; // kept for the persisted snapshot
