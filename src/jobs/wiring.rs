@@ -56,54 +56,63 @@ pub fn start(cfg: TrailConfig) -> std::thread::JoinHandle<()> {
         let mut last_submitted_tip: Option<String> = None;
         loop {
             std::thread::sleep(Duration::from_secs(10));
-            let Some(run) = collect_run(&cfg) else {
-                continue;
-            };
-            // De-dupe: the JSONL's last commitment decides. Same
-            // commitment -> same window+state already recorded.
-            let fresh = last_commitment(&jsonl).as_deref()
-                != Some(run.commitment_hex.as_str());
-            if fresh {
-                for leg in &run.output.set.legs {
+            // The tip is independent of the reward split: anchor
+            // submission rides the tip alone so a split that flaps
+            // after its first record cannot stall the on-chain trail.
+            let tip = crate::chain::btc(&["getbestblockhash"])
+                .map(|t| t.trim().to_string())
+                .filter(|t| t.len() == 64);
+            if let Some(run) = collect_run(&cfg) {
+                // De-dupe: the JSONL's last commitment decides. Same
+                // commitment -> same window+state already recorded.
+                let fresh = last_commitment(&jsonl).as_deref()
+                    != Some(run.commitment_hex.as_str());
+                if fresh {
+                    for leg in &run.output.set.legs {
+                        crate::pubsub::publish(
+                            cfg.api,
+                            &cfg.control_topic,
+                            &leg_json(leg),
+                        );
+                    }
                     crate::pubsub::publish(
                         cfg.api,
                         &cfg.control_topic,
-                        &leg_json(leg),
+                        &run.output.record,
                     );
-                }
-                crate::pubsub::publish(
-                    cfg.api,
-                    &cfg.control_topic,
-                    &run.output.record,
-                );
-            }
-            let submitted = submit_enabled
-                && fresh
-                && should_submit_tip(&last_submitted_tip, &run.tip);
-            if submitted {
-                match submit_anchor(&run) {
-                    Ok(detail) => {
-                        last_submitted_tip = Some(run.tip.clone());
-                        println!("audit trail: anchor submitted — {detail}");
-                    }
-                    Err(e) => {
-                        eprintln!("audit trail: anchor submit failed: {e}")
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&jsonl)
+                    {
+                        use std::io::Write;
+                        let _ =
+                            f.write_all(run.output.record.as_bytes());
+                        let _ = f.write_all(b"\n");
+                        println!(
+                            "audit trail: window {} anchored (commitment {})",
+                            run.output.anchor.window, run.commitment_hex,
+                        );
                     }
                 }
             }
-            if fresh {
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&jsonl)
+            if submit_enabled {
+                if let (Some(tip), Some(anchor)) =
+                    (tip, last_anchor(&jsonl))
                 {
-                    use std::io::Write;
-                    let _ = f.write_all(run.output.record.as_bytes());
-                    let _ = f.write_all(b"\n");
-                    println!(
-                        "audit trail: window {} anchored (commitment {})",
-                        run.output.anchor.window, run.commitment_hex,
-                    );
+                    if should_submit_tip(&last_submitted_tip, &tip) {
+                        match submit_anchor(&anchor) {
+                            Ok(detail) => {
+                                last_submitted_tip = Some(tip);
+                                println!(
+                                    "audit trail: anchor submitted — {detail}"
+                                );
+                            }
+                            Err(e) => eprintln!(
+                                "audit trail: anchor submit failed: {e}"
+                            ),
+                        }
+                    }
                 }
             }
         }
@@ -122,8 +131,8 @@ fn should_submit_tip(last: &Option<String>, tip: &str) -> bool {
 /// answers (Qt first, sidecar fallback — both track this chain), the
 /// change returns to the same wallet, and the fee is ZERO — inclusion
 /// is the pool's own mining privilege, not a purchase.
-fn submit_anchor(run: &CollectedRun) -> Result<String, String> {
-    let script_hex = super::audit::anchor_script(&run.output.anchor)
+fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
+    let script_hex = super::audit::anchor_script(anchor)
         .map(|s| {
             s.as_bytes()
                 .iter()
@@ -265,7 +274,6 @@ fn wallet_rpc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
 struct CollectedRun {
     output: super::trail::AuditOutput,
     commitment_hex: String,
-    tip: String,
 }
 
 /// Gather one auditable run from the current files; None when the
@@ -319,7 +327,6 @@ fn collect_run(cfg: &TrailConfig) -> Option<CollectedRun> {
     Some(CollectedRun {
         output,
         commitment_hex,
-        tip: input.tip,
     })
 }
 
@@ -409,6 +416,20 @@ fn last_commitment(jsonl: &Path) -> Option<String> {
     Some(c.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The anchor (window + digests) from the JSONL's last line — the
+/// payload the on-chain form commits to. The anchor script carries no
+/// tip, so a recorded anchor stays valid to mine for later blocks.
+fn last_anchor(jsonl: &Path) -> Option<super::audit::Anchor> {
+    let text = std::fs::read_to_string(jsonl).ok()?;
+    let last = text.lines().filter(|l| !l.trim().is_empty()).last()?;
+    let v: serde_json::Value = serde_json::from_str(last).ok()?;
+    Some(super::audit::Anchor {
+        window: v["window"].as_u64()?,
+        scores_digest: decode32(v["scores_digest"].as_str()?)?,
+        split_digest: decode32(v["split_digest"].as_str()?)?,
+    })
+}
+
 fn decode32(hex: &str) -> Option<[u8; 32]> {
     if hex.len() != 64 {
         return None;
@@ -475,5 +496,37 @@ mod tests {
         assert!(!should_submit_tip(&last, &tip));
         let next = "cd".repeat(32);
         assert!(should_submit_tip(&last, &next));
+    }
+
+    /// The last recorded anchor round-trips from the JSONL: the on-
+    /// chain form can reuse it for later blocks (the anchor script
+    /// carries window+digests, no tip).
+    #[test]
+    fn last_anchor_recovers_the_recorded_anchor() {
+        let dir = std::env::temp_dir().join(format!(
+            "trail-anchor-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let jsonl = dir.join("payout-audit.jsonl");
+
+        assert!(last_anchor(&jsonl).is_none(), "empty file");
+
+        let anchor = super::super::audit::Anchor {
+            window: 42,
+            scores_digest: super::super::crypto::sha256(b"scores"),
+            split_digest: super::super::crypto::sha256(b"split"),
+        };
+        let record = super::super::audit::anchor_record(
+            &anchor,
+            "regtest",
+            "ab".repeat(32).as_str(),
+        );
+        std::fs::write(&jsonl, format!("{record}\n")).unwrap();
+
+        let recovered = last_anchor(&jsonl).expect("recovered");
+        assert_eq!(recovered, anchor);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
