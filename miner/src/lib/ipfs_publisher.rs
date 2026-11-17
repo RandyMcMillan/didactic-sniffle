@@ -355,6 +355,7 @@ mod tests {
         let publisher = SharePublisher::new(
             &format!("127.0.0.1:{port}"),
             "miner-1".to_string(),
+            DEFAULT_SHARES_TOPIC,
         );
         let record = ShareRecord {
             channel_id: 1,
