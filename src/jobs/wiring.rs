@@ -172,12 +172,32 @@ pub fn seal_entities(
         .collect()
 }
 
-/// Resolve a miner's pubkey via getaddressinfo against the reward
-/// wallet that owns their address (Qt node first, sidecar fallback;
-/// the wallet is named after the miner). None when no loaded wallet
-/// owns the address — that miner is simply not sealed.
+/// Wallet-name matching: `candidate` claims `miner` when it IS the
+/// name or is the session-suffixed form the pool creates
+/// ("miner-N@<hash>"). Pure for testing.
+fn wallet_match(candidate: &str, miner: &str) -> bool {
+    candidate == miner
+        || candidate
+            .strip_prefix(miner)
+            .is_some_and(|rest| rest.starts_with('@'))
+}
+
+/// The loaded wallet that belongs to `miner` (see wallet_match), on
+/// whichever wallet node answers. None when no loaded wallet claims
+/// the name — that miner is simply not sealed.
+fn wallet_for(miner: &str) -> Option<String> {
+    let resp = wallet_rpc(None, &["listwallets"])?;
+    let v: serde_json::Value = serde_json::from_str(&resp).ok()?;
+    v["result"]
+        .as_array()?
+        .iter()
+        .filter_map(|w| w.as_str().map(String::from))
+        .find(|w| wallet_match(w, miner))
+}
+
 fn miner_pubkey(miner: &str, address: &str) -> Option<secp256k1::PublicKey> {
-    let resp = wallet_rpc(Some(miner), &["getaddressinfo", address])?;
+    let wallet = wallet_for(miner)?;
+    let resp = wallet_rpc(Some(&wallet), &["getaddressinfo", address])?;
     let v: serde_json::Value = serde_json::from_str(&resp).ok()?;
     let hex = v["result"]["pubkey"].as_str()?;
     let bytes = decode32(hex)?;
@@ -729,6 +749,21 @@ mod tests {
         let recovered = last_anchor(&jsonl).expect("recovered");
         assert_eq!(recovered, anchor);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Wallet-name matching for the sealing resolver: the pool names
+    /// reward wallets "miner-N@<session>" (and plain "miner-N"
+    /// elsewhere) — both forms claim the miner; a mere prefix does not.
+    #[test]
+    fn wallet_match_accepts_plain_and_session_suffixed() {
+        assert!(wallet_match("miner-1", "miner-1"));
+        assert!(wallet_match("miner-1@97e2f288", "miner-1"));
+        assert!(
+            !wallet_match("miner-11@97e2f288", "miner-1"),
+            "prefix is not a match"
+        );
+        assert!(!wallet_match("miner-2@97e2f288", "miner-1"));
+        assert!(!wallet_match("miner-hd", "miner-1"));
     }
 
     /// The anchor transaction is assembled in Rust (Core's
