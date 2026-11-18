@@ -266,9 +266,7 @@ fn build_anchor_tx_hex(
 
 /// The change output's locking script: any test-network address (the
 /// demo never pays mainnet — same rule as jobs::payout).
-fn change_spk(
-    addr: &str,
-) -> Result<bitcoin::script::ScriptBuf, String> {
+fn change_spk(addr: &str) -> Result<bitcoin::script::ScriptBuf, String> {
     use bitcoin::address::NetworkUnchecked;
     use bitcoin::{Address, Network};
     let parsed: Address<NetworkUnchecked> = addr
