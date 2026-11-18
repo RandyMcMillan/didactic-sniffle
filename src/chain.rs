@@ -1736,7 +1736,15 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
             .collect();
         format!("[{}]", arr.join(","))
     };
-    let mut outputs = serde_json::json!({ "data": tip });
+    // The OP_RETURN reports the block; miner-to-miner joins append a
+    // memo after the 32-byte tip hash (still one push, ~74 bytes —
+    // inside the 80-byte envelope).
+    let data = if scenario == 1 {
+        format!("{tip}{}", hex_memo(&miner_memo(height, &parties)))
+    } else {
+        tip.to_string()
+    };
+    let mut outputs = serde_json::json!({ "data": data });
     for (name, _) in &parties {
         if let Some(a) = pcall(Some(name), &["getnewaddress"]) {
             let _ = pcall(Some(name), &["setlabel", &a, "coinjoin join"]);
@@ -1784,10 +1792,18 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
             .map(|(n, _)| short_name(n))
             .collect::<Vec<_>>()
             .join("+");
-        let note = format!(
-            "coinjoin height {height} ({label}) · {who} in → {} equal outs",
-            parties.len()
-        );
+        let note = if scenario == 1 {
+            format!(
+                "coinjoin height {height} ({label}) · {who} in → {}                  equal outs · {}",
+                parties.len(),
+                miner_memo(height, &parties)
+            )
+        } else {
+            format!(
+                "coinjoin height {height} ({label}) · {who} in → {} equal outs",
+                parties.len()
+            )
+        };
         let _ = pcall(Some("miner-hd"), &["settxlabel", &txid, &note]);
         println!("--coinjoin-spam: {note} — {txid}");
     } else {
@@ -1804,6 +1820,38 @@ fn short_name(wallet: &str) -> String {
         Some((base, _)) => base.to_string(),
         None => wallet.to_string(),
     }
+}
+
+/// Miner-to-miner memos ride the miner-scenario join's OP_RETURN after
+/// the 32-byte tip report: "<from>-><to>: <phrase>", deterministic in
+/// the height so every coordinator writes the same memo. Realistic
+/// chatter — the public column of the matrix can read them with
+/// getrawtransaction; the private meaning is pool-internal.
+const MINER_MEMOS: [&str; 6] = [
+    "payout received, thanks",
+    "shares look fair this window",
+    "next split per the scores",
+    "consolidating my dust",
+    "good job on that block",
+    "watch the time drift",
+];
+
+fn miner_memo(height: u64, parties: &[(&str, (String, u32, u64))]) -> String {
+    let phrase = MINER_MEMOS
+        [(draw(height, "memo", "miners") as usize) % MINER_MEMOS.len()];
+    let from = parties
+        .first()
+        .map(|(n, _)| short_name(n))
+        .unwrap_or_else(|| "miner".into());
+    let to = parties
+        .get(1)
+        .map(|(n, _)| short_name(n))
+        .unwrap_or_else(|| "pool".into());
+    format!("{from}->{to}: {phrase}")
+}
+
+fn hex_memo(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
 }
 
 /// An ordinary payment: the party sends a small amount to a
@@ -2646,6 +2694,26 @@ mod tests {
             counts.iter().all(|&c| c > 0),
             "all three scenarios occur: {counts:?}"
         );
+    }
+
+    /// Miner-to-miner memos: deterministic in the height, name the
+    /// first two parties, and hex-encode losslessly.
+    #[test]
+    fn miner_memos_are_deterministic_and_lossless() {
+        let parties = vec![
+            ("miner-1@97e2f288", ("ab".repeat(32), 0, 100_000u64)),
+            ("miner-2@97e2f288", ("cd".repeat(32), 1, 100_000u64)),
+        ];
+        let m1 = miner_memo(7, &parties);
+        assert_eq!(m1, miner_memo(7, &parties), "same height, same memo");
+        assert!(m1.contains("miner-1->miner-2:"), "{m1}");
+        let decoded: String = (0..hex_memo(&m1).len() / 2)
+            .map(|i| {
+                u8::from_str_radix(&hex_memo(&m1)[2 * i..2 * i + 2], 16)
+                    .unwrap() as char
+            })
+            .collect();
+        assert_eq!(decoded, m1, "hex_memo round-trips");
     }
 
     /// The economy draws are deterministic per height and stagger the
