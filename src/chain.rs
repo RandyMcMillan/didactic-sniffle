@@ -1716,10 +1716,21 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
                 // and let it join next block.
                 let addr = pcall(Some(name), &["getnewaddress"]);
                 if let Some(a) = addr {
-                    let _ = pcall(
+                    if let Some(txid) = pcall(
                         Some("miner-hd"),
                         &["sendtoaddress", &a, "0.002", "", "", "true"],
-                    );
+                    ) {
+                        let note = format!(
+                            "top-up {} (economy refill)",
+                            short_name(name)
+                        );
+                        let txid = txid.trim_matches('"').to_string();
+                        let _ = pcall(
+                            Some("miner-hd"),
+                            &["settxlabel", &txid, &note],
+                        );
+                        let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
+                    }
                 }
             }
         }
@@ -1804,6 +1815,10 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
                 parties.len()
             )
         };
+        // Every party's wallet tells the same story in the GUI.
+        for (name, _) in &parties {
+            let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
+        }
         let _ = pcall(Some("miner-hd"), &["settxlabel", &txid, &note]);
         println!("--coinjoin-spam: {note} — {txid}");
     } else {
@@ -1887,7 +1902,10 @@ fn peer_payment(height: u64, from: &str, everyone: &[(String, u8)]) {
             capitalize(to),
             amount
         );
+        // Both wallets carry the label — the GUI shows origin on the
+        // receiving side as it lands.
         let _ = pcall(Some(from), &["settxlabel", &txid, &note]);
+        let _ = pcall(Some(to), &["settxlabel", &txid, &note]);
         println!("--coinjoin-spam: pay {note} — {txid}");
     }
 }
