@@ -1407,7 +1407,28 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 
 /// The --coinjoin-spam label for one block's join.
 fn coinjoin_note(height: u64) -> String {
-    format!("coinjoin height {height} · miner-hd → Alice/Bob/Charlie")
+    format!("coinjoin height {height} · Alice+Bob+Charlie in → equal outs")
+}
+
+/// One spendable utxo for a join party: the smallest confirmed-or-not
+/// output at least MIN_PARTY_SATS, so the join stays small and the
+/// equal 0.001 outputs it creates are next round's inputs.
+const MIN_PARTY_SATS: u64 = 110_000;
+fn party_utxo(wallet: &str) -> Option<(String, u32, u64)> {
+    let text = wbtc(Some(wallet), &["listunspent", "0"])?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    v["result"]
+        .as_array()?
+        .iter()
+        .filter_map(|u| {
+            Some((
+                u["txid"].as_str()?.to_string(),
+                u["vout"].as_u64()? as u32,
+                (u["amount"].as_f64()? * 1e8).round() as u64,
+            ))
+        })
+        .filter(|(_, _, sats)| *sats >= MIN_PARTY_SATS)
+        .min_by_key(|(_, _, sats)| *sats)
 }
 
 pub fn start_coinjoin_spam(chain: &str) {
@@ -1419,8 +1440,10 @@ pub fn start_coinjoin_spam(chain: &str) {
         return;
     }
     println!(
-        "--coinjoin-spam: one labeled CoinJoin per found block, each \
-         carrying an OP_RETURN block report (the tip hash)"
+        "--coinjoin-spam: one real 3-party CoinJoin per found block — \
+         Alice, Bob and Charlie each sign their own input; the \
+         OP_RETURN reports the block (tip hash); miner-hd takes the \
+         coordinator remainder"
     );
     std::thread::spawn(move || {
         let mut last_tip = String::new();
@@ -1437,43 +1460,104 @@ pub fn start_coinjoin_spam(chain: &str) {
             let height: u64 = crate::chain::btc(&["getblockcount"])
                 .and_then(|h| h.trim().parse().ok())
                 .unwrap_or(0);
-            // One transaction per block: an OP_RETURN reporting the
-            // block (its tip hash) plus a fan-out paying all three
-            // demo wallets — the join every block carries. Fresh
-            // (pre-labeled) addresses on the receiving side, like
-            // --tx-notes. sendmany cannot carry OP_RETURN, so this is
-            // the createrawtransaction → fund → sign → send path.
-            let mut outputs = serde_json::json!({ "data": tip });
+            // A join needs all three parties. Each contributes one
+            // utxo and receives an equal 0.001 output; the remainder
+            // is the coordinator's (miner-hd) — balanced with ZERO
+            // fee, so only the pool's own mining includes it.
+            let mut parties = Vec::new();
+            let mut total_in = 0u64;
+            let mut missing = false;
             for w in TX_NOTE_WALLETS {
-                let addr = wbtc(Some(w), &["getnewaddress"]);
-                if let Some(a) = &addr {
-                    let _ = wbtc(Some(w), &["setlabel", a, "coinjoin fan-out"]);
+                match party_utxo(w) {
+                    Some(u) => {
+                        total_in += u.2;
+                        parties.push((w, u));
+                    }
+                    None => {
+                        missing = true;
+                        break;
+                    }
+                }
+            }
+            if missing {
+                eprintln!(
+                    "--coinjoin-spam: a party has no utxo >= {} sats — \
+                     skipping block {height}",
+                    MIN_PARTY_SATS
+                );
+                continue;
+            }
+            let inputs: String = {
+                let arr: Vec<String> = parties
+                    .iter()
+                    .map(|(_, (txid, vout, _))| {
+                        format!("{{\"txid\":\"{txid}\",\"vout\":{vout}}}")
+                    })
+                    .collect();
+                format!("[{}]", arr.join(","))
+            };
+            let mut outputs = serde_json::json!({ "data": tip });
+            for (w, _) in &parties {
+                if let Some(a) = wbtc(Some(w), &["getnewaddress"]) {
+                    let _ =
+                        wbtc(Some(w), &["setlabel", &a, "coinjoin join"]);
                     outputs[a] = serde_json::json!(0.001);
                 }
             }
-            let recipients = outputs.to_string();
-            let raw = wbtc(
+            let coord = (total_in - 300_000) as f64 / 1e8;
+            let coord_addr =
+                match wbtc(Some("miner-hd"), &["getnewaddress"]) {
+                    Some(a) => a,
+                    None => continue,
+                };
+            outputs[coord_addr.clone()] =
+                serde_json::json!(format!("{coord:.8}").parse::<f64>().unwrap_or(coord));
+            let raw = match wbtc(
                 Some("miner-hd"),
-                &["createrawtransaction", "[]", &recipients],
-            );
-            let funded = raw.and_then(|r| {
-                wbtc(Some("miner-hd"), &["fundrawtransaction", &r])
-            });
-            let hex = |v: String, key: &str| {
-                serde_json::from_str::<serde_json::Value>(&v)
-                    .ok()
-                    .and_then(|j| j["result"][key].as_str().map(String::from))
+                &["createrawtransaction", &inputs, &outputs.to_string()],
+            ) {
+                Some(r) => r,
+                None => continue,
             };
-            let signed = funded.and_then(|f| hex(f, "hex")).and_then(|f| {
-                wbtc(Some("miner-hd"), &["signrawtransactionwithwallet", &f])
-            });
-            let txid = signed.and_then(|s| hex(s, "hex")).and_then(|s| {
-                wbtc(Some("miner-hd"), &["sendrawtransaction", &s])
-            });
-            if let Some(txid) = txid {
+            // Each party signs its own input(s); Core preserves the
+            // sigs already present, so sequential signing composes
+            // into a complete transaction.
+            let mut hex_tx = raw;
+            for (w, _) in &parties {
+                let resp = wbtc(
+                    Some(w),
+                    &["signrawtransactionwithwallet", &hex_tx],
+                );
+                hex_tx = match resp.and_then(|r| {
+                    serde_json::from_str::<serde_json::Value>(&r)
+                        .ok()
+                        .and_then(|j| {
+                            j["result"]["hex"].as_str().map(String::from)
+                        })
+                }) {
+                    Some(h) => h,
+                    None => break,
+                };
+            }
+            let out = crate::jobs::submit::submit_with_retry(
+                &[crate::jobs::submit::Endpoint::Rpc {
+                    port: RPC_PORT,
+                }],
+                &hex_tx,
+                2,
+                Duration::from_secs(3),
+            );
+            if out.accepted {
+                let txid =
+                    out.txid.unwrap_or_else(|| "txid?".to_string());
                 let note = coinjoin_note(height);
                 let _ = wbtc(Some("miner-hd"), &["settxlabel", &txid, &note]);
                 println!("--coinjoin-spam: {note} — {txid}");
+            } else {
+                eprintln!(
+                    "--coinjoin-spam: block {height} join rejected: {}",
+                    out.detail
+                );
             }
         }
     });
