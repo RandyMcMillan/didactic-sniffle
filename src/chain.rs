@@ -1695,8 +1695,7 @@ fn participants() -> Vec<(String, u8, bool)> {
         .collect();
     for m in miner_reward_wallets() {
         // The owner is whichever node actually loads the wallet.
-        let sidecar =
-            wbtc(Some(&m), &["getwalletinfo"]).is_some();
+        let sidecar = wbtc(Some(&m), &["getwalletinfo"]).is_some();
         v.push((m, 60, sidecar));
     }
     v
@@ -1727,6 +1726,34 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
         1 => "miners",
         _ => "mixed",
     };
+    // The economy's own peer payments pick the smallest utxos too, so
+    // a join's pick can be spent between listing and signing — retry
+    // once with fresh picks before giving the block up.
+    let mut last_err = String::new();
+    for _attempt in 0..2 {
+        match build_join(height, tip, scenario, everyone) {
+            Ok(built) => {
+                return submit_join(height, tip, scenario, label, built)
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    if !last_err.is_empty() {
+        eprintln!(
+            "--coinjoin-spam: block {height} {label} join aborted: {last_err}"
+        );
+    }
+}
+
+/// Assemble and sequentially sign one join. Err carries WHY (for the
+/// abort line); the caller retries on races. Ok carries the signed
+/// hex, the joining party names (for labels), and the equal amount.
+fn build_join(
+    height: u64,
+    tip: &str,
+    scenario: u8,
+    everyone: &[(String, u8, bool)],
+) -> Result<(String, Vec<String>, u64), String> {
     let candidates: Vec<&(String, u8, bool)> = everyone
         .iter()
         .filter(|(n, _, _)| match scenario {
@@ -1736,7 +1763,7 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
         })
         .collect();
     let amount = join_amount_sats(height);
-    let mut parties: Vec<(&str, (String, u32, u64), bool)> = Vec::new();
+    let mut parties: Vec<(String, (String, u32, u64), bool)> = Vec::new();
     let mut total_in = 0u64;
     for (name, weight, sidecar) in candidates {
         if !joins_coinjoin(height, name, *weight) {
@@ -1745,7 +1772,7 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
         match party_utxo(name, amount + 5_000, *sidecar) {
             Some(u) => {
                 total_in += u.2;
-                parties.push((name.as_str(), u, *sidecar));
+                parties.push((name.clone(), u, *sidecar));
             }
             None => {
                 // The economy rolls on: refill the party from miner-hd
@@ -1769,7 +1796,7 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
         }
     }
     if parties.len() < 2 {
-        return;
+        return Err(format!("only {} parties", parties.len()));
     }
     let inputs: String = {
         let arr: Vec<String> = parties
@@ -1784,7 +1811,9 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     // memo after the 32-byte tip hash (still one push, ~74 bytes —
     // inside the 80-byte envelope).
     let data = if scenario == 1 {
-        format!("{tip}{}", hex_memo(&miner_memo(height, &parties)))
+        let names: Vec<String> =
+            parties.iter().map(|(n, _, _)| n.clone()).collect();
+        format!("{tip}{}", hex_memo(&miner_memo(height, &names)))
     } else {
         tip.to_string()
     };
@@ -1796,21 +1825,14 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
         }
     }
     let coord_sats = total_in - amount * parties.len() as u64;
-    if let Some(coord_addr) = pcall(Some("miner-hd"), &["getnewaddress"]) {
-        outputs[coord_addr] = serde_json::json!(coord_sats as f64 / 1e8);
-    } else {
-        return;
-    }
-    let raw = match pcall(
+    let coord_addr = pcall(Some("miner-hd"), &["getnewaddress"])
+        .ok_or("miner-hd getnewaddress failed")?;
+    outputs[coord_addr] = serde_json::json!(coord_sats as f64 / 1e8);
+    let raw = pcall(
         Some("miner-hd"),
         &["createrawtransaction", &inputs, &outputs.to_string()],
-    ) {
-        Some(r) => r,
-        None => {
-            eprintln!("DBG join h{height}: createrawtransaction failed");
-            return;
-        }
-    };
+    )
+    .ok_or("createrawtransaction failed")?;
     // Each party signs its own input(s); Core preserves the sigs
     // already present, so sequential signing composes.
     let mut hex_tx = raw;
@@ -1820,20 +1842,29 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
             Some(name),
             &["signrawtransactionwithwallet", &hex_tx],
         );
-        hex_tx = match resp.and_then(|r| {
-            serde_json::from_str::<serde_json::Value>(&r)
-                .ok()
-                .and_then(|j| j["result"]["hex"].as_str().map(String::from))
-        }) {
-            Some(h) => h,
-            None => {
-                eprintln!(
-                    "--coinjoin-spam: block {height}: {name} could not sign"
-                );
-                return;
-            }
-        };
+        hex_tx = resp
+            .and_then(|r| {
+                serde_json::from_str::<serde_json::Value>(&r)
+                    .ok()
+                    .and_then(|j| j["result"]["hex"].as_str().map(String::from))
+            })
+            .ok_or_else(|| format!("{} could not sign", short_name(name)))?;
     }
+    let names: Vec<String> =
+        parties.iter().map(|(n, _, _)| n.clone()).collect();
+    Ok((hex_tx, names, amount))
+}
+
+/// Broadcast the signed join and label every involved wallet (on both
+/// nodes — the GUI reads the Qt copies).
+fn submit_join(
+    height: u64,
+    tip: &str,
+    scenario: u8,
+    label: &str,
+    built: (String, Vec<String>, u64),
+) {
+    let (hex_tx, names, _amount) = built;
     let out = crate::jobs::submit::submit_with_retry(
         &[crate::jobs::submit::Endpoint::Rpc { port: RPC_PORT }],
         &hex_tx,
@@ -1842,9 +1873,9 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     );
     if out.accepted {
         let txid = out.txid.unwrap_or_else(|| "txid?".to_string());
-        let who = parties
+        let who = names
             .iter()
-            .map(|(n, _, _)| short_name(n))
+            .map(|n| short_name(n))
             .collect::<Vec<_>>()
             .join("+");
         // The label carries the OP_RETURN payload (the GUI user gets
@@ -1853,18 +1884,17 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
             format!(
                 "coinjoin height {height} ({label}) · {who} in → {} \
                  equal outs · {} · opreturn {tip}",
-                parties.len(),
-                miner_memo(height, &parties)
+                names.len(),
+                miner_memo(height, &names)
             )
         } else {
             format!(
                 "coinjoin height {height} ({label}) · {who} in → {} \
                  equal outs · opreturn {tip}",
-                parties.len()
+                names.len()
             )
         };
-        // Every party's wallet tells the same story in the GUI.
-        for (name, _, _) in &parties {
+        for name in &names {
             label_tx_both(name, &txid, &note);
         }
         label_tx_both("miner-hd", &txid, &note);
@@ -1899,19 +1929,16 @@ const MINER_MEMOS: [&str; 6] = [
     "watch the time drift",
 ];
 
-fn miner_memo(
-    height: u64,
-    parties: &[(&str, (String, u32, u64), bool)],
-) -> String {
+fn miner_memo(height: u64, names: &[String]) -> String {
     let phrase = MINER_MEMOS
         [(draw(height, "memo", "miners") as usize) % MINER_MEMOS.len()];
-    let from = parties
+    let from = names
         .first()
-        .map(|(n, _, _)| short_name(n))
+        .map(|n| short_name(n))
         .unwrap_or_else(|| "miner".into());
-    let to = parties
+    let to = names
         .get(1)
-        .map(|(n, _, _)| short_name(n))
+        .map(|n| short_name(n))
         .unwrap_or_else(|| "pool".into());
     format!("{from}->{to}: {phrase}")
 }
@@ -1922,11 +1949,7 @@ fn hex_memo(text: &str) -> String {
 
 /// An ordinary payment: the party sends a small amount to a
 /// deterministic peer — normal-wallet behavior between joins.
-fn peer_payment(
-    height: u64,
-    from: &str,
-    everyone: &[(String, u8, bool)],
-) {
+fn peer_payment(height: u64, from: &str, everyone: &[(String, u8, bool)]) {
     let peers: Vec<(&str, bool)> = everyone
         .iter()
         .map(|(n, _, s)| (n.as_str(), *s))
@@ -2021,12 +2044,13 @@ fn maybe_consolidate(height: u64, name: &str, sidecar: bool) {
             Some(r) => r,
             None => return,
         };
-    let signed = ncall(sidecar, Some(name), &["signrawtransactionwithwallet", &raw])
-        .and_then(|r| {
-            serde_json::from_str::<serde_json::Value>(&r)
-                .ok()
-                .and_then(|j| j["result"]["hex"].as_str().map(String::from))
-        });
+    let signed =
+        ncall(sidecar, Some(name), &["signrawtransactionwithwallet", &raw])
+            .and_then(|r| {
+                serde_json::from_str::<serde_json::Value>(&r)
+                    .ok()
+                    .and_then(|j| j["result"]["hex"].as_str().map(String::from))
+            });
     if let Some(hex) = signed {
         let out = crate::jobs::submit::submit_with_retry(
             &[crate::jobs::submit::Endpoint::Rpc { port: RPC_PORT }],
@@ -2777,17 +2801,17 @@ mod tests {
     /// first two parties, and hex-encode losslessly.
     #[test]
     fn miner_memos_are_deterministic_and_lossless() {
-        let parties = vec![
-            ("miner-1@97e2f288", ("ab".repeat(32), 0, 100_000u64), true),
-            ("miner-2@97e2f288", ("cd".repeat(32), 1, 100_000u64), true),
+        let names = vec![
+            "miner-1@97e2f288".to_string(),
+            "miner-2@97e2f288".to_string(),
         ];
-        let m1 = miner_memo(7, &parties);
-        assert_eq!(m1, miner_memo(7, &parties), "same height, same memo");
+        let m1 = miner_memo(7, &names);
+        assert_eq!(m1, miner_memo(7, &names), "same height, same memo");
         assert!(m1.contains("miner-1->miner-2:"), "{m1}");
-        let decoded: String = (0..hex_memo(&m1).len() / 2)
+        let h = hex_memo(&m1);
+        let decoded: String = (0..h.len() / 2)
             .map(|i| {
-                u8::from_str_radix(&hex_memo(&m1)[2 * i..2 * i + 2], 16)
-                    .unwrap() as char
+                u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap() as char
             })
             .collect();
         assert_eq!(decoded, m1, "hex_memo round-trips");
