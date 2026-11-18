@@ -882,6 +882,16 @@ pub fn start_wallet_sidecar(net: ChainNet, challenge: &str) -> bool {
             return false;
         };
         let data = core_datadir(&wallet_data_dir(), net, challenge);
+        // bitcoind refuses a missing -datadir (unlike bitcoin-qt, which
+        // we pre-create in start_gui) — the namespaced custom-signet
+        // path needs creating here.
+        if let Err(e) = std::fs::create_dir_all(&data) {
+            eprintln!(
+                "warning: could not create wallet sidecar datadir {}: {e}",
+                data.display()
+            );
+            return false;
+        }
         // bitcoind answers -version, not -V.
         crate::util::log_sidecar_version(
             "sidecar bitcoind (wallet)",
