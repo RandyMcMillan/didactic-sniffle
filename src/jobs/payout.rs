@@ -218,6 +218,140 @@ mod tests {
         assert!(build_payout_set(&mainnet, &key_for, script("x")).is_err());
     }
 
+    fn der_bytes(leg: &PayoutLeg) -> Vec<u8> {
+        (0..leg.signature_single.len() / 2)
+            .map(|j| {
+                u8::from_str_radix(&leg.signature_single[2 * j..2 * j + 2], 16)
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    fn digest_bytes(hex: &str) -> [u8; 32] {
+        let mut digest = [0u8; 32];
+        let bytes: Vec<u8> = (0..32)
+            .map(|j| u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap())
+            .collect();
+        digest.copy_from_slice(&bytes);
+        digest
+    }
+
+    /// Byzantine output reorder: a coordinator that pays the same
+    /// miners in a different order produces a DIFFERENT whole-set
+    /// sighash, and every carried SIGHASH_SINGLE signature fails
+    /// against it — input i binds output i, so reordering breaks the
+    /// binding at every position.
+    #[test]
+    fn byzantine_reorder_breaks_every_leg_signature() {
+        let accounts = fixture_accounts();
+        let spk = script("pool-input");
+        let set = build_payout_set(&accounts, &key_for, spk.clone()).unwrap();
+        // The tampered view: outputs in reverse order.
+        let tampered: Vec<bitcoin::TxOut> = accounts
+            .iter()
+            .rev()
+            .map(|(_, addr, sats)| {
+                super::super::crypto::payout_output(*sats, test_spk(addr))
+            })
+            .collect();
+        for (i, leg) in set.legs.iter().enumerate() {
+            let tampered_sighash = super::super::crypto::payout_sighash(
+                i,
+                tampered.len(),
+                &spk,
+                &tampered,
+                super::super::crypto::SighashFlag::Single,
+            );
+            let stored = digest_bytes(&leg.sighash_single);
+            assert_ne!(
+                tampered_sighash, stored,
+                "reordering outputs changes leg {i}'s sighash"
+            );
+            assert!(
+                !key_for(&leg.miner)
+                    .verify_der(&tampered_sighash, &der_bytes(leg)),
+                "leg {i}'s signature must NOT verify against the tampered sighash"
+            );
+        }
+    }
+
+    /// Byzantine amount tamper: SIGHASH_SINGLE binds input i to output
+    /// i ONLY — so tampering output i breaks exactly leg i's
+    /// signature, and the other leg still verifies. A coordinator
+    /// cannot move value under any single miner's nose.
+    #[test]
+    fn byzantine_amount_tamper_breaks_only_that_leg() {
+        let accounts = fixture_accounts();
+        let spk = script("pool-input");
+        let set = build_payout_set(&accounts, &key_for, spk.clone()).unwrap();
+        for (i, leg) in set.legs.iter().enumerate() {
+            let outputs: Vec<bitcoin::TxOut> = accounts
+                .iter()
+                .enumerate()
+                .map(|(j, (_, addr, sats))| {
+                    let value = if j == i { sats + 1 } else { *sats };
+                    super::super::crypto::payout_output(value, test_spk(addr))
+                })
+                .collect();
+            let tampered_sighash = super::super::crypto::payout_sighash(
+                i,
+                2,
+                &spk,
+                &outputs,
+                super::super::crypto::SighashFlag::Single,
+            );
+            assert!(
+                !key_for(&leg.miner)
+                    .verify_der(&tampered_sighash, &der_bytes(leg)),
+                "leg {i}'s signature must NOT verify after its bound amount changed"
+            );
+            let other = &set.legs[1 - i];
+            let other_tampered = super::super::crypto::payout_sighash(
+                1 - i,
+                2,
+                &spk,
+                &outputs,
+                super::super::crypto::SighashFlag::Single,
+            );
+            assert!(
+                key_for(&other.miner)
+                    .verify_der(&other_tampered, &der_bytes(other)),
+                "the OTHER leg still verifies — the binding is per-output"
+            );
+        }
+    }
+
+    /// Signature forgery: flipping any byte of a DER signature breaks
+    /// verification (and usually DER parsing itself).
+    #[test]
+    fn byzantine_signature_tamper_fails() {
+        let accounts = fixture_accounts();
+        let set = build_payout_set(&accounts, &key_for, script("pool-input"))
+            .unwrap();
+        for leg in &set.legs {
+            let digest = digest_bytes(&leg.sighash_single);
+            let mut der = der_bytes(leg);
+            let mid = der.len() / 2;
+            der[mid] ^= 0x01;
+            assert!(
+                !key_for(&leg.miner).verify_der(&digest, &der),
+                "a bit-flipped signature must not verify"
+            );
+        }
+    }
+
+    fn test_spk(addr: &str) -> bitcoin::script::ScriptBuf {
+        use bitcoin::address::NetworkUnchecked;
+        use bitcoin::{Address, Network};
+        let parsed: Address<NetworkUnchecked> = addr.parse().unwrap();
+        for net in [Network::Regtest, Network::Signet, Network::Testnet] {
+            if parsed.is_valid_for_network(net) {
+                return parsed.assume_checked().script_pubkey();
+            }
+        }
+        panic!("not a test-network address: {addr}");
+    }
+
     /// Visual proof: build the fixture set and print every artifact —
     /// run with `cargo test -- --nocapture`.
     #[test]

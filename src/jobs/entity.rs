@@ -256,6 +256,27 @@ mod tests {
         assert!(open_record(&sk2, &pk2, &env).is_err(), "non-owner fails");
     }
 
+    /// Byzantine replay: a sealed record from an old window must not
+    /// open in a later one — the window is GCM-authenticated data, so
+    /// replay fails loudly instead of silently accepting stale state.
+    #[test]
+    fn sealed_record_replay_into_next_window_fails() {
+        let (sk1, pk1) = keypair();
+        let by_miner = |l: &PayoutLeg| l.miner.clone();
+        let records = group_legs(&fixture_legs(), 7, &by_miner);
+        let env = seal_record(&records[0], &pk1).unwrap();
+        let mut replay = env.clone();
+        replay.window = 8;
+        assert!(
+            open_record(&sk1, &pk1, &replay).is_err(),
+            "a window-7 record replayed as window-8 must fail GCM auth"
+        );
+        // Same for a freshly-sealed record opened under a mutated envelope.
+        let mut tampered = env.clone();
+        tampered.ciphertext[0] ^= 0x01;
+        assert!(open_record(&sk1, &pk1, &tampered).is_err());
+    }
+
     /// Visual proof: per-entity records, their digests, and the window
     /// root — run with `cargo test -- --nocapture`.
     #[test]
