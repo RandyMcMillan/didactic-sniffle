@@ -1110,6 +1110,43 @@ fn start_signet_block_bridge() {
     });
 }
 
+/// Import descriptor bodies into `wallet` (checksum via
+/// getdescriptorinfo, timestamp 0, even-indexed bodies receive /
+/// odd-indexed internal). Shared by miner-hd and the deterministic
+/// demo-party wallets.
+fn import_wallet_descriptors(
+    call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
+    node: &str,
+    wallet: &str,
+    bodies: &[String],
+) -> bool {
+    let mut descs = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        let desc = call(None, &["getdescriptorinfo", body]).and_then(|out| {
+            let v = serde_json::from_str::<serde_json::Value>(&out).ok()?;
+            // Core v32 getdescriptorinfo strips private keys from its
+            // `descriptor` field; keep our tprv body and take only the
+            // checksum.
+            let c = v["checksum"].as_str()?;
+            Some(format!("{body}#{c}"))
+        });
+        let Some(d) = desc else {
+            eprintln!("warning: getdescriptorinfo failed on the {node}");
+            return false;
+        };
+        descs.push(serde_json::json!({
+            "desc": d, "timestamp": 0, "active": true,
+            "internal": i % 2 == 1, "range": [0, 999],
+        }));
+    }
+    let payload = serde_json::Value::Array(descs).to_string();
+    if call(Some(wallet), &["importdescriptors", &payload]).is_none() {
+        eprintln!("warning: importdescriptors failed on the {node}");
+        return false;
+    }
+    true
+}
+
 /// Create/load `miner-hd` and make sure it owns the demo payout key:
 /// import the test-vector BIP44 receive/change chains (legacy pkh +
 /// bech32 wpkh) when it does not. Fresh imports rescan from 0, so the
@@ -1152,28 +1189,7 @@ pub fn ensure_hd_wallet_on(
         format!("wpkh({HD_ACCOUNT_XPRV}/0/*)"),
         format!("wpkh({HD_ACCOUNT_XPRV}/1/*)"),
     ];
-    let mut descs = Vec::new();
-    for (i, body) in bodies.iter().enumerate() {
-        let desc = call(None, &["getdescriptorinfo", body]).and_then(|out| {
-            let v = serde_json::from_str::<serde_json::Value>(&out).ok()?;
-            // Core v32 getdescriptorinfo strips private keys from its
-            // `descriptor` field; keep our tprv body and take only the
-            // checksum.
-            let c = v["checksum"].as_str()?;
-            Some(format!("{body}#{c}"))
-        });
-        let Some(d) = desc else {
-            eprintln!("warning: getdescriptorinfo failed on the {node}");
-            return false;
-        };
-        descs.push(serde_json::json!({
-            "desc": d, "timestamp": 0, "active": true,
-            "internal": i % 2 == 1, "range": [0, 999],
-        }));
-    }
-    let payload = serde_json::Value::Array(descs).to_string();
-    if call(Some(WALLET), &["importdescriptors", &payload]).is_none() {
-        eprintln!("warning: importdescriptors failed on the {node}");
+    if !import_wallet_descriptors(call, node, WALLET, &bodies) {
         return false;
     }
     // importdescriptors reports per-item failures inside a successful call;
@@ -1333,24 +1349,93 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
 /// only; a testing aid for following flows in the GUI and
 /// listtransactions. Wallets are created (or loaded) and funded once
 /// from miner-hd.
-/// Create the Alice/Bob/Charlie demo wallets and fund them from
-/// miner-hd until each holds more than 0.5 BTC. Shared by --tx-notes
-/// and --coinjoin-spam so either flag works standalone.
+/// The deterministic demo-party wallets for the CoinJoin: one branch
+/// of the shared test-vector account each (receive + change chains,
+/// bech32 only). Same keys on every coordinator, in the sidecar AND
+/// the Qt GUI (each node keeps its own wallet files), and nothing is
+/// lost on a wipe — unlike the random-seed wallets these replace.
+pub const DEMO_PARTY_WALLETS: [(&str, &str); 3] =
+    [("alice", "9"), ("bob", "10"), ("charlie", "11")];
+
+/// Create/load one party wallet on `node` and seed it with its branch
+/// when not already seeded (probe listdescriptors for the branch path,
+/// so an existing random-seeded wallet gets UPGRADED in place — its
+/// old keys stay spendable, new addresses come from the deterministic
+/// branch).
+fn ensure_party_wallet_on(
+    call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
+    node: &str,
+    name: &str,
+    branch: &str,
+) -> bool {
+    let loaded = call(Some(name), &["getwalletinfo"]).is_some()
+        || call(None, &["loadwallet", name]).is_some()
+        || call(
+            None,
+            // blank=true: no random seed descriptors, only ours.
+            &[
+                "createwallet", name, "false", "true", "", "false", "true",
+                "true",
+            ],
+        )
+        .is_some();
+    if !loaded {
+        eprintln!("warning: could not create/load {node} wallet '{name}'");
+        return false;
+    }
+    let seeded = call(Some(name), &["listdescriptors"])
+        .map(|out| out.contains(&format!("/{branch}/0/*")))
+        .unwrap_or(false);
+    if seeded {
+        return true;
+    }
+    let bodies = [
+        format!("wpkh({HD_ACCOUNT_XPRV}/{branch}/0/*)"),
+        format!("wpkh({HD_ACCOUNT_XPRV}/{branch}/1/*)"),
+    ];
+    let ok = import_wallet_descriptors(call, node, name, &bodies);
+    if ok {
+        println!(
+            "{node} wallet '{name}': deterministic test-vector branch \
+             /{branch} imported (rescanning from 0)"
+        );
+    }
+    ok
+}
+
+/// Create the Alice/Bob/Charlie demo wallets (deterministic test-vector
+/// branches — see DEMO_PARTY_WALLETS) on the wallet sidecar and the Qt
+/// GUI, and fund them from miner-hd until each holds more than 0.5 BTC.
+/// Shared by --tx-notes and --coinjoin-spam so either flag works
+/// standalone. The funding lives on the sidecar: those are the wallets
+/// that sign and transmit.
 fn ensure_note_wallets() -> bool {
     if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
         return false;
     }
-    for w in TX_NOTE_WALLETS {
-        if wbtc(Some(w), &["getwalletinfo"]).is_none() {
-            let _ = wbtc(None, &["createwallet", w]);
-            let _ = wbtc(Some(w), &["loadwallet", w]);
+    for (name, branch) in DEMO_PARTY_WALLETS {
+        let _ = ensure_party_wallet_on(
+            &|wallet, args| wbtc(wallet, args),
+            "sidecar",
+            name,
+            branch,
+        );
+        if qbtc(None, &["getblockchaininfo"]).is_some() {
+            let _ = ensure_party_wallet_on(
+                &|wallet, args| qbtc(wallet, args),
+                "Qt GUI node",
+                name,
+                branch,
+            );
         }
-        let funded = wbtc(Some(w), &["getbalance"])
+    }
+    for (name, _) in DEMO_PARTY_WALLETS {
+        let funded = wbtc(Some(name), &["getbalance"])
             .and_then(|b| b.parse::<f64>().ok())
             .map(|b| b > 0.5)
             .unwrap_or(false);
         if !funded {
-            let addr = wbtc(Some(w), &["getnewaddress"]);
+            let addr = wbtc(Some(name), &["getnewaddress"]);
             if let Some(a) = addr {
                 let _ = wbtc(
                     Some("miner-hd"),
@@ -1761,6 +1846,17 @@ pub fn start_gui(
     // The GUI also gets the test-vector HD wallet: the bootstrap coins
     // show next to the miner-N reward wallets.
     ensure_qt_hd_wallet();
+    // The demo parties live in the GUI too: same deterministic branches
+    // as the sidecar copies (ensure_note_wallets may have run before
+    // the Qt RPC was up).
+    for (name, branch) in DEMO_PARTY_WALLETS {
+        let _ = ensure_party_wallet_on(
+            &|wallet, args| qbtc(wallet, args),
+            "Qt GUI node",
+            name,
+            branch,
+        );
+    }
     None
 }
 
