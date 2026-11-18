@@ -103,6 +103,16 @@ pub struct Args {
     #[arg(long, help_heading = "Chain", default_value_t = 0.0)]
     pub tx_spam: f64,
 
+    /// Mempool size cap for every launched node, MB.
+    ///
+    /// rbitcoin gets --mempool-size-mb N (N × 1e6 weight units), the
+    /// Core-shaped wallet/Qt nodes -maxmempool=N. Default 1024 — the
+    /// tx demos and per-block joins accumulate fast on the private
+    /// signet's 30s blocks, and the pool mines whatever the mempool
+    /// holds.
+    #[arg(long, help_heading = "Chain", default_value_t = 1024)]
+    pub mempool_size_mb: u32,
+
     /// Alice/Bob/Charlie labeled flows every SECS seconds.
     ///
     /// Small cyclic sends between three demo wallets, every transaction

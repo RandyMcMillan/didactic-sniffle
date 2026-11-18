@@ -625,8 +625,13 @@ pub fn run() {
         private_pool,
         args.signet_block_time,
         &args.signetchallenge,
+        args.mempool_size_mb,
     );
-    let _wallet_ok = chain::start_wallet_sidecar(net, &args.signetchallenge);
+    let _wallet_ok = chain::start_wallet_sidecar(
+        net,
+        &args.signetchallenge,
+        args.mempool_size_mb,
+    );
     // The tx demos flood only disposable local chains: regtest, or a
     // CUSTOM signet (a --signetchallenge that is not Core's default).
     // The official signet is never spammed.
@@ -661,7 +666,7 @@ pub fn run() {
         chain::start_signet_minter(args.signet_block_time, net);
     }
     if args.gui {
-        chain::start_gui(net, &args.signetchallenge);
+        chain::start_gui(net, &args.signetchallenge, args.mempool_size_mb);
     }
 
     let _ = std::fs::create_dir_all(paths::ipfs_home());

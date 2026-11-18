@@ -158,6 +158,7 @@ fn rbitcoin_node_argv(
     private_pool: bool,
     addnode: Option<String>,
     challenge: &str,
+    mempool_mb: u32,
 ) -> Vec<String> {
     let mut argv: Vec<String> = network_argv(net, signet_block_time, challenge);
     argv.extend([
@@ -173,6 +174,10 @@ fn rbitcoin_node_argv(
         data.join("sv2-authority.key")
             .to_string_lossy()
             .into_owned(),
+        // Headroom for the demo traffic the pool then mines; N × 1e6
+        // weight units, not MiB.
+        "--mempool-size-mb".into(),
+        mempool_mb.to_string(),
     ]);
     // BIP14 identity: every node we launch marks the pool and its
     // chain in the subversion — the first thing a peer sees in the
@@ -218,6 +223,7 @@ fn core_node_argv(
     p2p_port: u16,
     rpc_port: u16,
     challenge: &str,
+    mempool_mb: u32,
 ) -> Vec<String> {
     let mut v = vec![
         format!("-chain={}", net.as_str()),
@@ -227,6 +233,9 @@ fn core_node_argv(
         format!("-rpcuser={RPC_USER}"),
         format!("-rpcpassword={RPC_PASSWORD}"),
         format!("-fallbackfee={FALLBACK_FEE}"),
+        // Headroom for the demo traffic, same policy as
+        // rbitcoin-node's --mempool-size-mb.
+        format!("-maxmempool={mempool_mb}"),
         // Zero-fee admission, same policy as rbitcoin-node above: the
         // wallet/Qt nodes take the pool's zero-fee anchors through
         // sendrawtransaction.
@@ -674,6 +683,7 @@ pub fn ensure_chain_node(
     private_pool: bool,
     signet_block_time: u16,
     challenge: &str,
+    mempool_mb: u32,
 ) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
@@ -703,6 +713,7 @@ pub fn ensure_chain_node(
             private_pool,
             addnode,
             challenge,
+            mempool_mb,
         );
         let child = Command::new(&bin)
             .args(&argv)
@@ -856,7 +867,11 @@ fn core_bin(name: &str, net: ChainNet) -> Option<String> {
 /// On testnet5 the binary must know the chain: point BITCOIND_BIN at a
 /// testnet5-capable build (e.g. the in-tree ./testnet5 build); stock Core
 /// v32 answers "Unknown chain testnet5" and dies.
-pub fn start_wallet_sidecar(net: ChainNet, challenge: &str) -> bool {
+pub fn start_wallet_sidecar(
+    net: ChainNet,
+    challenge: &str,
+    mempool_mb: u32,
+) -> bool {
     if net == ChainNet::Testnet5
         && std::env::var("BITCOIND_BIN")
             .ok()
@@ -920,6 +935,7 @@ pub fn start_wallet_sidecar(net: ChainNet, challenge: &str) -> bool {
             WALLET_P2P_PORT,
             WALLET_RPC_PORT,
             challenge,
+            mempool_mb,
         ));
         let child = Command::new(&bin)
             .args(&argv)
@@ -1474,7 +1490,11 @@ pub fn qt_datadir() -> String {
         .unwrap_or_else(|_| "./data-qt".to_string())
 }
 
-pub fn start_gui(net: ChainNet, challenge: &str) -> Option<String> {
+pub fn start_gui(
+    net: ChainNet,
+    challenge: &str,
+    mempool_mb: u32,
+) -> Option<String> {
     // BITCOIN_QT_BIN wins; on testnet5 the in-tree t5 build is REQUIRED
     // (stock Core answers "Unknown chain testnet5" and dies, and a silent
     // fallback would open a regtest GUI against a testnet5 mesh). Missing
@@ -1619,6 +1639,7 @@ pub fn start_gui(net: ChainNet, challenge: &str) -> Option<String> {
             QT_P2P_PORT,
             QT_RPC_PORT,
             challenge,
+            mempool_mb,
         ));
         match qt_cmd
             .args(&qt_argv)
@@ -2077,12 +2098,17 @@ mod tests {
             false,
             None,
             SIGNET_CHALLENGE_OP_TRUE,
+            1024,
         );
         let pos = rb
             .windows(2)
             .position(|w| w == ["--min-relay-tx-fee", "0"])
             .expect("rbitcoin-node argv must carry --min-relay-tx-fee 0");
         assert!(pos > 1, "fee policy follows the network selector");
+        assert!(
+            rb.iter().any(|a| a == "--mempool-size-mb"),
+            "rbitcoin-node argv must size the mempool"
+        );
 
         for listen in [false, true] {
             let core = core_node_argv(
@@ -2092,10 +2118,15 @@ mod tests {
                 18646,
                 18643,
                 SIGNET_CHALLENGE_OP_TRUE,
+                1024,
             );
             assert!(
                 core.iter().any(|a| a == "-minrelaytxfee=0"),
                 "core argv (listen={listen}) must admit zero fee"
+            );
+            assert!(
+                core.iter().any(|a| a == "-maxmempool=1024"),
+                "core argv (listen={listen}) must size the mempool"
             );
         }
     }
@@ -2116,6 +2147,7 @@ mod tests {
                 18646,
                 18643,
                 SIGNET_CHALLENGE_DEFAULT,
+                1024,
             );
             assert!(
                 core.iter().any(|a| a == "-connect=127.0.0.1:38333"),
@@ -2173,6 +2205,7 @@ mod tests {
             18646,
             18643,
             SIGNET_CHALLENGE_OP_TRUE,
+            1024,
         );
         assert!(
             core.iter().any(|a| a
@@ -2188,6 +2221,7 @@ mod tests {
             18646,
             18643,
             SIGNET_CHALLENGE_DEFAULT,
+            1024,
         );
         assert!(core
             .iter()
@@ -2202,6 +2236,7 @@ mod tests {
                 18646,
                 18643,
                 SIGNET_CHALLENGE_OP_TRUE,
+                1024,
             );
             assert!(
                 !core.iter().any(|a| a.starts_with("-signetchallenge")),
@@ -2293,6 +2328,7 @@ mod tests {
             false,
             None,
             SIGNET_CHALLENGE_OP_TRUE,
+            1024,
         );
         assert!(
             rb.iter().any(|a| a == "--ua-comment=gnostr-pool"),
@@ -2310,6 +2346,7 @@ mod tests {
             18646,
             18643,
             SIGNET_CHALLENGE_OP_TRUE,
+            1024,
         );
         assert!(
             core.iter().any(|a| a == "-uacomment=gnostr-pool"),
