@@ -117,6 +117,34 @@ zero-fee anchor tx → mined → txid read back with getrawtransaction.
   (`data/signet/<challenge-fingerprint>/payout-audit.jsonl`); anchors
   begin once coinbases mature (~block 101 on the private signet).
 
+## Economy scenarios (--coinjoin-spam)
+
+Per-block, deterministic in the height (every coordinator replays the
+same story). Columns: **public** = verifiable by anyone with chain
+access; **private** = verifiable only by the pool/entities.
+
+- cmd:
+
+  cargo run --bin gnostr-pool-coordinator -- --chain signet --signetchallenge 51 --signet-block-time 30 --miners 5 --dashboard --tx-spam 1 --coinjoin-spam --gui
+
+| # | Scenario | Public proof | Private proof |
+|---|----------|--------------|---------------|
+| S1 | User CoinJoin — 2–5 of alice..erin, varying amounts | A tx in the block with N inputs and N equal outputs plus an OP_RETURN (the tip hash); zero fee | Each party's sealed entity record opens with its own key (jobs::entity tests); the entities root is in the window commitment |
+| S2 | Miner↔miner CoinJoin — `miner-N@…` wallets join each other | Same shape, inputs spend reward-wallet utxos; labels name the miners | The split that funded them: `reward-accounts.json` + the pools' `.scores` files; payout legs' SIGHASH_SINGLE signatures (jobs::payout tests) |
+| S3 | Mixed join — users and miners in one CoinJoin | Both input classes in one tx | Both private columns above, one tx |
+| S4 | Ordinary peer payments | Small 1-in/2-out spends between named wallets, labeled | — (fully public by design) |
+| S5 | UTXO consolidations | A party sweeps up to 6 small utxos into one output | — (fully public) |
+
+- inspect any of them on the running stack:
+
+  bitcoin-cli -rpcport=18443 -rpcuser=pleb -rpcpassword=pleb getblock <hash> 2
+
+  bitcoin-cli -rpcport=18443 -rpcuser=pleb -rpcpassword=pleb getrawtransaction <txid> true
+
+- the unit proofs behind the private column:
+
+  cargo test --lib jobs
+
 ## Known gaps
 
 - **signet sidecar sync**: the wallet/Qt Core nodes connect to
