@@ -1548,8 +1548,12 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 /// output at least `min_sats` (the round amount plus margin), so the
 /// join stays small and the equal outputs it creates are next round's
 /// inputs.
-fn party_utxo(wallet: &str, min_sats: u64) -> Option<(String, u32, u64)> {
-    let text = pcall(Some(wallet), &["listunspent", "0"])?;
+fn party_utxo(
+    wallet: &str,
+    min_sats: u64,
+    sidecar: bool,
+) -> Option<(String, u32, u64)> {
+    let text = ncall(sidecar, Some(wallet), &["listunspent", "0"])?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     // chain::rpc already unwraps the result envelope — this IS the array.
     v.as_array()?
@@ -1610,6 +1614,34 @@ fn pcall(wallet: Option<&str>, args: &[&str]) -> Option<String> {
     wbtc(wallet, args).or_else(|| qbtc(wallet, args))
 }
 
+/// Route a call to the node that OWNS the wallet: the demo users live
+/// on the sidecar (Qt holds display-only copies), the miner reward
+/// wallets live on whichever node ensure_reward_accounts put them on.
+/// Mixing copies is what bit us: two wallet files with the same name
+/// but divergent address books produce "Witness program hash
+/// mismatch" at signing time.
+fn ncall(sidecar: bool, wallet: Option<&str>, args: &[&str]) -> Option<String> {
+    if sidecar {
+        wbtc(wallet, args)
+    } else {
+        qbtc(wallet, args)
+    }
+}
+
+/// A tx label lands in BOTH nodes' copies of the wallet — the GUI
+/// lists the Qt node's wallets, the economy spends the sidecar's;
+/// same keys, different wallet files, and Core labels are per-file.
+fn label_tx_both(wallet: &str, txid: &str, note: &str) {
+    let _ = wbtc(Some(wallet), &["settxlabel", txid, note]);
+    let _ = qbtc(Some(wallet), &["settxlabel", txid, note]);
+}
+
+/// Same for address labels.
+fn label_addr_both(wallet: &str, addr: &str, label: &str) {
+    let _ = wbtc(Some(wallet), &["setlabel", addr, label]);
+    let _ = qbtc(Some(wallet), &["setlabel", addr, label]);
+}
+
 /// Does this loaded wallet name belong to a miner's reward account
 /// (`miner-N`, optionally `@<pool fingerprint>`)? miner-hd and the
 /// demo users are not. Pure for testing.
@@ -1652,16 +1684,20 @@ fn join_scenario(height: u64) -> u8 {
     }
 }
 
-/// Everyone in today's economy: the deterministic demo users plus
-/// the loaded miner reward wallets (weight 60 — they mine more than
-/// they join).
-fn participants() -> Vec<(String, u8)> {
-    let mut v: Vec<(String, u8)> = DEMO_PARTY_WALLETS
+/// Everyone in today's economy: the deterministic demo users (always
+/// the sidecar's copies) plus the loaded miner reward wallets (weight
+/// 60 — they mine more than they join), tagged with the node that
+/// owns them so every call routes there.
+fn participants() -> Vec<(String, u8, bool)> {
+    let mut v: Vec<(String, u8, bool)> = DEMO_PARTY_WALLETS
         .iter()
-        .map(|(n, _, w)| (n.to_string(), *w))
+        .map(|(n, _, w)| (n.to_string(), *w, true))
         .collect();
     for m in miner_reward_wallets() {
-        v.push((m, 60));
+        // The owner is whichever node actually loads the wallet.
+        let sidecar =
+            wbtc(Some(&m), &["getwalletinfo"]).is_some();
+        v.push((m, 60, sidecar));
     }
     v
 }
@@ -1669,11 +1705,11 @@ fn participants() -> Vec<(String, u8)> {
 fn economy_tick(height: u64, tip: &str) {
     let everyone = participants();
     run_coinjoin(height, tip, &everyone);
-    for (name, weight) in &everyone {
+    for (name, weight, sidecar) in &everyone {
         if pays_peer(height, name, *weight) {
             peer_payment(height, name, &everyone);
         }
-        maybe_consolidate(height, name);
+        maybe_consolidate(height, name, *sidecar);
     }
 }
 
@@ -1684,37 +1720,37 @@ fn economy_tick(height: u64, tip: &str) {
 /// margin and receives an equal output; miner-hd takes the
 /// coordinator remainder. Parties without a qualifying utxo get a
 /// top-up so the economy keeps turning.
-fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
+fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     let scenario = join_scenario(height);
     let label = match scenario {
         0 => "users",
         1 => "miners",
         _ => "mixed",
     };
-    let candidates: Vec<&(String, u8)> = everyone
+    let candidates: Vec<&(String, u8, bool)> = everyone
         .iter()
-        .filter(|(n, _)| match scenario {
+        .filter(|(n, _, _)| match scenario {
             0 => !is_miner_reward_wallet(n),
             1 => is_miner_reward_wallet(n),
             _ => true,
         })
         .collect();
     let amount = join_amount_sats(height);
-    let mut parties: Vec<(&str, (String, u32, u64))> = Vec::new();
+    let mut parties: Vec<(&str, (String, u32, u64), bool)> = Vec::new();
     let mut total_in = 0u64;
-    for (name, weight) in candidates {
+    for (name, weight, sidecar) in candidates {
         if !joins_coinjoin(height, name, *weight) {
             continue;
         }
-        match party_utxo(name, amount + 5_000) {
+        match party_utxo(name, amount + 5_000, *sidecar) {
             Some(u) => {
                 total_in += u.2;
-                parties.push((name.as_str(), u));
+                parties.push((name.as_str(), u, *sidecar));
             }
             None => {
                 // The economy rolls on: refill the party from miner-hd
                 // and let it join next block.
-                let addr = pcall(Some(name), &["getnewaddress"]);
+                let addr = ncall(*sidecar, Some(name), &["getnewaddress"]);
                 if let Some(a) = addr {
                     if let Some(txid) = pcall(
                         Some("miner-hd"),
@@ -1725,11 +1761,8 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
                             short_name(name)
                         );
                         let txid = txid.trim_matches('"').to_string();
-                        let _ = pcall(
-                            Some("miner-hd"),
-                            &["settxlabel", &txid, &note],
-                        );
-                        let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
+                        label_tx_both("miner-hd", &txid, &note);
+                        label_tx_both(name, &txid, &note);
                     }
                 }
             }
@@ -1741,7 +1774,7 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
     let inputs: String = {
         let arr: Vec<String> = parties
             .iter()
-            .map(|(_, (txid, vout, _))| {
+            .map(|(_, (txid, vout, _), _)| {
                 format!("{{\"txid\":\"{txid}\",\"vout\":{vout}}}")
             })
             .collect();
@@ -1756,9 +1789,9 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
         tip.to_string()
     };
     let mut outputs = serde_json::json!({ "data": data });
-    for (name, _) in &parties {
-        if let Some(a) = pcall(Some(name), &["getnewaddress"]) {
-            let _ = pcall(Some(name), &["setlabel", &a, "coinjoin join"]);
+    for (name, _, sidecar) in &parties {
+        if let Some(a) = ncall(*sidecar, Some(name), &["getnewaddress"]) {
+            label_addr_both(name, &a, "coinjoin join");
             outputs[a] = serde_json::json!(amount as f64 / 1e8);
         }
     }
@@ -1773,21 +1806,32 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
         &["createrawtransaction", &inputs, &outputs.to_string()],
     ) {
         Some(r) => r,
-        None => return,
+        None => {
+            eprintln!("DBG join h{height}: createrawtransaction failed");
+            return;
+        }
     };
     // Each party signs its own input(s); Core preserves the sigs
     // already present, so sequential signing composes.
     let mut hex_tx = raw;
-    for (name, _) in &parties {
-        let resp =
-            pcall(Some(name), &["signrawtransactionwithwallet", &hex_tx]);
+    for (name, _, sidecar) in &parties {
+        let resp = ncall(
+            *sidecar,
+            Some(name),
+            &["signrawtransactionwithwallet", &hex_tx],
+        );
         hex_tx = match resp.and_then(|r| {
             serde_json::from_str::<serde_json::Value>(&r)
                 .ok()
                 .and_then(|j| j["result"]["hex"].as_str().map(String::from))
         }) {
             Some(h) => h,
-            None => return,
+            None => {
+                eprintln!(
+                    "--coinjoin-spam: block {height}: {name} could not sign"
+                );
+                return;
+            }
         };
     }
     let out = crate::jobs::submit::submit_with_retry(
@@ -1800,26 +1844,30 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
         let txid = out.txid.unwrap_or_else(|| "txid?".to_string());
         let who = parties
             .iter()
-            .map(|(n, _)| short_name(n))
+            .map(|(n, _, _)| short_name(n))
             .collect::<Vec<_>>()
             .join("+");
+        // The label carries the OP_RETURN payload (the GUI user gets
+        // the memo / the block report without decoding hex).
         let note = if scenario == 1 {
             format!(
-                "coinjoin height {height} ({label}) · {who} in → {}                  equal outs · {}",
+                "coinjoin height {height} ({label}) · {who} in → {} \
+                 equal outs · {} · opreturn {tip}",
                 parties.len(),
                 miner_memo(height, &parties)
             )
         } else {
             format!(
-                "coinjoin height {height} ({label}) · {who} in → {} equal outs",
+                "coinjoin height {height} ({label}) · {who} in → {} \
+                 equal outs · opreturn {tip}",
                 parties.len()
             )
         };
         // Every party's wallet tells the same story in the GUI.
-        for (name, _) in &parties {
-            let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
+        for (name, _, _) in &parties {
+            label_tx_both(name, &txid, &note);
         }
-        let _ = pcall(Some("miner-hd"), &["settxlabel", &txid, &note]);
+        label_tx_both("miner-hd", &txid, &note);
         println!("--coinjoin-spam: {note} — {txid}");
     } else {
         eprintln!(
@@ -1851,16 +1899,19 @@ const MINER_MEMOS: [&str; 6] = [
     "watch the time drift",
 ];
 
-fn miner_memo(height: u64, parties: &[(&str, (String, u32, u64))]) -> String {
+fn miner_memo(
+    height: u64,
+    parties: &[(&str, (String, u32, u64), bool)],
+) -> String {
     let phrase = MINER_MEMOS
         [(draw(height, "memo", "miners") as usize) % MINER_MEMOS.len()];
     let from = parties
         .first()
-        .map(|(n, _)| short_name(n))
+        .map(|(n, _, _)| short_name(n))
         .unwrap_or_else(|| "miner".into());
     let to = parties
         .get(1)
-        .map(|(n, _)| short_name(n))
+        .map(|(n, _, _)| short_name(n))
         .unwrap_or_else(|| "pool".into());
     format!("{from}->{to}: {phrase}")
 }
@@ -1871,20 +1922,28 @@ fn hex_memo(text: &str) -> String {
 
 /// An ordinary payment: the party sends a small amount to a
 /// deterministic peer — normal-wallet behavior between joins.
-fn peer_payment(height: u64, from: &str, everyone: &[(String, u8)]) {
-    let peers: Vec<&str> = everyone
+fn peer_payment(
+    height: u64,
+    from: &str,
+    everyone: &[(String, u8, bool)],
+) {
+    let peers: Vec<(&str, bool)> = everyone
         .iter()
-        .map(|(n, _)| n.as_str())
-        .filter(|n| *n != from)
+        .map(|(n, _, s)| (n.as_str(), *s))
+        .filter(|(n, _)| *n != from)
         .collect();
-    let to = peers[(draw(height, from, "peer") as usize) % peers.len()];
+    let (to, to_sidecar) =
+        peers[(draw(height, from, "peer") as usize) % peers.len()];
     let amount = pay_amount_sats(height);
-    let addr = match pcall(Some(to), &["getnewaddress"]) {
+    let addr = match ncall(to_sidecar, Some(to), &["getnewaddress"]) {
         Some(a) => a,
         None => return,
     };
-    let _ = pcall(Some(to), &["setlabel", &addr, &format!("from {from}")]);
-    let sent = wbtc(
+    label_addr_both(to, &addr, &format!("from {from}"));
+    let from_sidecar = wbtc(Some(from), &["getwalletinfo"]).is_some()
+        || !qbtc(Some(from), &["getwalletinfo"]).is_some();
+    let sent = ncall(
+        from_sidecar,
         Some(from),
         &[
             "sendtoaddress",
@@ -1904,19 +1963,19 @@ fn peer_payment(height: u64, from: &str, everyone: &[(String, u8)]) {
         );
         // Both wallets carry the label — the GUI shows origin on the
         // receiving side as it lands.
-        let _ = pcall(Some(from), &["settxlabel", &txid, &note]);
-        let _ = pcall(Some(to), &["settxlabel", &txid, &note]);
+        label_tx_both(from, &txid, &note);
+        label_tx_both(to, &txid, &note);
         println!("--coinjoin-spam: pay {note} — {txid}");
     }
 }
 
 /// A consolidation: with several small utxos, the party sweeps up to
 /// six of them into one self output (zero fee) — normal-wallet hygiene.
-fn maybe_consolidate(height: u64, name: &str) {
+fn maybe_consolidate(height: u64, name: &str, sidecar: bool) {
     if !consolidates(height, name) {
         return;
     }
-    let text = match pcall(Some(name), &["listunspent", "0"]) {
+    let text = match ncall(sidecar, Some(name), &["listunspent", "0"]) {
         Some(t) => t,
         None => return,
     };
@@ -1952,7 +2011,7 @@ fn maybe_consolidate(height: u64, name: &str) {
             .collect::<Vec<_>>()
             .join(",")
     );
-    let self_addr = match pcall(Some(name), &["getnewaddress"]) {
+    let self_addr = match ncall(sidecar, Some(name), &["getnewaddress"]) {
         Some(a) => a,
         None => return,
     };
@@ -1962,7 +2021,7 @@ fn maybe_consolidate(height: u64, name: &str) {
             Some(r) => r,
             None => return,
         };
-    let signed = pcall(Some(name), &["signrawtransactionwithwallet", &raw])
+    let signed = ncall(sidecar, Some(name), &["signrawtransactionwithwallet", &raw])
         .and_then(|r| {
             serde_json::from_str::<serde_json::Value>(&r)
                 .ok()
@@ -1982,7 +2041,7 @@ fn maybe_consolidate(height: u64, name: &str) {
                 capitalize(name),
                 take.len()
             );
-            let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
+            label_tx_both(name, &txid, &note);
             println!("--coinjoin-spam: {note} — {txid}");
         }
     }
@@ -2719,8 +2778,8 @@ mod tests {
     #[test]
     fn miner_memos_are_deterministic_and_lossless() {
         let parties = vec![
-            ("miner-1@97e2f288", ("ab".repeat(32), 0, 100_000u64)),
-            ("miner-2@97e2f288", ("cd".repeat(32), 1, 100_000u64)),
+            ("miner-1@97e2f288", ("ab".repeat(32), 0, 100_000u64), true),
+            ("miner-2@97e2f288", ("cd".repeat(32), 1, 100_000u64), true),
         ];
         let m1 = miner_memo(7, &parties);
         assert_eq!(m1, miner_memo(7, &parties), "same height, same memo");
