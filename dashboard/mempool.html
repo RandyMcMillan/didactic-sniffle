@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Mempool — gnostr-pool</title>
-    <link rel="preload" href="style.css?v=48" as="style">
-    <link rel="stylesheet" href="style.css?v=48">
+    <link rel="preload" href="style.css?v=49" as="style">
+    <link rel="stylesheet" href="style.css?v=49">
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
 </head>
 <body data-view="mempool">
@@ -59,10 +59,12 @@
             </div>
             <!-- the legend should disappear when the bubble view is at its minimum height -->
             <div class="legend">
-                <span><span class="swatch" style="background:#00e676"></span>new arrival</span>
-                <span><span class="swatch" style="background:#00b0ff"></span>waiting</span>
-                <span><span class="swatch" style="background:#ffab40"></span>mined (leaving)</span>
-                <span>square size = tx vsize</span>
+                <span><span class="swatch" style="background:#ffd740"></span>anchor</span>
+                <span><span class="swatch" style="background:#c58af9"></span>coinjoin</span>
+                <span><span class="swatch" style="background:#00e676"></span>payment</span>
+                <span><span class="swatch" style="background:#00b0ff"></span>consolidation</span>
+                <span><span class="swatch" style="background:#ffab40"></span>OP_RETURN</span>
+                <span>square size = tx vsize &middot; click a tx below for details</span>
             </div>
         </div>
 
@@ -75,14 +77,16 @@
         <details class="card wide fold">
             <summary><h2>Mempool Transactions <span id="mp-feed-count" class="badge">0</span></h2></summary>
             <table class="mono">
-                <thead><tr><th>TxID</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
+                <thead><tr><th>type</th><th>TxID</th><th>in &rarr; out</th><th>vsize</th><th>fee (BTC)</th><th>age</th></tr></thead>
                 <tbody id="mp-tx-table">
                     <tr><td colspan="4" class="empty">Waiting for mempool feed&hellip;</td></tr>
                 </tbody>
             </table>
         </details>
+
+        <div id="mp-tx-detail" class="card wide tx-detail"></div>
     </main>
 
-    <script src="app.js?v=61"></script>
+    <script src="app.js?v=62"></script>
 </body>
 </html>

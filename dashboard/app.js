@@ -1887,6 +1887,64 @@ function handleTemplate(t) {
         : "—";
 }
 
+// mempool.space-style transaction kinds, classified server-side by
+// sidecars::classify_tx (the feed's "kind" field) and colored here.
+const KIND_COLORS = {
+    anchor: "#ffd740",
+    coinjoin: "#c58af9",
+    consolidation: "#00b0ff",
+    payment: "#00e676",
+    sweep: "#80cbc4",
+    opreturn: "#ffab40",
+    other: "#90a4ae",
+};
+const KIND_LABELS = {
+    anchor: "anchor",
+    coinjoin: "coinjoin",
+    consolidation: "consolidation",
+    payment: "payment",
+    sweep: "sweep",
+    opreturn: "OP_RETURN",
+    other: "tx",
+};
+function kindColor(kind) { return KIND_COLORS[kind] || KIND_COLORS.other; }
+function kindBadge(kind) {
+    const k = KIND_LABELS[kind] ? kind : "other";
+    return "<span class='tx-kind' style='color:" + kindColor(k) +
+        ";border-color:" + kindColor(k) + "'>" + KIND_LABELS[k] + "</span>";
+}
+
+// Decode an OP_RETURN script hex for the detail view: the audit anchor
+// (window + scores + split digests), a miner memo (tip hash + text),
+// a per-block report (tip hash), or printable ASCII.
+function decodeOpReturn(hex) {
+    if (!hex || hex.length < 2 || !hex.startsWith("6a")) return null;
+    const push = hex.slice(2);
+    if (hex.startsWith("6a08") && push.length >= 160) {
+        return {
+            kind: "anchor",
+            window: parseInt(push.slice(0, 16), 16),
+            scores: push.slice(16, 80),
+            split: push.slice(80, 144),
+        };
+    }
+    if (push.length >= 128) {
+        const tip = push.slice(0, 64);
+        let memo = "";
+        for (let i = 64; i + 1 < push.length; i += 2) {
+            const c = parseInt(push.slice(i, i + 2), 16);
+            memo += c >= 32 && c < 127 ? String.fromCharCode(c) : "";
+        }
+        return { kind: memo ? "memo" : "report", tip, memo };
+    }
+    let text = "";
+    for (let i = 0; i + 1 < push.length; i += 2) {
+        const c = parseInt(push.slice(i, i + 2), 16);
+        text += c >= 32 && c < 127 ? String.fromCharCode(c) : ".";
+    }
+    return { kind: "data", text };
+}
+
 function handleMempool(m) {
     if (VIEW !== "mempool") return;
     if (isForeignChain(m)) return;
@@ -1915,6 +1973,7 @@ function handleMempool(m) {
                 vsize: t.vsize || 0,
                 fee: t.fee || 0,
                 time: (t.time || 0) * 1000,
+                kind: t.kind || "other",
                 state: "new",
                 stateAt: now,
             });
@@ -1939,7 +1998,7 @@ function renderTxTable(txs) {
     const tb = el("mp-tx-table");
     tb.innerHTML = "";
     if (!txs.length) {
-        tb.innerHTML = "<tr><td colspan='4' class='empty'>Mempool is empty</td></tr>";
+        tb.innerHTML = "<tr><td colspan='6' class='empty'>Mempool is empty</td></tr>";
         el("mp-feed-count").textContent = 0;
         return;
     }
@@ -1948,13 +2007,69 @@ function renderTxTable(txs) {
     for (const t of txs.slice(0, 25)) {
         const age = t.time ? Math.max(0, Math.round(now / 1000 - t.time)) : "—";
         const tr = document.createElement("tr");
+        tr.className = "tx-row";
         tr.innerHTML =
+            "<td>" + kindBadge(t.kind) + "</td>" +
             "<td class='copyable' title='click to copy'>" + t.txid + "</td>" +
+            "<td>" + (t.vin ?? "—") + " &rarr; " + (t.vout ?? "—") + "</td>" +
             "<td>" + (t.vsize ?? "—") + " vB</td>" +
-            "<td>" + fmtBtc(t.fee) + "</td>" +
+            "<td>" + (t.fee === 0 ? "0 <em>(pool-mined)</em>" : fmtBtc(t.fee)) + "</td>" +
             "<td>" + age + (age === "—" ? "" : "s") + "</td>";
+        tr.addEventListener("click", (ev) => {
+            if (ev.target.classList.contains("copyable")) return;
+            showTxDetail(t);
+        });
         tb.appendChild(tr);
     }
+}
+
+// mempool.space-style transaction detail: an in/out flow, the
+// outputs with values, and every OP_RETURN decoded — the anchor
+// digests, the miner memos, the per-block tip report.
+function showTxDetail(t) {
+    const d = el("mp-tx-detail");
+    if (!d) return;
+    const outs = (t.out || []).map((o) => {
+        const who = o.addr || o.type || "output";
+        return "<li><span class='mono'>" + who + "</span> " +
+            fmtBtc(o.value) + " BTC</li>";
+    }).join("");
+    const more = (t.out || []).length < (t.vout || 0)
+        ? "<li class='dim'>… " + ((t.vout || 0) - (t.out || []).length) +
+          " more outputs</li>" : "";
+    const ops = (t.ops || []).map((h) => {
+        const dec = decodeOpReturn(h);
+        if (!dec) return "";
+        if (dec.kind === "anchor") {
+            return "<div class='op'><span class='tx-kind' style='color:" +
+                KIND_COLORS.anchor + ";border-color:" + KIND_COLORS.anchor +
+                "'>anchor</span> window " + dec.window +
+                "<br>scores " + dec.scores + "<br>split " + dec.split + "</div>";
+        }
+        if (dec.kind === "memo" || dec.kind === "report") {
+            return "<div class='op'><span class='tx-kind' style='color:" +
+                KIND_COLORS.opreturn + ";border-color:" + KIND_COLORS.opreturn +
+                "'>OP_RETURN</span> tip " + dec.tip +
+                (dec.memo ? "<br><em>\u201C" + dec.memo + "\u201D</em>" : "") +
+                "</div>";
+        }
+        return "<div class='op'><span class='tx-kind'>OP_RETURN</span> " +
+            (dec.text || "") + "</div>";
+    }).join("");
+    d.innerHTML =
+        "<div class='tx-detail-head'>" +
+        kindBadge(t.kind) +
+        "<span class='mono copyable' title='click to copy'>" + t.txid + "</span>" +
+        "<button id='mp-detail-close' class='badge'>&times;</button></div>" +
+        "<div class='tx-detail-meta'>" +
+        (t.vsize ?? "—") + " vB &middot; fee " +
+        (t.fee === 0 ? "0 BTC (pool-mined — zero-fee privilege)" : fmtBtc(t.fee)) +
+        " &middot; " + (t.vin ?? "—") + " inputs &rarr; " + (t.vout ?? "—") +
+        " outputs</div>" +
+        (ops ? "<div class='tx-detail-ops'>" + ops + "</div>" : "") +
+        "<ul class='tx-detail-outs mono'>" + outs + more + "</ul>";
+    d.classList.add("open");
+    el("mp-detail-close").addEventListener("click", () => d.classList.remove("open"));
 }
 
 function drawMpSparkline() {
@@ -2040,13 +2155,14 @@ function drawMempool() {
 
     for (const [txid, b] of mp.bubbles) {
         if (b.s == null) continue; // not placed (no room)
-        let color = "#00b0ff";
+        // Fill by transaction kind (mempool.space style); the arrival
+        // state rides on top — green pulse when new, amber fade as it
+        // mines away.
+        let color = kindColor(b.kind);
         let alpha = 0.85;
         if (b.state === "new" && now - b.stateAt < MP_NEW_MS) {
-            color = "#00e676";
             alpha = 0.6 + 0.4 * Math.abs(Math.sin(now / 180)); // pulse
         } else if (b.state === "mined") {
-            color = "#ffab40";
             alpha = Math.max(0, 0.9 * (1 - (now - b.stateAt) / MP_MINED_MS));
         }
 

@@ -474,3 +474,41 @@ body[data-view="peers"] #stale-list { max-height: 30vh; overflow-y: auto; }
     vertical-align: middle;
     white-space: nowrap;
 }
+
+/* Transaction kind badges (mempool.space style) and the tx detail
+   drawer on the mempool page. */
+.tx-kind {
+    display: inline-block;
+    padding: 0 6px;
+    border: 1px solid;
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 16px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+tr.tx-row { cursor: pointer; }
+tr.tx-row:hover td { background: rgba(255, 255, 255, 0.04); }
+.tx-detail { display: none; }
+.tx-detail.open { display: block; }
+.tx-detail-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+.tx-detail-head .mono {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+.tx-detail-meta { color: var(--dim, #8a97a8); margin-bottom: 8px; }
+.tx-detail-ops { margin: 8px 0; }
+.tx-detail-ops .op {
+    margin: 6px 0;
+    padding: 8px 10px;
+    border-left: 3px solid var(--border);
+    overflow-wrap: anywhere;
+}
+.tx-detail-outs { margin: 8px 0 0; padding-left: 18px; }
+.tx-detail-outs .dim { color: var(--dim, #8a97a8); }
+#mp-detail-close { cursor: pointer; }
