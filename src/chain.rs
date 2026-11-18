@@ -1551,8 +1551,8 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 fn party_utxo(wallet: &str, min_sats: u64) -> Option<(String, u32, u64)> {
     let text = pcall(Some(wallet), &["listunspent", "0"])?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    v["result"]
-        .as_array()?
+    // chain::rpc already unwraps the result envelope — this IS the array.
+    v.as_array()?
         .iter()
         .filter_map(|u| {
             Some((
@@ -1906,7 +1906,7 @@ fn maybe_consolidate(height: u64, name: &str) {
         Ok(v) => v,
         Err(_) => return,
     };
-    let mut coins: Vec<(String, u32, u64)> = v["result"]
+    let mut coins: Vec<(String, u32, u64)> = v
         .as_array()
         .map(|arr| {
             arr.iter()
