@@ -1549,7 +1549,7 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 /// join stays small and the equal outputs it creates are next round's
 /// inputs.
 fn party_utxo(wallet: &str, min_sats: u64) -> Option<(String, u32, u64)> {
-    let text = wbtc(Some(wallet), &["listunspent", "0"])?;
+    let text = pcall(Some(wallet), &["listunspent", "0"])?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     v["result"]
         .as_array()?
@@ -1602,41 +1602,121 @@ pub fn start_coinjoin_spam(chain: &str) {
 /// CoinJoin membership and sizes, normal users paying each other,
 /// and occasional utxo consolidations. Transactions are zero-fee —
 /// only the pool's own mining includes them.
+/// Wallet calls with node fallback: the demo users live on the
+/// sidecar (with a Qt mirror); the miner reward wallets live on the
+/// Qt node when the GUI is up, otherwise the sidecar. Sidecar first,
+/// then Qt.
+fn pcall(wallet: Option<&str>, args: &[&str]) -> Option<String> {
+    wbtc(wallet, args).or_else(|| qbtc(wallet, args))
+}
+
+/// Does this loaded wallet name belong to a miner's reward account
+/// (`miner-N`, optionally `@<pool fingerprint>`)? miner-hd and the
+/// demo users are not. Pure for testing.
+fn is_miner_reward_wallet(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("miner-") else {
+        return false;
+    };
+    let digits: String =
+        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return false;
+    }
+    matches!(rest[digits.len()..].chars().next(), None | Some('@'))
+}
+
+/// The miner reward wallets currently loaded (either node).
+fn miner_reward_wallets() -> Vec<String> {
+    pcall(None, &["listwallets"])
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| {
+            v["result"].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|w| w.as_str().map(String::from))
+                    .collect::<Vec<String>>()
+            })
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| is_miner_reward_wallet(w))
+        .collect()
+}
+
+/// Which economy scenario this block's join runs: 0 = demo users,
+/// 1 = miner-to-miner, 2 = mixed. Deterministic in the height.
+fn join_scenario(height: u64) -> u8 {
+    match draw(height, "scenario", "join") % 100 {
+        d if d < 40 => 0,
+        d if d < 75 => 1,
+        _ => 2,
+    }
+}
+
+/// Everyone in today's economy: the deterministic demo users plus
+/// the loaded miner reward wallets (weight 60 — they mine more than
+/// they join).
+fn participants() -> Vec<(String, u8)> {
+    let mut v: Vec<(String, u8)> = DEMO_PARTY_WALLETS
+        .iter()
+        .map(|(n, _, w)| (n.to_string(), *w))
+        .collect();
+    for m in miner_reward_wallets() {
+        v.push((m, 60));
+    }
+    v
+}
+
 fn economy_tick(height: u64, tip: &str) {
-    run_coinjoin(height, tip);
-    for (name, _, weight) in DEMO_PARTY_WALLETS {
-        if pays_peer(height, name, weight) {
-            peer_payment(height, name);
+    let everyone = participants();
+    run_coinjoin(height, tip, &everyone);
+    for (name, weight) in &everyone {
+        if pays_peer(height, name, *weight) {
+            peer_payment(height, name, &everyone);
         }
         maybe_consolidate(height, name);
     }
 }
 
-/// The block's CoinJoin: the parties whose draw lands under their
-/// weight (2-5 of them; some blocks have none — that is fine, the
-/// ordinary activity still runs). Each party contributes one utxo of
-/// at least the round amount plus margin and receives an equal
-/// output; miner-hd takes the coordinator remainder. Parties without
-/// a qualifying utxo get a top-up so the economy keeps turning.
-fn run_coinjoin(height: u64, tip: &str) {
+/// The block's CoinJoin, drawn from the scenario's candidate set:
+/// the parties whose join draw lands under their weight (some blocks
+/// have none — that is fine, the ordinary activity still runs).
+/// Each party contributes one utxo of at least the round amount plus
+/// margin and receives an equal output; miner-hd takes the
+/// coordinator remainder. Parties without a qualifying utxo get a
+/// top-up so the economy keeps turning.
+fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8)]) {
+    let scenario = join_scenario(height);
+    let label = match scenario {
+        0 => "users",
+        1 => "miners",
+        _ => "mixed",
+    };
+    let candidates: Vec<&(String, u8)> = everyone
+        .iter()
+        .filter(|(n, _)| match scenario {
+            0 => !is_miner_reward_wallet(n),
+            1 => is_miner_reward_wallet(n),
+            _ => true,
+        })
+        .collect();
     let amount = join_amount_sats(height);
-    let mut parties = Vec::new();
+    let mut parties: Vec<(&str, (String, u32, u64))> = Vec::new();
     let mut total_in = 0u64;
-    for (name, _, weight) in DEMO_PARTY_WALLETS {
-        if !joins_coinjoin(height, name, weight) {
+    for (name, weight) in candidates {
+        if !joins_coinjoin(height, name, *weight) {
             continue;
         }
         match party_utxo(name, amount + 5_000) {
             Some(u) => {
                 total_in += u.2;
-                parties.push((name, u));
+                parties.push((name.as_str(), u));
             }
             None => {
                 // The economy rolls on: refill the party from miner-hd
                 // and let it join next block.
-                let addr = wbtc(Some(name), &["getnewaddress"]);
+                let addr = pcall(Some(name), &["getnewaddress"]);
                 if let Some(a) = addr {
-                    let _ = wbtc(
+                    let _ = pcall(
                         Some("miner-hd"),
                         &["sendtoaddress", &a, "0.002", "", "", "true"],
                     );
@@ -1658,18 +1738,18 @@ fn run_coinjoin(height: u64, tip: &str) {
     };
     let mut outputs = serde_json::json!({ "data": tip });
     for (name, _) in &parties {
-        if let Some(a) = wbtc(Some(name), &["getnewaddress"]) {
-            let _ = wbtc(Some(name), &["setlabel", &a, "coinjoin join"]);
+        if let Some(a) = pcall(Some(name), &["getnewaddress"]) {
+            let _ = pcall(Some(name), &["setlabel", &a, "coinjoin join"]);
             outputs[a] = serde_json::json!(amount as f64 / 1e8);
         }
     }
     let coord_sats = total_in - amount * parties.len() as u64;
-    if let Some(coord_addr) = wbtc(Some("miner-hd"), &["getnewaddress"]) {
+    if let Some(coord_addr) = pcall(Some("miner-hd"), &["getnewaddress"]) {
         outputs[coord_addr] = serde_json::json!(coord_sats as f64 / 1e8);
     } else {
         return;
     }
-    let raw = match wbtc(
+    let raw = match pcall(
         Some("miner-hd"),
         &["createrawtransaction", &inputs, &outputs.to_string()],
     ) {
@@ -1680,7 +1760,8 @@ fn run_coinjoin(height: u64, tip: &str) {
     // already present, so sequential signing composes.
     let mut hex_tx = raw;
     for (name, _) in &parties {
-        let resp = wbtc(Some(name), &["signrawtransactionwithwallet", &hex_tx]);
+        let resp =
+            pcall(Some(name), &["signrawtransactionwithwallet", &hex_tx]);
         hex_tx = match resp.and_then(|r| {
             serde_json::from_str::<serde_json::Value>(&r)
                 .ok()
@@ -1700,38 +1781,46 @@ fn run_coinjoin(height: u64, tip: &str) {
         let txid = out.txid.unwrap_or_else(|| "txid?".to_string());
         let who = parties
             .iter()
-            .map(|(n, _)| capitalize(n))
+            .map(|(n, _)| short_name(n))
             .collect::<Vec<_>>()
             .join("+");
         let note = format!(
-            "coinjoin height {height} · {who} in → {} equal outs",
+            "coinjoin height {height} ({label}) · {who} in → {} equal outs",
             parties.len()
         );
-        let _ = wbtc(Some("miner-hd"), &["settxlabel", &txid, &note]);
+        let _ = pcall(Some("miner-hd"), &["settxlabel", &txid, &note]);
         println!("--coinjoin-spam: {note} — {txid}");
     } else {
         eprintln!(
-            "--coinjoin-spam: block {height} join rejected: {}",
+            "--coinjoin-spam: block {height} {label} join rejected: {}",
             out.detail
         );
     }
 }
 
+/// A miner's display name drops the @fingerprint suffix.
+fn short_name(wallet: &str) -> String {
+    match wallet.split_once('@') {
+        Some((base, _)) => base.to_string(),
+        None => wallet.to_string(),
+    }
+}
+
 /// An ordinary payment: the party sends a small amount to a
 /// deterministic peer — normal-wallet behavior between joins.
-fn peer_payment(height: u64, from: &str) {
-    let peers: Vec<&str> = DEMO_PARTY_WALLETS
+fn peer_payment(height: u64, from: &str, everyone: &[(String, u8)]) {
+    let peers: Vec<&str> = everyone
         .iter()
-        .map(|(n, _, _)| *n)
+        .map(|(n, _)| n.as_str())
         .filter(|n| *n != from)
         .collect();
     let to = peers[(draw(height, from, "peer") as usize) % peers.len()];
     let amount = pay_amount_sats(height);
-    let addr = match wbtc(Some(to), &["getnewaddress"]) {
+    let addr = match pcall(Some(to), &["getnewaddress"]) {
         Some(a) => a,
         None => return,
     };
-    let _ = wbtc(Some(to), &["setlabel", &addr, &format!("from {from}")]);
+    let _ = pcall(Some(to), &["setlabel", &addr, &format!("from {from}")]);
     let sent = wbtc(
         Some(from),
         &[
@@ -1750,7 +1839,7 @@ fn peer_payment(height: u64, from: &str) {
             capitalize(to),
             amount
         );
-        let _ = wbtc(Some(from), &["settxlabel", &txid, &note]);
+        let _ = pcall(Some(from), &["settxlabel", &txid, &note]);
         println!("--coinjoin-spam: pay {note} — {txid}");
     }
 }
@@ -1761,7 +1850,7 @@ fn maybe_consolidate(height: u64, name: &str) {
     if !consolidates(height, name) {
         return;
     }
-    let text = match wbtc(Some(name), &["listunspent", "0"]) {
+    let text = match pcall(Some(name), &["listunspent", "0"]) {
         Some(t) => t,
         None => return,
     };
@@ -1797,17 +1886,17 @@ fn maybe_consolidate(height: u64, name: &str) {
             .collect::<Vec<_>>()
             .join(",")
     );
-    let self_addr = match wbtc(Some(name), &["getnewaddress"]) {
+    let self_addr = match pcall(Some(name), &["getnewaddress"]) {
         Some(a) => a,
         None => return,
     };
     let outputs = format!("{{\"{}\":{:.8}}}", self_addr, total as f64 / 1e8);
     let raw =
-        match wbtc(Some(name), &["createrawtransaction", &inputs, &outputs]) {
+        match pcall(Some(name), &["createrawtransaction", &inputs, &outputs]) {
             Some(r) => r,
             None => return,
         };
-    let signed = wbtc(Some(name), &["signrawtransactionwithwallet", &raw])
+    let signed = pcall(Some(name), &["signrawtransactionwithwallet", &raw])
         .and_then(|r| {
             serde_json::from_str::<serde_json::Value>(&r)
                 .ok()
@@ -1827,7 +1916,7 @@ fn maybe_consolidate(height: u64, name: &str) {
                 capitalize(name),
                 take.len()
             );
-            let _ = wbtc(Some(name), &["settxlabel", &txid, &note]);
+            let _ = pcall(Some(name), &["settxlabel", &txid, &note]);
             println!("--coinjoin-spam: {note} — {txid}");
         }
     }
@@ -2531,6 +2620,32 @@ mod tests {
                 "-addnode would also sync the public signet (more work)"
             );
         }
+    }
+
+    /// Miner reward wallet names: `miner-N`, optionally @suffixed;
+    /// miner-hd and the demo users are not reward accounts. The
+    /// scenario picker stays in {0,1,2} and varies by height.
+    #[test]
+    fn miner_wallet_matching_and_scenarios() {
+        assert!(is_miner_reward_wallet("miner-1"));
+        assert!(is_miner_reward_wallet("miner-12@97e2f288"));
+        assert!(!is_miner_reward_wallet("miner-hd"));
+        assert!(!is_miner_reward_wallet("alice"));
+        assert!(!is_miner_reward_wallet("miner"));
+        assert!(!is_miner_reward_wallet("miner-x@97e2f288"));
+        assert_eq!(short_name("miner-3@97e2f288"), "miner-3");
+        assert_eq!(short_name("alice"), "alice");
+        for h in 0..64 {
+            assert!(join_scenario(h) <= 2);
+        }
+        let counts = (0..256u64).fold([0u32; 3], |mut c, h| {
+            c[join_scenario(h) as usize] += 1;
+            c
+        });
+        assert!(
+            counts.iter().all(|&c| c > 0),
+            "all three scenarios occur: {counts:?}"
+        );
     }
 
     /// The economy draws are deterministic per height and stagger the
