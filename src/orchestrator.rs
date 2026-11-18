@@ -616,8 +616,22 @@ pub fn run() {
         );
     }
     if args.dashboard {
-        // The bare URL on a line by itself — copy-paste friendly.
-        println!("http://127.0.0.1:{DASHBOARD_PORT}/dashboard/");
+        // The dashboard gets its OWN kubo node and serves the static UI
+        // immediately — something to look at while the chain node,
+        // wallet sidecar, and mesh boot below. It prints the URL itself
+        // once its node answers (only when it truly serves). The full
+        // dashboard::start after the mesh spin-up finds it already
+        // running and attaches the new cluster to the mesh graph (its
+        // existing-owner path).
+        dashboard::start(
+            &[],
+            None,
+            true,
+            &paths::ipfs_home(),
+            DASHBOARD_PORT,
+            &topics,
+            net.as_str(),
+        );
     }
     let btc_node = chain::ensure_chain_node(
         &paths::datadir(),
