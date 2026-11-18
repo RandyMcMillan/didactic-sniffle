@@ -1349,13 +1349,59 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
 /// only; a testing aid for following flows in the GUI and
 /// listtransactions. Wallets are created (or loaded) and funded once
 /// from miner-hd.
-/// The deterministic demo-party wallets for the CoinJoin: one branch
-/// of the shared test-vector account each (receive + change chains,
-/// bech32 only). Same keys on every coordinator, in the sidecar AND
-/// the Qt GUI (each node keeps its own wallet files), and nothing is
-/// lost on a wipe — unlike the random-seed wallets these replace.
-pub const DEMO_PARTY_WALLETS: [(&str, &str); 3] =
-    [("alice", "9"), ("bob", "10"), ("charlie", "11")];
+
+/// The deterministic demo users: one test-vector branch each (receive +
+/// change, bech32) and a CoinJoin activity weight — heavy users join
+/// most blocks, casual users drop in and out, so the per-block joins
+/// vary in membership like real ones. They are normal wallets too:
+/// they pay each other and consolidate utxos (see the economy tick in
+/// start_coinjoin_spam). Same keys on every coordinator, in the
+/// sidecar AND the Qt GUI; nothing is lost on a wipe.
+pub const DEMO_PARTY_WALLETS: [(&str, &str, u8); 5] = [
+    ("alice", "9", 80),
+    ("bob", "10", 70),
+    ("charlie", "11", 55),
+    ("dave", "12", 35),
+    ("erin", "13", 25),
+];
+
+/// Per-user behavior draws: deterministic from (height, name, purpose),
+/// so every coordinator simulates the SAME economy for a chain and a
+/// given height always replays identically. Returns 0..=255.
+fn draw(height: u64, name: &str, purpose: &str) -> u64 {
+    let digest = crate::jobs::crypto::sha256(
+        format!("{height}:{name}:{purpose}").as_bytes(),
+    );
+    digest[0] as u64
+}
+
+/// Does the party join this block's CoinJoin? Weight is a percent.
+fn joins_coinjoin(height: u64, name: &str, weight: u8) -> bool {
+    draw(height, name, "join") % 100 < u64::from(weight)
+}
+
+/// This block's equal-output amount: 0.0005..=0.0015 BTC in 0.00025
+/// steps — joins vary in size like real ones.
+fn join_amount_sats(height: u64) -> u64 {
+    50_000 + (draw(height, "amount", "join") % 5) * 25_000
+}
+
+/// Does the party make an ordinary peer payment this block? About half
+/// the CoinJoin weight — they are normal users who also join.
+fn pays_peer(height: u64, name: &str, weight: u8) -> bool {
+    draw(height, name, "pay") % 100 < u64::from(weight / 2)
+}
+
+/// Ordinary payment amount: 0.0004..=0.0012 BTC.
+fn pay_amount_sats(height: u64) -> u64 {
+    40_000 + (draw(height, "amount", "pay") % 5) * 20_000
+}
+
+/// Consolidation appetite: a party sweeps its dust into one output
+/// roughly every third qualifying block.
+fn consolidates(height: u64, name: &str) -> bool {
+    draw(height, name, "sweep") % 100 < 30
+}
 
 /// Create/load one party wallet on `node` and seed it with its branch
 /// when not already seeded (probe listdescriptors for the branch path,
@@ -1374,7 +1420,13 @@ fn ensure_party_wallet_on(
             None,
             // blank=true: no random seed descriptors, only ours.
             &[
-                "createwallet", name, "false", "true", "", "false", "true",
+                "createwallet",
+                name,
+                "false",
+                "true",
+                "",
+                "false",
+                "true",
                 "true",
             ],
         )
@@ -1413,7 +1465,7 @@ fn ensure_note_wallets() -> bool {
     if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
         return false;
     }
-    for (name, branch) in DEMO_PARTY_WALLETS {
+    for (name, branch, _) in DEMO_PARTY_WALLETS {
         let _ = ensure_party_wallet_on(
             &|wallet, args| wbtc(wallet, args),
             "sidecar",
@@ -1429,7 +1481,7 @@ fn ensure_note_wallets() -> bool {
             );
         }
     }
-    for (name, _) in DEMO_PARTY_WALLETS {
+    for (name, _, _) in DEMO_PARTY_WALLETS {
         let funded = wbtc(Some(name), &["getbalance"])
             .and_then(|b| b.parse::<f64>().ok())
             .map(|b| b > 0.5)
@@ -1491,15 +1543,12 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 // ---------------------------------------------------------------------------
 
 /// The --coinjoin-spam label for one block's join.
-fn coinjoin_note(height: u64) -> String {
-    format!("coinjoin height {height} · Alice+Bob+Charlie in → equal outs")
-}
 
 /// One spendable utxo for a join party: the smallest confirmed-or-not
-/// output at least MIN_PARTY_SATS, so the join stays small and the
-/// equal 0.001 outputs it creates are next round's inputs.
-const MIN_PARTY_SATS: u64 = 110_000;
-fn party_utxo(wallet: &str) -> Option<(String, u32, u64)> {
+/// output at least `min_sats` (the round amount plus margin), so the
+/// join stays small and the equal outputs it creates are next round's
+/// inputs.
+fn party_utxo(wallet: &str, min_sats: u64) -> Option<(String, u32, u64)> {
     let text = wbtc(Some(wallet), &["listunspent", "0"])?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     v["result"]
@@ -1512,7 +1561,7 @@ fn party_utxo(wallet: &str) -> Option<(String, u32, u64)> {
                 (u["amount"].as_f64()? * 1e8).round() as u64,
             ))
         })
-        .filter(|(_, _, sats)| *sats >= MIN_PARTY_SATS)
+        .filter(|(_, _, sats)| *sats >= min_sats)
         .min_by_key(|(_, _, sats)| *sats)
 }
 
@@ -1525,10 +1574,7 @@ pub fn start_coinjoin_spam(chain: &str) {
         return;
     }
     println!(
-        "--coinjoin-spam: one real 3-party CoinJoin per found block — \
-         Alice, Bob and Charlie each sign their own input; the \
-         OP_RETURN reports the block (tip hash); miner-hd takes the \
-         coordinator remainder"
+        "--coinjoin-spam: a simulated economy per block — a CoinJoin          of 2-5 of the demo users (membership and amounts vary by          height), ordinary peer payments, and utxo consolidations;          each user signs its own transactions"
     );
     std::thread::spawn(move || {
         let mut last_tip = String::new();
@@ -1545,107 +1591,254 @@ pub fn start_coinjoin_spam(chain: &str) {
             let height: u64 = crate::chain::btc(&["getblockcount"])
                 .and_then(|h| h.trim().parse().ok())
                 .unwrap_or(0);
-            // A join needs all three parties. Each contributes one
-            // utxo and receives an equal 0.001 output; the remainder
-            // is the coordinator's (miner-hd) — balanced with ZERO
-            // fee, so only the pool's own mining includes it.
-            let mut parties = Vec::new();
-            let mut total_in = 0u64;
-            let mut missing = false;
-            for w in TX_NOTE_WALLETS {
-                match party_utxo(w) {
-                    Some(u) => {
-                        total_in += u.2;
-                        parties.push((w, u));
-                    }
-                    None => {
-                        missing = true;
-                        break;
-                    }
-                }
-            }
-            if missing {
-                eprintln!(
-                    "--coinjoin-spam: a party has no utxo >= {} sats — \
-                     skipping block {height}",
-                    MIN_PARTY_SATS
-                );
-                continue;
-            }
-            let inputs: String = {
-                let arr: Vec<String> = parties
-                    .iter()
-                    .map(|(_, (txid, vout, _))| {
-                        format!("{{\"txid\":\"{txid}\",\"vout\":{vout}}}")
-                    })
-                    .collect();
-                format!("[{}]", arr.join(","))
-            };
-            let mut outputs = serde_json::json!({ "data": tip });
-            for (w, _) in &parties {
-                if let Some(a) = wbtc(Some(w), &["getnewaddress"]) {
-                    let _ =
-                        wbtc(Some(w), &["setlabel", &a, "coinjoin join"]);
-                    outputs[a] = serde_json::json!(0.001);
-                }
-            }
-            let coord = (total_in - 300_000) as f64 / 1e8;
-            let coord_addr =
-                match wbtc(Some("miner-hd"), &["getnewaddress"]) {
-                    Some(a) => a,
-                    None => continue,
-                };
-            outputs[coord_addr.clone()] =
-                serde_json::json!(format!("{coord:.8}").parse::<f64>().unwrap_or(coord));
-            let raw = match wbtc(
-                Some("miner-hd"),
-                &["createrawtransaction", &inputs, &outputs.to_string()],
-            ) {
-                Some(r) => r,
-                None => continue,
-            };
-            // Each party signs its own input(s); Core preserves the
-            // sigs already present, so sequential signing composes
-            // into a complete transaction.
-            let mut hex_tx = raw;
-            for (w, _) in &parties {
-                let resp = wbtc(
-                    Some(w),
-                    &["signrawtransactionwithwallet", &hex_tx],
-                );
-                hex_tx = match resp.and_then(|r| {
-                    serde_json::from_str::<serde_json::Value>(&r)
-                        .ok()
-                        .and_then(|j| {
-                            j["result"]["hex"].as_str().map(String::from)
-                        })
-                }) {
-                    Some(h) => h,
-                    None => break,
-                };
-            }
-            let out = crate::jobs::submit::submit_with_retry(
-                &[crate::jobs::submit::Endpoint::Rpc {
-                    port: RPC_PORT,
-                }],
-                &hex_tx,
-                2,
-                Duration::from_secs(3),
-            );
-            if out.accepted {
-                let txid =
-                    out.txid.unwrap_or_else(|| "txid?".to_string());
-                let note = coinjoin_note(height);
-                let _ = wbtc(Some("miner-hd"), &["settxlabel", &txid, &note]);
-                println!("--coinjoin-spam: {note} — {txid}");
-            } else {
-                eprintln!(
-                    "--coinjoin-spam: block {height} join rejected: {}",
-                    out.detail
-                );
-            }
+            economy_tick(height, &tip);
         }
     });
+}
+
+/// One block of the demo economy. All activity is deterministic in
+/// the height (see the draw helpers), so every coordinator replays
+/// the same economy and the GUI tells a coherent story: varying
+/// CoinJoin membership and sizes, normal users paying each other,
+/// and occasional utxo consolidations. Transactions are zero-fee —
+/// only the pool's own mining includes them.
+fn economy_tick(height: u64, tip: &str) {
+    run_coinjoin(height, tip);
+    for (name, _, weight) in DEMO_PARTY_WALLETS {
+        if pays_peer(height, name, weight) {
+            peer_payment(height, name);
+        }
+        maybe_consolidate(height, name);
+    }
+}
+
+/// The block's CoinJoin: the parties whose draw lands under their
+/// weight (2-5 of them; some blocks have none — that is fine, the
+/// ordinary activity still runs). Each party contributes one utxo of
+/// at least the round amount plus margin and receives an equal
+/// output; miner-hd takes the coordinator remainder. Parties without
+/// a qualifying utxo get a top-up so the economy keeps turning.
+fn run_coinjoin(height: u64, tip: &str) {
+    let amount = join_amount_sats(height);
+    let mut parties = Vec::new();
+    let mut total_in = 0u64;
+    for (name, _, weight) in DEMO_PARTY_WALLETS {
+        if !joins_coinjoin(height, name, weight) {
+            continue;
+        }
+        match party_utxo(name, amount + 5_000) {
+            Some(u) => {
+                total_in += u.2;
+                parties.push((name, u));
+            }
+            None => {
+                // The economy rolls on: refill the party from miner-hd
+                // and let it join next block.
+                let addr = wbtc(Some(name), &["getnewaddress"]);
+                if let Some(a) = addr {
+                    let _ = wbtc(
+                        Some("miner-hd"),
+                        &["sendtoaddress", &a, "0.002", "", "", "true"],
+                    );
+                }
+            }
+        }
+    }
+    if parties.len() < 2 {
+        return;
+    }
+    let inputs: String = {
+        let arr: Vec<String> = parties
+            .iter()
+            .map(|(_, (txid, vout, _))| {
+                format!("{{\"txid\":\"{txid}\",\"vout\":{vout}}}")
+            })
+            .collect();
+        format!("[{}]", arr.join(","))
+    };
+    let mut outputs = serde_json::json!({ "data": tip });
+    for (name, _) in &parties {
+        if let Some(a) = wbtc(Some(name), &["getnewaddress"]) {
+            let _ = wbtc(Some(name), &["setlabel", &a, "coinjoin join"]);
+            outputs[a] = serde_json::json!(amount as f64 / 1e8);
+        }
+    }
+    let coord_sats = total_in - amount * parties.len() as u64;
+    if let Some(coord_addr) = wbtc(Some("miner-hd"), &["getnewaddress"]) {
+        outputs[coord_addr] = serde_json::json!(coord_sats as f64 / 1e8);
+    } else {
+        return;
+    }
+    let raw = match wbtc(
+        Some("miner-hd"),
+        &["createrawtransaction", &inputs, &outputs.to_string()],
+    ) {
+        Some(r) => r,
+        None => return,
+    };
+    // Each party signs its own input(s); Core preserves the sigs
+    // already present, so sequential signing composes.
+    let mut hex_tx = raw;
+    for (name, _) in &parties {
+        let resp = wbtc(Some(name), &["signrawtransactionwithwallet", &hex_tx]);
+        hex_tx = match resp.and_then(|r| {
+            serde_json::from_str::<serde_json::Value>(&r)
+                .ok()
+                .and_then(|j| j["result"]["hex"].as_str().map(String::from))
+        }) {
+            Some(h) => h,
+            None => return,
+        };
+    }
+    let out = crate::jobs::submit::submit_with_retry(
+        &[crate::jobs::submit::Endpoint::Rpc { port: RPC_PORT }],
+        &hex_tx,
+        2,
+        Duration::from_secs(3),
+    );
+    if out.accepted {
+        let txid = out.txid.unwrap_or_else(|| "txid?".to_string());
+        let who = parties
+            .iter()
+            .map(|(n, _)| capitalize(n))
+            .collect::<Vec<_>>()
+            .join("+");
+        let note = format!(
+            "coinjoin height {height} · {who} in → {} equal outs",
+            parties.len()
+        );
+        let _ = wbtc(Some("miner-hd"), &["settxlabel", &txid, &note]);
+        println!("--coinjoin-spam: {note} — {txid}");
+    } else {
+        eprintln!(
+            "--coinjoin-spam: block {height} join rejected: {}",
+            out.detail
+        );
+    }
+}
+
+/// An ordinary payment: the party sends a small amount to a
+/// deterministic peer — normal-wallet behavior between joins.
+fn peer_payment(height: u64, from: &str) {
+    let peers: Vec<&str> = DEMO_PARTY_WALLETS
+        .iter()
+        .map(|(n, _, _)| *n)
+        .filter(|n| *n != from)
+        .collect();
+    let to = peers[(draw(height, from, "peer") as usize) % peers.len()];
+    let amount = pay_amount_sats(height);
+    let addr = match wbtc(Some(to), &["getnewaddress"]) {
+        Some(a) => a,
+        None => return,
+    };
+    let _ = wbtc(Some(to), &["setlabel", &addr, &format!("from {from}")]);
+    let sent = wbtc(
+        Some(from),
+        &[
+            "sendtoaddress",
+            &addr,
+            &format!("{:.8}", amount as f64 / 1e8),
+            "",
+            "",
+            "true",
+        ],
+    );
+    if let Some(txid) = sent {
+        let note = format!(
+            "{} -> {} · {} sats",
+            capitalize(from),
+            capitalize(to),
+            amount
+        );
+        let _ = wbtc(Some(from), &["settxlabel", &txid, &note]);
+        println!("--coinjoin-spam: pay {note} — {txid}");
+    }
+}
+
+/// A consolidation: with several small utxos, the party sweeps up to
+/// six of them into one self output (zero fee) — normal-wallet hygiene.
+fn maybe_consolidate(height: u64, name: &str) {
+    if !consolidates(height, name) {
+        return;
+    }
+    let text = match wbtc(Some(name), &["listunspent", "0"]) {
+        Some(t) => t,
+        None => return,
+    };
+    let v: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => return,
+    };
+    let mut coins: Vec<(String, u32, u64)> = v["result"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|u| {
+                    Some((
+                        u["txid"].as_str()?.to_string(),
+                        u["vout"].as_u64()? as u32,
+                        (u["amount"].as_f64()? * 1e8).round() as u64,
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    coins.retain(|(_, _, sats)| *sats >= 1_000);
+    if coins.len() < 4 {
+        return;
+    }
+    coins.sort_by_key(|(_, _, sats)| *sats);
+    let take: Vec<_> = coins.into_iter().take(6).collect();
+    let total: u64 = take.iter().map(|(_, _, s)| s).sum();
+    let inputs = format!(
+        "[{}]",
+        take.iter()
+            .map(|(t, v, _)| format!("{{\"txid\":\"{t}\",\"vout\":{v}}}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let self_addr = match wbtc(Some(name), &["getnewaddress"]) {
+        Some(a) => a,
+        None => return,
+    };
+    let outputs = format!("{{\"{}\":{:.8}}}", self_addr, total as f64 / 1e8);
+    let raw =
+        match wbtc(Some(name), &["createrawtransaction", &inputs, &outputs]) {
+            Some(r) => r,
+            None => return,
+        };
+    let signed = wbtc(Some(name), &["signrawtransactionwithwallet", &raw])
+        .and_then(|r| {
+            serde_json::from_str::<serde_json::Value>(&r)
+                .ok()
+                .and_then(|j| j["result"]["hex"].as_str().map(String::from))
+        });
+    if let Some(hex) = signed {
+        let out = crate::jobs::submit::submit_with_retry(
+            &[crate::jobs::submit::Endpoint::Rpc { port: RPC_PORT }],
+            &hex,
+            1,
+            Duration::from_secs(3),
+        );
+        if out.accepted {
+            let txid = out.txid.unwrap_or_else(|| "txid?".to_string());
+            let note = format!(
+                "{}: consolidate {} utxos → 1",
+                capitalize(name),
+                take.len()
+            );
+            let _ = wbtc(Some(name), &["settxlabel", &txid, &note]);
+            println!("--coinjoin-spam: {note} — {txid}");
+        }
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1849,7 +2042,7 @@ pub fn start_gui(
     // The demo parties live in the GUI too: same deterministic branches
     // as the sidecar copies (ensure_note_wallets may have run before
     // the Qt RPC was up).
-    for (name, branch) in DEMO_PARTY_WALLETS {
+    for (name, branch, _) in DEMO_PARTY_WALLETS {
         let _ = ensure_party_wallet_on(
             &|wallet, args| qbtc(wallet, args),
             "Qt GUI node",
@@ -2337,6 +2530,34 @@ mod tests {
                 !core.iter().any(|a| a.starts_with("-addnode")),
                 "-addnode would also sync the public signet (more work)"
             );
+        }
+    }
+
+    /// The economy draws are deterministic per height and stagger the
+    /// users: heavier weights join more blocks, zero weight never,
+    /// amounts stay in their bands.
+    #[test]
+    fn economy_draws_stagger_users_and_stay_in_bounds() {
+        assert_eq!(draw(7, "alice", "join"), draw(7, "alice", "join"));
+        assert_ne!(
+            draw(7, "alice", "join"),
+            draw(7, "alice", "pay"),
+            "purpose separates the streams"
+        );
+        assert!(joins_coinjoin(7, "alice", 100));
+        assert!(!joins_coinjoin(7, "alice", 0));
+        let joins = |w: u8| {
+            (0..256u64)
+                .filter(|h| joins_coinjoin(*h, "user", w))
+                .count()
+        };
+        assert!(
+            joins(80) > joins(25),
+            "heavy users join more blocks than casual ones"
+        );
+        for h in 0..64 {
+            assert!((50_000..=150_000).contains(&join_amount_sats(h)));
+            assert!((40_000..=120_000).contains(&pay_amount_sats(h)));
         }
     }
 
