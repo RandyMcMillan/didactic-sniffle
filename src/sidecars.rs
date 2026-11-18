@@ -275,18 +275,28 @@ pub fn start_mempool_feed(
                 v.sort_by_key(|(_, e)| e["time"].as_u64().unwrap_or(0));
                 v.reverse();
                 v.truncate(40);
+                // rbitcoin's verbose getrawmempool is metadata-only (no
+                // vin/vout), so each tx is decoded with getrawtransaction
+                // to classify its shape — 40 loopback RPCs per tick.
                 v.into_iter()
                     .map(|(txid, e)| {
+                        let decoded: serde_json::Value = btc(&[
+                            "getrawtransaction",
+                            &txid,
+                            "true",
+                        ])
+                        .and_then(|d| serde_json::from_str(&d).ok())
+                        .unwrap_or_default();
                         serde_json::json!({
                             "txid": txid,
                             "vsize": e["vsize"].as_u64().unwrap_or(0),
                             "fee": e["fees"]["base"].as_f64().unwrap_or(0.0),
                             "time": e["time"].as_u64().unwrap_or(0),
-                            "kind": classify_tx(&e),
-                            "vin": e["vin"].as_array().map(|a| a.len()).unwrap_or(0),
-                            "vout": e["vout"].as_array().map(|a| a.len()).unwrap_or(0),
-                            "ops": opreturn_hexes(&e),
-                            "out": e["vout"].as_array().map(|a| {
+                            "kind": classify_tx(&decoded),
+                            "vin": decoded["vin"].as_array().map(|a| a.len()).unwrap_or(0),
+                            "vout": decoded["vout"].as_array().map(|a| a.len()).unwrap_or(0),
+                            "ops": opreturn_hexes(&decoded),
+                            "out": decoded["vout"].as_array().map(|a| {
                                 a.iter().take(12).map(|v| serde_json::json!({
                                     "value": v["value"].as_f64().unwrap_or(0.0),
                                     "type": v["scriptPubKey"]["type"].as_str().unwrap_or(""),
