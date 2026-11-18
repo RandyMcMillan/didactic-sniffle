@@ -184,46 +184,108 @@ fn miner_pubkey(miner: &str, address: &str) -> Option<secp256k1::PublicKey> {
     secp256k1::PublicKey::from_slice(&bytes).ok()
 }
 
-/// The createrawtransaction outputs object: the anchor script as a
-/// data output, one data output per sealed entity record (Core's
-/// `{"data":[...]}` array form — duplicate "data" keys would collapse
-/// in the RPC parser), and the change carrying the remainder. Zero
-/// fee: the change returns the entire input — inclusion is the pool's
-/// own mining privilege (every launched node admits fee=0; see chain's
-/// zero-fee argv policy).
-fn anchor_outputs_json(
-    script_hex: &str,
+/// The unsigned anchor transaction, assembled in Rust. Core's
+/// `createrawtransaction` takes "data" as ONE string (its RPCArg is
+/// STR_HEX — live-verified: the array form dies with "Data must be
+/// hexadecimal string (not '')"), so a transaction with multiple
+/// OP_RETURN outputs cannot come from that RPC. One input, the anchor
+/// script, one OP_RETURN per sealed entity payload, and change
+/// returning the ENTIRE input — the fee is ZERO, inclusion is the
+/// pool's own mining privilege (every launched node admits fee=0).
+fn build_anchor_tx_hex(
+    txid: &str,
+    vout: u32,
+    input_sats: u64,
+    anchor_script: &bitcoin::script::Script,
     sealed_payloads: &[String],
     change_addr: &str,
-    input_sats: u64,
-) -> String {
-    let mut data = vec![format!("\"{script_hex}\"")];
-    data.extend(sealed_payloads.iter().map(|p| format!("\"{p}\"")));
-    format!(
-        "{{\"data\":[{}],\"{change_addr}\":{:.8}}}",
-        data.join(","),
-        input_sats as f64 / 1e8
-    )
+) -> Result<String, String> {
+    use bitcoin::opcodes::all::OP_RETURN;
+    use bitcoin::script::Builder;
+    use bitcoin::{Amount, OutPoint, Sequence, TxIn, TxOut};
+    let txid: bitcoin::Txid = txid.parse().map_err(|e| format!("txid: {e}"))?;
+    let mut outputs = vec![TxOut {
+        value: Amount::ZERO,
+        script_pubkey: anchor_script.into(),
+    }];
+    for payload in sealed_payloads {
+        let bytes = decode_hex(payload)
+            .ok_or_else(|| format!("sealed payload not hex: {payload}"))?;
+        let push: &bitcoin::script::PushBytes = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "sealed payload overflows pushdata".to_string())?;
+        outputs.push(TxOut {
+            value: Amount::ZERO,
+            script_pubkey: Builder::new()
+                .push_opcode(OP_RETURN)
+                .push_slice(push)
+                .into_script(),
+        });
+    }
+    outputs.push(TxOut {
+        value: Amount::from_sat(input_sats),
+        script_pubkey: change_spk(change_addr)?,
+    });
+    let tx = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::locktime::absolute::LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint { txid, vout },
+            script_sig: bitcoin::script::ScriptBuf::new(),
+            sequence: Sequence::MAX,
+            witness: bitcoin::Witness::default(),
+        }],
+        output: outputs,
+    };
+    Ok(bitcoin::consensus::encode::serialize(&tx)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
+
+/// The change output's locking script: any test-network address (the
+/// demo never pays mainnet — same rule as jobs::payout).
+fn change_spk(
+    addr: &str,
+) -> Result<bitcoin::script::ScriptBuf, String> {
+    use bitcoin::address::NetworkUnchecked;
+    use bitcoin::{Address, Network};
+    let parsed: Address<NetworkUnchecked> = addr
+        .parse()
+        .map_err(|_| format!("not a valid address: {addr}"))?;
+    for net in [Network::Regtest, Network::Signet, Network::Testnet] {
+        if parsed.is_valid_for_network(net) {
+            return Ok(parsed.assume_checked().script_pubkey());
+        }
+    }
+    Err(format!("not a test-network address: {addr}"))
+}
+
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..hex.len() / 2)
+        .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+        .collect()
+}
+
+/// Build and submit the zero-fee anchor transaction. The anchor output
 /// is the watcher's OP_RETURN script (76 bytes, inside the 80-byte
 /// envelope); the input comes from the demo wallet on whichever node
 /// answers (Qt first, sidecar fallback — both track this chain), the
 /// change returns to the same wallet, and the fee is ZERO — inclusion
 /// is the pool's own mining privilege, not a purchase.
 fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
-    let script_hex = super::audit::anchor_script(anchor).map(|s| {
-        s.as_bytes()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    })?;
+    let script = super::audit::anchor_script(anchor)?;
     let input = select_utxo()?;
     let change_addr = wallet_rpc(Some("miner-hd"), &["getnewaddress"])
         .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
         .and_then(|v| v["result"].as_str().map(String::from))
         .ok_or("no wallet node answered getnewaddress")?;
     // Sealed per-entity records recorded alongside this anchor ride
-    // into the same transaction: one extra OP_RETURN data output each.
+    // into the same transaction: one extra OP_RETURN output each.
     let sealed_json: Vec<String> = std::fs::read_to_string(
         &crate::paths::ipfs_home().join("payout-audit.jsonl"),
     )
@@ -245,38 +307,14 @@ fn submit_anchor(anchor: &super::audit::Anchor) -> Result<String, String> {
             .unwrap_or_default()
     })
     .unwrap_or_default();
-    let raw_resp = wallet_rpc(
-        Some("miner-hd"),
-        &[
-            "createrawtransaction",
-            &format!("[{{\"txid\":\"{}\",\"vout\":{}}}]", input.0, input.1),
-            &anchor_outputs_json(
-                &script_hex,
-                &sealed_json,
-                &change_addr,
-                input.2,
-            ),
-        ],
-    )
-    .ok_or("createrawtransaction: no answer")?;
-    let raw = serde_json::from_str::<serde_json::Value>(&raw_resp)
-        .ok()
-        .and_then(|v| v["result"].as_str().map(String::from))
-        .filter(|t| {
-            t.len() % 2 == 0
-                && t.chars().all(|c| c.is_ascii_hexdigit())
-                && t.len() >= 20
-        });
-    let raw = match raw {
-        Some(r) => r,
-        None => {
-            let err = serde_json::from_str::<serde_json::Value>(&raw_resp)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(String::from))
-                .unwrap_or_else(|| "unknown".into());
-            return Err(format!("createrawtransaction failed: {err}"));
-        }
-    };
+    let raw = build_anchor_tx_hex(
+        &input.0,
+        input.1,
+        input.2,
+        &script,
+        &sealed_json,
+        &change_addr,
+    )?;
     let signed =
         wallet_rpc(Some("miner-hd"), &["signrawtransactionwithwallet", &raw])
             .and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok())
@@ -693,37 +731,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The anchor pays ZERO fee: the change output returns the entire
-    /// input. Inclusion is the pool's own mining privilege — every node
-    /// the pool launches admits fee=0 (chain::zero-fee argv policy).
+    /// The anchor transaction is assembled in Rust (Core's
+    /// createrawtransaction takes "data" as a single string — no
+    /// array form — so the multi-OP_RETURN form must be built here):
+    /// one input, the anchor script, one OP_RETURN per sealed payload,
+    /// and change returning the ENTIRE input (zero fee).
     #[test]
-    fn anchor_outputs_carry_zero_fee() {
-        let addr = "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh";
-        let out =
-            super::anchor_outputs_json("6a4c50", &[], addr, 5_000_000_000);
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["data"], serde_json::json!(["6a4c50"]));
-        assert_eq!(
-            v[addr].as_f64().unwrap(),
-            50.0,
-            "zero fee: change == input, got {}",
-            v[addr]
-        );
-        // Sealed entity records ride as extra data outputs — Core's
-        // {"data":[...]} array form, never duplicate object keys (the
-        // RPC parser would collapse those).
-        let out = super::anchor_outputs_json(
-            "6a4c50",
-            &["deadbeef".to_string(), "cafe".to_string()],
-            addr,
+    fn build_anchor_tx_structures_outputs_and_change() {
+        let anchor = super::super::audit::Anchor {
+            window: 42,
+            scores_digest: super::super::crypto::sha256(b"scores"),
+            split_digest: super::super::crypto::sha256(b"split"),
+            entities_digest: super::super::crypto::sha256(b"entities"),
+        };
+        let script = super::super::audit::anchor_script(&anchor).unwrap();
+        let sealed = vec!["deadbeef".to_string(), "cafe01".to_string()];
+        let txid = "ab".repeat(32);
+        let hex = super::build_anchor_tx_hex(
+            &txid,
+            1,
             5_000_000_000,
-        );
-        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+            &script,
+            &sealed,
+            "bcrt1qz754rp9kk9vdewx4wm7pstvm0u2rwlgy6276fh",
+        )
+        .unwrap();
+        let bytes: Vec<u8> = (0..hex.len() / 2)
+            .map(|j| u8::from_str_radix(&hex[2 * j..2 * j + 2], 16).unwrap())
+            .collect();
+        let tx: bitcoin::Transaction =
+            bitcoin::consensus::encode::deserialize(&bytes).unwrap();
+        assert_eq!(tx.input.len(), 1);
+        assert_eq!(tx.input[0].previous_output.txid.to_string(), txid);
+        assert_eq!(tx.input[0].previous_output.vout, 1);
+        assert_eq!(tx.output.len(), 2 + sealed.len());
+        assert_eq!(tx.output[0].script_pubkey, script);
+        assert!(tx.output[0].script_pubkey.is_op_return());
+        for (i, _) in sealed.iter().enumerate() {
+            assert!(
+                tx.output[1 + i].script_pubkey.is_op_return(),
+                "sealed payload {i} rides its own OP_RETURN"
+            );
+            assert_eq!(tx.output[1 + i].value.to_sat(), 0);
+        }
+        let last = tx.output.last().unwrap();
         assert_eq!(
-            v["data"],
-            serde_json::json!(["6a4c50", "deadbeef", "cafe"])
+            last.value.to_sat(),
+            5_000_000_000,
+            "zero fee: change returns the entire input"
         );
-        assert_eq!(v[addr].as_f64().unwrap(), 50.0);
+        assert!(
+            !last.script_pubkey.is_op_return(),
+            "change is a real address output"
+        );
     }
 
     /// The RPC body types every createrawtransaction param correctly:
