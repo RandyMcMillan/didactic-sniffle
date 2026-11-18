@@ -145,6 +145,35 @@ access; **private** = verifiable only by the pool/entities.
 
   cargo test --lib jobs
 
+## Adversarial / Byzantine scenarios
+
+Who detects what when a participant lies. The pool tolerates
+`f = (pools − 1) / 3` Byzantine pools (the 2f+1 hashrate quorum);
+everything below is what a single Byzantine actor cannot get away
+with. Unit proofs in the left column; live-only behaviors on the
+right.
+
+| # | Attack | Detection (unit-tested) | Live behavior |
+|---|--------|-------------------------|---------------|
+| A1 | Reorder the payout outputs | Every SIGHASH_SINGLE signature fails against the reordered sighash — input *i* binds output *i* (`byzantine_reorder_breaks_every_leg_signature`) | Cross-coordinator commitment mismatch: the split is not verified and mining holds |
+| A2 | Tamper one payout amount | Exactly that leg's signature fails; the other legs still verify — the binding is per-output (`byzantine_amount_tamper_breaks_only_that_leg`) | Same commitment-mismatch path |
+| A3 | Forge / bit-flip a leg signature | `verify_der` fails (`byzantine_signature_tamper_fails`) | The CoinJoin tx is invalid; the pool's mempool rejects it loud |
+| A4 | Replay a sealed record into the next window | GCM authentication fails — the window is authenticated data (`sealed_record_replay_into_next_window_fails`, `wrong_window_fails_gcm_auth`) | The entity's owner sees the tamper on open, not silently stale data |
+| A5 | Inflate a pool's `.scores` file | The scores digest changes → the window commitment diverges from honest coordinators | The 2f+1 quorum excludes the lie; the split does not verify |
+| A6 | Double-spend a CoinJoin input between signing and mining | — | rbitcoin rejects the tx; the join never lands; honest parties re-spend next block |
+| A7 | Withhold a CoinJoin signature | — | The tx stays incomplete and is never submitted; the join aborts |
+
+- the unit column, all at once:
+
+  cargo test --lib jobs
+
+- known adversarial gap (documented, not yet closed): the JSONL trail
+  is de-duplicated by commitment but not CHAINED — each record
+  commits to its own window, not to the previous record, so a
+  coordinator rewriting history between two honest checkpoints is not
+  yet detectable from the trail alone. Chaining (each record carries
+  the previous commitment) is the tracked fix.
+
 ## Known gaps
 
 - **signet sidecar sync**: the wallet/Qt Core nodes connect to
