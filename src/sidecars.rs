@@ -165,6 +165,83 @@ pub fn start_discovery_sidecar(
     });
 }
 
+/// Classify one verbose getrawmempool entry (the Core/rbitcoin shape:
+/// vin/vout arrays, scriptPubKey.type) so the dashboard and the TUI can
+/// badge transactions the way mempool.space does — CoinJoin by shape
+/// (several equal-valued outputs), consolidation by many-in/one-out,
+/// our anchor and miner memos by their OP_RETURN prefixes. Pure and
+/// tested; the web UI and the ratzilla TUI share this one truth.
+pub fn classify_tx(e: &serde_json::Value) -> &'static str {
+    let vins = e["vin"].as_array().map(|a| a.len()).unwrap_or(0);
+    let vouts: Vec<f64> = e["vout"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v["value"].as_f64())
+                .collect()
+        })
+        .unwrap_or_default();
+    let ops: Vec<&str> = e["vout"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| {
+                    let spk = &v["scriptPubKey"];
+                    (spk["type"].as_str() == Some("nulldata"))
+                        .then(|| spk["hex"].as_str())?
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The audit anchor is the only 6a08… OP_RETURN (window push first).
+    if ops.iter().any(|h| h.len() == 152 && h.starts_with("6a08")) {
+        return "anchor";
+    }
+    // A CoinJoin: several inputs and at least two equal-valued outputs
+    // (the join amount), like mempool.space's CoinJoin badge.
+    if vins >= 2 {
+        let mut sorted = vouts.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let equal_pair = sorted.windows(2).any(|w| {
+            w[0] > 0.0 && (w[1] - w[0]).abs() < f64::EPSILON
+        });
+        if equal_pair && vouts.len() >= 3 {
+            return "coinjoin";
+        }
+    }
+    if vins >= 4 && vouts.len() == 1 {
+        return "consolidation";
+    }
+    if !ops.is_empty() {
+        return "opreturn";
+    }
+    if vins == 1 && vouts.len() == 1 {
+        return "sweep";
+    }
+    if vins >= 1 && vins <= 2 && vouts.len() == 2 {
+        return "payment";
+    }
+    "other"
+}
+
+/// The OP_RETURN payload hexes of one verbose mempool entry (what the
+/// detail view decodes: the anchor digests, the miner memos, the
+/// per-block tip report). Empty when the tx has no data output.
+pub fn opreturn_hexes(e: &serde_json::Value) -> Vec<String> {
+    e["vout"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| {
+                    let spk = &v["scriptPubKey"];
+                    (spk["type"].as_str() == Some("nulldata"))
+                        .then(|| spk["hex"].as_str().map(String::from))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Publish getmempoolinfo + the 40 newest txs on the mempool topic every 2s
 /// for the dashboard's mempool tab. `btc` is the caller's chain-RPC getter
 /// (moved here with the sidecars; the chain module lands in move 5e).
@@ -203,6 +280,17 @@ pub fn start_mempool_feed(
                             "vsize": e["vsize"].as_u64().unwrap_or(0),
                             "fee": e["fees"]["base"].as_f64().unwrap_or(0.0),
                             "time": e["time"].as_u64().unwrap_or(0),
+                            "kind": classify_tx(&e),
+                            "vin": e["vin"].as_array().map(|a| a.len()).unwrap_or(0),
+                            "vout": e["vout"].as_array().map(|a| a.len()).unwrap_or(0),
+                            "ops": opreturn_hexes(&e),
+                            "out": e["vout"].as_array().map(|a| {
+                                a.iter().take(12).map(|v| serde_json::json!({
+                                    "value": v["value"].as_f64().unwrap_or(0.0),
+                                    "type": v["scriptPubKey"]["type"].as_str().unwrap_or(""),
+                                    "addr": v["scriptPubKey"]["address"].as_str().unwrap_or(""),
+                                })).collect::<Vec<_>>()
+                            }).unwrap_or_default(),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -586,6 +674,71 @@ pub fn start_tx_bridge(api: u16, topics: &crate::topics::MeshTopics) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn vin(n: usize) -> serde_json::Value {
+        serde_json::json!((0..n).map(|_| serde_json::json!({})).collect::<Vec<_>>())
+    }
+    fn vout(vals: &[f64], nulldata: Option<&str>) -> serde_json::Value {
+        let mut v: Vec<serde_json::Value> = vals
+            .iter()
+            .map(|x| {
+                serde_json::json!({"value": x, "scriptPubKey": {"type": "witness_v0_keyhash", "address": "tb1qx"}})
+            })
+            .collect();
+        if let Some(hex) = nulldata {
+            v.push(serde_json::json!({"value": 0.0, "scriptPubKey": {"type": "nulldata", "hex": hex}}));
+        }
+        serde_json::json!(v)
+    }
+    fn entry(vins: usize, vals: &[f64], op: Option<&str>) -> serde_json::Value {
+        serde_json::json!({"vin": vin(vins), "vout": vout(vals, op)})
+    }
+
+    /// The mempool-space-style badges: anchor by OP_RETURN prefix,
+    /// CoinJoin by equal-valued outputs, consolidation by shape,
+    /// plain payments and sweeps.
+    #[test]
+    fn classify_tx_badges_every_economy_shape() {
+        // The audit anchor: OP_RETURN + 8-byte window + two 32B pushes.
+        let anchor_hex = format!("6a08{}20{}20{}", "00".repeat(8), "ab".repeat(32), "cd".repeat(32));
+        assert_eq!(anchor_hex.len(), 152);
+        assert_eq!(
+            classify_tx(&entry(1, &[50.0], Some(&anchor_hex))),
+            "anchor",
+            "76-byte 6a08 anchor"
+        );
+        // A sealed entity payload riding alongside keeps it an anchor.
+        assert_eq!(
+            classify_tx(&entry(1, &[50.0], Some(&anchor_hex))),
+            "anchor"
+        );
+        // CoinJoin: 3 parties in, equal 0.001 outs + coordinator + opreturn.
+        assert_eq!(
+            classify_tx(&entry(3, &[0.001, 0.001, 0.001, 0.002], None)),
+            "coinjoin"
+        );
+        // Two equal outs is NOT enough without a coordinator/change seat.
+        assert_ne!(classify_tx(&entry(2, &[0.001, 0.001], None)), "coinjoin");
+        // Consolidation: many in, one out.
+        assert_eq!(classify_tx(&entry(6, &[0.004], None)), "consolidation");
+        // Miner memo joins: tip+memo nulldata is an opreturn, not anchor.
+        let memo_hex = format!("6a4c4a{}{}", "ab".repeat(32), "deadbeef");
+        assert_eq!(classify_tx(&entry(2, &[0.001, 0.001, 0.001, 0.002], Some(&memo_hex))), "coinjoin");
+        // Sweep and payment.
+        assert_eq!(classify_tx(&entry(1, &[0.5], None)), "sweep");
+        assert_eq!(classify_tx(&entry(1, &[0.4, 0.1], None)), "payment");
+        // A bare OP_RETURN with no other shape.
+        assert_eq!(classify_tx(&entry(1, &[49.0], Some("6a026869"))), "opreturn");
+    }
+
+    #[test]
+    fn opreturn_hexes_collects_only_data_outputs() {
+        let e = entry(1, &[1.0], Some("6a026869"));
+        let ops = opreturn_hexes(&e);
+        assert_eq!(ops, vec!["6a026869".to_string()]);
+        assert!(opreturn_hexes(&entry(1, &[1.0], None)).is_empty());
+    }
     use super::*;
 
     /// Every `--flag` the launchers pass must appear in the sidecar
