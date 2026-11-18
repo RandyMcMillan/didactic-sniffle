@@ -1842,13 +1842,23 @@ fn build_join(
             Some(name),
             &["signrawtransactionwithwallet", &hex_tx],
         );
-        hex_tx = resp
-            .and_then(|r| {
-                serde_json::from_str::<serde_json::Value>(&r)
-                    .ok()
-                    .and_then(|j| j["result"]["hex"].as_str().map(String::from))
-            })
-            .ok_or_else(|| format!("{} could not sign", short_name(name)))?;
+        hex_tx = match resp {
+            Some(r) => {
+                // chain::rpc already unwraps the envelope: the object
+                // IS the result — {"hex": ..., "complete": ...}.
+                let v: serde_json::Value =
+                    serde_json::from_str(&r).unwrap_or_default();
+                v["hex"].as_str().map(String::from).ok_or_else(|| {
+                    let err = v["error"]["message"]
+                        .as_str()
+                        .unwrap_or("no hex in sign result");
+                    format!("{} could not sign: {err}", short_name(name))
+                })?
+            }
+            None => {
+                return Err(format!("{} gave no answer", short_name(name)))
+            }
+        };
     }
     let names: Vec<String> =
         parties.iter().map(|(n, _, _)| n.clone()).collect();
@@ -2044,12 +2054,13 @@ fn maybe_consolidate(height: u64, name: &str, sidecar: bool) {
             Some(r) => r,
             None => return,
         };
+    // chain::rpc unwraps the envelope — the object IS the result.
     let signed =
         ncall(sidecar, Some(name), &["signrawtransactionwithwallet", &raw])
             .and_then(|r| {
                 serde_json::from_str::<serde_json::Value>(&r)
                     .ok()
-                    .and_then(|j| j["result"]["hex"].as_str().map(String::from))
+                    .and_then(|j| j["hex"].as_str().map(String::from))
             });
     if let Some(hex) = signed {
         let out = crate::jobs::submit::submit_with_retry(
