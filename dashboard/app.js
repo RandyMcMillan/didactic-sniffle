@@ -1571,6 +1571,10 @@ function pushMessage(topic, msg) {
     // so the mesh graph can label and locate nodes. Miner heartbeats also
     // carry the run's nonce partition and share count for the miners panel.
     if (obj && obj.peer && obj.pool) {
+        // Chain-scoped topics keep foreign payloads off the wire, so a
+        // foreign chain here means a misconfigured or unscoped peer —
+        // never let it drive the protocol badge or the mesh graph.
+        if (isForeignChain(obj)) return;
         state.names[obj.peer] = obj.pool;
         state.lastSeen[obj.peer] = new Date(); // liveness for stale detection
         if (obj.clock) state.clocks[obj.peer] = obj.clock;
