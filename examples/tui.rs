@@ -16,7 +16,7 @@
 //!
 //! Keys: ↑/↓ or j/k select · q/Esc quit.
 
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode};
@@ -58,7 +58,6 @@ struct Tx {
     txid: String,
     vsize: u64,
     fee: f64,
-    time: u64,
     kind: String,
     vin: usize,
     vout: usize,
@@ -113,7 +112,7 @@ fn main() -> std::io::Result<()> {
     let _ = gnostr_pool_ffi::init_repo(&repo);
     let node = Node::start(&repo, true).ok();
     let (tx_send, tx_recv) = channel::<(Vec<Tx>, u64, u64, u64)>();
-    let mut status = match &node {
+    let status = match &node {
         Some(n) => format!("node {}", n.peer_id().unwrap_or_default()),
         None => "node failed to start — is the FFI built?".to_string(),
     };
@@ -147,7 +146,6 @@ fn main() -> std::io::Result<()> {
                                         txid: t["txid"].as_str().unwrap_or("").into(),
                                         vsize: t["vsize"].as_u64().unwrap_or(0),
                                         fee: t["fee"].as_f64().unwrap_or(0.0),
-                                        time: t["time"].as_u64().unwrap_or(0),
                                         kind: t["kind"].as_str().unwrap_or("other").into(),
                                         vin: t["vin"].as_u64().unwrap_or(0) as usize,
                                         vout: t["vout"].as_u64().unwrap_or(0) as usize,

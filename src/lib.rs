@@ -2,6 +2,7 @@ pub mod bft_time;
 pub mod chain;
 pub mod child_reaper;
 pub mod cli;
+pub mod coinjoin_api;
 pub mod cpu_miner;
 pub mod dashboard;
 pub mod hashrate;

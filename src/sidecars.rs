@@ -250,9 +250,11 @@ pub fn start_mempool_feed(
     btc: fn(&[&str]) -> Option<String>,
     topics: &crate::topics::MeshTopics,
     chain: &str,
+    cache: &crate::coinjoin_api::FeedCache,
 ) {
     let mempool_topic = topics.mempool.clone();
     let chain = chain.to_string();
+    let cache = Arc::clone(cache);
     println!("mempool feed: publishing {mempool_topic} every 2s");
     std::thread::spawn(move || loop {
         let info: Option<serde_json::Value> = btc(&["getmempoolinfo"])
@@ -316,6 +318,7 @@ pub fn start_mempool_feed(
             "txs": txs,
             "ts": ts,
         });
+        *cache.lock().unwrap() = Some(payload.clone());
         let _ = node.pubsub_publish(
             mempool_topic.as_str(),
             payload.to_string().as_bytes(),

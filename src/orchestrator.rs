@@ -8,6 +8,7 @@
 //! stack boot the full pool + miner mesh. The binary itself is a one-line
 //! call into [`run`].
 
+use std::sync::Arc;
 use crate::chain::{self, btc, BtcNode};
 use crate::child_reaper;
 use crate::cli;
@@ -36,6 +37,7 @@ pub fn connect_only(
     delay_ms: Option<&str>,
     subs: &mut Vec<PubSubSubscription>,
     topics: &crate::topics::MeshTopics,
+    mp_cache: &crate::coinjoin_api::FeedCache,
 ) {
     if std::env::var("IPFS_POOL").as_deref() == Ok("0") {
         eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
@@ -127,6 +129,7 @@ pub fn connect_only(
         btc,
         topics,
         btc_node.chain.as_str(),
+        mp_cache,
     );
     sidecars::start_template_feed(
         node.handle.clone(),
@@ -183,6 +186,7 @@ pub fn cluster_mesh(
     dashboard_port: u16,
     subs: &mut Vec<PubSubSubscription>,
     topics: &crate::topics::MeshTopics,
+    mp_cache: &crate::coinjoin_api::FeedCache,
 ) -> (Vec<MeshNode>, Vec<MeshNode>) {
     let mut nodes: Vec<MeshNode> = Vec::new();
     let mut miner_nodes: Vec<MeshNode> = Vec::new();
@@ -327,6 +331,7 @@ pub fn cluster_mesh(
         btc,
         topics,
         btc_node.chain.as_str(),
+        mp_cache,
     );
     sidecars::start_template_feed(
         nodes[0].handle.clone(),
@@ -688,6 +693,10 @@ pub fn run() {
     // held here for the whole run.
     let mut subs: Vec<crate::PubSubSubscription> = Vec::new();
 
+    // The CoinJoin API's mempool cache, fed by the mempool feed wherever
+    // it starts (cluster or connect-only mode).
+    let mp_cache = crate::coinjoin_api::new_cache();
+
     // --- --connect-only mode ------------------------------------------------
     if args.connect.is_some() && args.pools.is_none() {
         connect_only(
@@ -697,6 +706,7 @@ pub fn run() {
             delay_ms.as_deref(),
             &mut subs,
             &topics,
+            &mp_cache,
         );
         return;
     }
@@ -710,6 +720,42 @@ pub fn run() {
         DASHBOARD_PORT,
         &mut subs,
         &topics,
+        &mp_cache,
+    );
+
+    // The public/private CoinJoin API (docs/COINJOIN_API.md): reads the
+    // feed cache, submits raw txs through the pool's own path, and
+    // serves the audit trail behind the demo token.
+    crate::coinjoin_api::start(
+        Arc::clone(&mp_cache),
+        Arc::new(|hex: &str| {
+            let out = crate::jobs::submit::submit_with_retry(
+                &[crate::jobs::submit::Endpoint::Rpc {
+                    port: crate::chain::RPC_PORT,
+                }],
+                hex,
+                2,
+                std::time::Duration::from_secs(3),
+            );
+            if out.accepted {
+                Ok(out.txid.unwrap_or_default())
+            } else {
+                Err(out.detail)
+            }
+        }),
+        Arc::new(|| {
+            let jsonl = paths::ipfs_home().join("payout-audit.jsonl");
+            let tail: Vec<serde_json::Value> = std::fs::read_to_string(&jsonl)
+                .map(|t| {
+                    t.lines()
+                        .rev()
+                        .take(20)
+                        .filter_map(|l| serde_json::from_str(l).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            serde_json::json!({"trail": tail}).to_string()
+        }),
     );
 
     if std::env::var("IPFS_MESH_ONLY").as_deref() == Ok("1") {
