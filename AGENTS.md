@@ -152,8 +152,11 @@ every RPC probe lie, and the scripts refuse to start in that state.
 
 ## Testing
 
-- `cargo test` — all lib unit tests (~50, inline in the modules) must
-  pass. This includes the cli help-width tests.
+- `cargo test --workspace` — all lib tests across ALL workspace members
+  must pass. Bare `cargo test` at this root covers only the root package
+  (cargo's default-member rule), silently skipping pleblottery's coinbase
+  tests and lean-spec's macro tests. This includes the cli help-width
+  tests.
 - `cargo test --test ffi_mesh -- --ignored` — integration tests booting
   real in-process kubo nodes (seconds each; ignored by default). Scale
   with `GNOSTR_TEST_MESH_N` (the linear-topology test goes up to 60).
