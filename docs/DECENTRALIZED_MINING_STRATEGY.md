@@ -210,6 +210,18 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   A trace-parity test drives the real `verify_share` and the executable
   model through the same scripted arrivals, comparing verdicts, tallies,
   and the dedupe set after every event.
+- `gnostr_pool_ffi::jobs::anchor_spec` — the audit trail's determinism
+  contract **machine-checked in Lean 4** (`spec/lean/GnostrAnchor.lean`):
+  sorting canonicalizes (any gossip arrival order of the per-entity
+  lines yields the same root), the newline-joined material determines
+  the lines, and the canonical anchor-commitment encoding is injective
+  on well-formed records — so equal commitments imply equal
+  (chain, window, scores, split, entities, tip) up to SHA-256
+  collision resistance. The WF preconditions state exactly why the
+  controlled-value discipline (quote-free chain names, 64-hex fields)
+  matters. Parity tests pin the verified encoder to
+  `audit::anchor_commitment` and the verified material to
+  `entity::entities_root` byte for byte.
 
 ## Next phases
 

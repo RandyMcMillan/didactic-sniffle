@@ -14,6 +14,7 @@ use std::sync::mpsc::{sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+pub mod anchor_spec;
 pub mod audit;
 pub mod crypto;
 pub mod entity;
