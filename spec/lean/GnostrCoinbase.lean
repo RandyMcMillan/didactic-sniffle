@@ -98,3 +98,41 @@ theorem top_output_positive (v : Nat) (W : Nat)
           Nat.mul_le_mul_right W hvs
         omega
     omega
+
+/-- The quorum gate (`coinbase::quorum_unverified` + `split_outputs`,
+docs/DECENTRALIZED_MINING_STRATEGY.md "Live payout"): while split mode
+is configured but no verified weights exist, the pool hands out no work
+and no coinbase pays anyone. The IO shell (the env var, the file read)
+collapses to two booleans: whether split mode is configured, and whether
+the split file yielded at least one payable entry (missing, unreadable,
+malformed, or empty all count as not payable). -/
+inductive GateDecision where
+  | hold
+  | fallback
+  | distribute
+  deriving DecidableEq, Repr
+
+def quorumGate (configured hasPayable : Bool) : GateDecision :=
+  if !configured then GateDecision.fallback
+  else if hasPayable then GateDecision.distribute
+  else GateDecision.hold
+
+/-- Fail closed: configured-but-unverified holds — no jobs, no blocks,
+no coinbase pays anyone. -/
+theorem gate_holds_when_unverified (hp : Bool) :
+    quorumGate true hp = GateDecision.hold ↔ hp = false := by
+  cases hp <;> simp [quorumGate]
+
+/-- The single-address fallback exists only outside split mode. -/
+theorem gate_fallback_only_unconfigured (configured hp : Bool)
+    (h : quorumGate configured hp = GateDecision.fallback) :
+    configured = false := by
+  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢
+
+/-- The money direction: the ONLY route to distributing the split is a
+configured pool with at least one payable verified entry — there is no
+path from an unverified quorum to a payable coinbase. -/
+theorem gate_distribute_requires_quorum (configured hp : Bool)
+    (h : quorumGate configured hp = GateDecision.distribute) :
+    configured = true ∧ hp = true := by
+  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢

@@ -31,6 +31,17 @@
 //! weights used to travel as f64 ratios; a fractional weight is no
 //! longer the wire format — `parse_split` skips such entries.)
 //!
+//! The module also proves the QUORUM GATE policy (`quorum_unverified` +
+//! `split_outputs`, the strategy doc's "Live payout" rule): while split
+//! mode is configured but no verified weights exist, the pool hands out
+//! no work and no coinbase pays anyone. `gate_holds_when_unverified`,
+//! `gate_fallback_only_unconfigured`, and `gate_distribute_requires_quorum`
+//! pin the decision table; the IO shell (env var, file read) collapses
+//! to the two booleans `configured` and `hasPayable` (missing,
+//! unreadable, malformed, and empty files all count as not payable —
+//! exactly `quorum_unverified`'s semantics). The gate's IO shell itself
+//! is exercised end-to-end by `scripts/audit-trail.sh`.
+//!
 //! Checking: `scripts/verify-spec.sh` emits the module via
 //! `gnostr-spec-emit` and runs `lean` on it when a toolchain is
 //! installed.
@@ -147,7 +158,45 @@ theorem top_output_positive (v : Nat) (W : Nat)
         have h1 : v * W ≤ (rest.map (fun w => v * w / W)).sum * W :=
           Nat.mul_le_mul_right W hvs
         omega
-    omega"#;
+    omega
+
+/-- The quorum gate (`coinbase::quorum_unverified` + `split_outputs`,
+docs/DECENTRALIZED_MINING_STRATEGY.md "Live payout"): while split mode
+is configured but no verified weights exist, the pool hands out no work
+and no coinbase pays anyone. The IO shell (the env var, the file read)
+collapses to two booleans: whether split mode is configured, and whether
+the split file yielded at least one payable entry (missing, unreadable,
+malformed, or empty all count as not payable). -/
+inductive GateDecision where
+  | hold
+  | fallback
+  | distribute
+  deriving DecidableEq, Repr
+
+def quorumGate (configured hasPayable : Bool) : GateDecision :=
+  if !configured then GateDecision.fallback
+  else if hasPayable then GateDecision.distribute
+  else GateDecision.hold
+
+/-- Fail closed: configured-but-unverified holds — no jobs, no blocks,
+no coinbase pays anyone. -/
+theorem gate_holds_when_unverified (hp : Bool) :
+    quorumGate true hp = GateDecision.hold ↔ hp = false := by
+  cases hp <;> simp [quorumGate]
+
+/-- The single-address fallback exists only outside split mode. -/
+theorem gate_fallback_only_unconfigured (configured hp : Bool)
+    (h : quorumGate configured hp = GateDecision.fallback) :
+    configured = false := by
+  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢
+
+/-- The money direction: the ONLY route to distributing the split is a
+configured pool with at least one payable verified entry — there is no
+path from an unverified quorum to a payable coinbase. -/
+theorem gate_distribute_requires_quorum (configured hp : Bool)
+    (h : quorumGate configured hp = GateDecision.distribute) :
+    configured = true ∧ hp = true := by
+  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢"#;
 }
 
 /// Executable integer model of the full `distribute` algorithm: floors
@@ -174,6 +223,30 @@ pub fn model_distribute(value: u64, weights: &[u64]) -> Vec<u64> {
     }
     sats[top] = close_top(sats[top], assigned, value);
     sats.into_iter().filter(|&v| v > 0).collect()
+}
+
+/// Executable mirror of the Lean `quorumGate` — the decision the
+/// production gate implements across `quorum_unverified` and
+/// `split_outputs`. The env-var/file IO collapses to two booleans; see
+/// the module docs for the exact mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateDecision {
+    Hold,
+    Fallback,
+    Distribute,
+}
+
+pub fn model_quorum_gate(
+    configured: bool,
+    has_payable: bool,
+) -> GateDecision {
+    if !configured {
+        GateDecision::Fallback
+    } else if has_payable {
+        GateDecision::Distribute
+    } else {
+        GateDecision::Hold
+    }
 }
 
 #[cfg(test)]
@@ -301,5 +374,36 @@ mod tests {
         // the full value to the fallback script.
         assert_eq!(model_distribute(500, &[]), vec![500]);
         assert_eq!(model_distribute(500, &[0, 0]), vec![500]);
+    }
+
+    #[test]
+    fn quorum_gate_decision_table() {
+        // The three production regimes.
+        assert_eq!(model_quorum_gate(false, false), GateDecision::Fallback);
+        assert_eq!(model_quorum_gate(false, true), GateDecision::Fallback);
+        assert_eq!(model_quorum_gate(true, false), GateDecision::Hold);
+        assert_eq!(model_quorum_gate(true, true), GateDecision::Distribute);
+        // gate_distribute_requires_quorum demonstrated over the full
+        // table: distribute appears ONLY at (configured, payable), and
+        // fallback only outside split mode.
+        for configured in [false, true] {
+            for hp in [false, true] {
+                let d = model_quorum_gate(configured, hp);
+                if d == GateDecision::Distribute {
+                    assert!(configured && hp);
+                }
+                if d == GateDecision::Fallback {
+                    assert!(!configured);
+                }
+                if !configured || !hp {
+                    assert_ne!(
+                        d,
+                        GateDecision::Distribute,
+                        "no path from an unverified quorum to a \
+                         payable coinbase"
+                    );
+                }
+            }
+        }
     }
 }
