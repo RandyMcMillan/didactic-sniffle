@@ -20,6 +20,7 @@ pub mod sidecars;
 pub mod swarm;
 pub mod time_sync;
 pub mod topics;
+pub mod topics_spec;
 pub mod util;
 pub mod verify_share_spec;
 
