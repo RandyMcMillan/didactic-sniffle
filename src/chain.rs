@@ -1855,9 +1855,7 @@ fn build_join(
                     format!("{} could not sign: {err}", short_name(name))
                 })?
             }
-            None => {
-                return Err(format!("{} gave no answer", short_name(name)))
-            }
+            None => return Err(format!("{} gave no answer", short_name(name))),
         };
     }
     let names: Vec<String> =
@@ -2554,10 +2552,14 @@ pub fn start_reward_split(
                 let outputs: Vec<_> = rates
                     .iter()
                     .map(|(m, a, r)| {
+                        // INTEGER milli-H/s weights: the pool's coinbase
+                        // split is exact integer arithmetic end to end
+                        // (machine-checked — pleblottery::coinbase_spec).
+                        // Unnormalized; the pool divides by the total.
                         serde_json::json!({
                             "miner": m,
                             "address": a,
-                            "weight": r / total,
+                            "weight": (r * 1000.0).round() as u64,
                         })
                     })
                     .collect();

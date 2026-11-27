@@ -1,11 +1,14 @@
 //! Consensus-split coinbase outputs (docs/DECENTRALIZED_MINING_STRATEGY.md).
 //!
 //! When `PLEBLOTTERY_COINBASE_OUTPUTS` points at a JSON file of weighted
-//! miner addresses — `{"outputs": [{"miner", "address", "weight"}, ...]}`,
-//! which the gnostr-pool coordinator writes from the pools' verified
-//! `hashrate-score` attestations — every coinbase pays each miner its ratio
-//! of `coinbase_tx_value_remaining`. The file is re-read on EVERY call, so
-//! a running pool follows new attestations without a restart.
+//! miner addresses — `{"outputs": [{"miner", "address", "weight"}, ...]}`
+//! with INTEGER weights (the coordinator writes milli-H/s from the pools'
+//! verified `hashrate-score` attestations) — every coinbase pays each
+//! miner its exact integer ratio of `coinbase_tx_value_remaining`. The
+//! file is re-read on EVERY call, so a running pool follows new
+//! attestations without a restart. Fractional, negative, or non-finite
+//! weights are not the wire format: such entries are skipped like any
+//! other bad entry (the coordinator and the pool server ship together).
 //!
 //! Quorum rule: while split mode is configured but no verified weights
 //! exist yet (no file, bad file, nobody attested), the pool must NOT mine:
@@ -78,32 +81,43 @@ pub fn split_outputs(
 }
 
 /// Parse the split file into (miner, script, weight) triples. Per-entry
-/// problems (bad address, wrong network, non-positive weight) skip that
-/// entry; file-level problems (no env, unreadable, bad JSON) return None so
-/// the caller falls back to the single output.
+/// problems (bad address, wrong network, non-positive or non-integer
+/// weight) skip that entry; file-level problems (no env, unreadable, bad
+/// JSON) return None so the caller falls back to the single output.
 fn load_split(
     network: Option<Network>,
-) -> Option<Vec<(String, ScriptBuf, f64)>> {
+) -> Option<Vec<(String, ScriptBuf, u64)>> {
     let path = std::env::var("PLEBLOTTERY_COINBASE_OUTPUTS").ok()?;
     let text = std::fs::read_to_string(path).ok()?;
     parse_split(&text, network)
 }
 
 /// Pure parse of the split file's JSON text: per-entry problems (bad
-/// address, wrong network, non-positive weight) skip that entry; text-level
-/// problems (bad JSON) return None so the caller falls back to the single
-/// output. Split from `load_split` so the parsing policy is unit-testable
-/// without touching the process-global env var or the filesystem.
+/// address, wrong network, non-positive or non-integer weight) skip that
+/// entry; text-level problems (bad JSON) return None so the caller falls
+/// back to the single output. Split from `load_split` so the parsing
+/// policy is unit-testable without touching the process-global env var or
+/// the filesystem.
 fn parse_split(
     text: &str,
     network: Option<Network>,
-) -> Option<Vec<(String, ScriptBuf, f64)>> {
+) -> Option<Vec<(String, ScriptBuf, u64)>> {
     let parsed: SplitFile = serde_json::from_str(text).ok()?;
     let mut out = Vec::new();
     for o in parsed.outputs.into_iter().take(MAX_SPLIT_OUTPUTS) {
-        if !(o.weight > 0.0) {
+        // Integer weights only. The wire number is read as f64 so a bad
+        // entry skips instead of failing the whole file; accept it iff it
+        // is a positive integer below 2^53 (the largest integer f64
+        // represents exactly). Any integral notation (2, 2.0, 2e0) is the
+        // same weight.
+        if !(o.weight.is_finite()
+            && o.weight > 0.0
+            && o.weight.fract() == 0.0
+            && o.weight < 9_007_199_254_740_992.0)
+        {
             continue;
         }
+        let weight = o.weight as u64;
         let Ok(addr) = Address::from_str(&o.address) else {
             continue;
         };
@@ -119,10 +133,24 @@ fn parse_split(
         out.push((
             o.miner.unwrap_or_else(|| o.address.clone()),
             addr.script_pubkey(),
-            o.weight,
+            weight,
         ));
     }
     Some(out)
+}
+
+/// Exact integer floor(value * weight / total) via a u128 intermediate:
+/// the product of any two u64s fits u128, so this is the mathematical
+/// floor for every conceivable coinbase value and weight — no overflow
+/// policy needed. This is the production form of the verified model's
+/// `floor_share` (`coinbase_spec`): the Lean theorems quantify over
+/// unbounded Nat, and u128 arithmetic IS Nat arithmetic below 2^128.
+pub(crate) fn floor_share_wide(value: u64, weight: u64, total: u64) -> u64 {
+    debug_assert!(total > 0);
+    let out = (value as u128 * weight as u128) / total as u128;
+    // Invariant A (each_floor_le): an output never exceeds the value.
+    debug_assert!(out <= value as u128);
+    out as u64
 }
 
 /// `pub(crate)` for `coinbase_spec`'s model-parity tests, which drive
@@ -130,11 +158,11 @@ fn parse_split(
 /// same inputs.
 pub(crate) fn distribute(
     value_sats: u64,
-    outputs: Vec<(String, ScriptBuf, f64)>,
+    outputs: Vec<(String, ScriptBuf, u64)>,
     fallback_script: &ScriptBuf,
 ) -> Vec<TxOut> {
-    let total_w: f64 = outputs.iter().map(|(_, _, w)| w).sum();
-    if total_w <= 0.0 {
+    let total_w: u64 = outputs.iter().map(|(_, _, w)| w).sum();
+    if total_w == 0 {
         return vec![TxOut {
             value: Amount::from_sat(value_sats),
             script_pubkey: fallback_script.clone(),
@@ -142,10 +170,11 @@ pub(crate) fn distribute(
     }
     let mut sats: Vec<u64> = outputs
         .iter()
-        .map(|(_, _, w)| ((value_sats as f64) * w / total_w) as u64)
+        .map(|(_, _, w)| floor_share_wide(value_sats, *w, total_w))
         .collect();
-    // Floor rounding under-assigns; give the remainder to the largest
-    // weight so outputs always sum to the template's coinbase value.
+    // sum_floors_le (spec/lean/GnostrCoinbase.lean): the exact floors
+    // never over-assign, so the remainder never saturates — the
+    // saturating_sub stays as defense-in-depth.
     let assigned: u64 = sats.iter().sum();
     let remainder = value_sats.saturating_sub(assigned);
     let mut top = 0;
@@ -155,12 +184,10 @@ pub(crate) fn distribute(
         }
     }
     sats[top] += remainder;
-    // Drop zero-value outputs: a 0-sat TxOut is consensus-invalid dust. With
-    // realistic coinbase values the floors always leave every miner ≥1 sat,
-    // but a tiny value spread over many miners must not emit an
-    // unbroadcastable coinbase. The remainder-to-largest rule above already
-    // guarantees `top` is positive whenever value > 0, so filtering can only
-    // remove outputs whose entire weight floored to zero — the sum is
+    // Drop zero-value outputs: a 0-sat TxOut is consensus-invalid dust.
+    // top_output_positive (same module): the remainder recipient's output
+    // is never dust whenever value > 0, so filtering can only remove
+    // outputs whose entire weight floored to zero — the sum is
     // unaffected.
     outputs
         .into_iter()
@@ -202,7 +229,7 @@ mod tests {
         a.script_pubkey()
     }
 
-    fn triples(entries: &[(Address, f64)]) -> Vec<(String, ScriptBuf, f64)> {
+    fn triples(entries: &[(Address, u64)]) -> Vec<(String, ScriptBuf, u64)> {
         entries
             .iter()
             .map(|(a, w)| (a.to_string(), script(a), *w))
@@ -215,29 +242,25 @@ mod tests {
         // to coinbase_tx_value_remaining to the satoshi, for adversarial
         // weights and values (rounding, odd splits, single output).
         let (a, b, c) = (regtest(1), regtest(2), regtest(3));
-        let cases: Vec<(u64, Vec<(Address, f64)>)> = vec![
-            (50_000_000_000, vec![(a.clone(), 0.5), (b.clone(), 0.5)]),
+        let cases: Vec<(u64, Vec<(Address, u64)>)> = vec![
+            (50_000_000_000, vec![(a.clone(), 1), (b.clone(), 1)]),
             (
                 50_000_000_000,
-                vec![(a.clone(), 1.0), (b.clone(), 2.0), (c.clone(), 3.0)],
+                vec![(a.clone(), 1), (b.clone(), 2), (c.clone(), 3)],
             ),
-            (1, vec![(a.clone(), 0.5), (b.clone(), 0.5)]),
-            (
-                3,
-                vec![(a.clone(), 1.0), (b.clone(), 1.0), (c.clone(), 1.0)],
-            ),
-            (
-                777,
-                vec![(a.clone(), 0.1), (b.clone(), 0.2), (c.clone(), 0.7)],
-            ),
-            (100_000, vec![(a.clone(), 1.0)]),
+            (1, vec![(a.clone(), 1), (b.clone(), 1)]),
+            (3, vec![(a.clone(), 1), (b.clone(), 1), (c.clone(), 1)]),
+            (777, vec![(a.clone(), 1), (b.clone(), 2), (c.clone(), 7)]),
+            (100_000, vec![(a.clone(), 1)]),
             (
                 50_000_000_000,
-                vec![
-                    (a.clone(), 0.333),
-                    (b.clone(), 0.333),
-                    (c.clone(), 0.334),
-                ],
+                vec![(a.clone(), 333), (b.clone(), 333), (c.clone(), 334)],
+            ),
+            // 21M BTC against a near-total skew: the u64 product would
+            // overflow, the u128 floor stays exact.
+            (
+                2_100_000_000_000_000,
+                vec![(a.clone(), 999_999_937), (b.clone(), 1)],
             ),
         ];
         for (value, entries) in cases {
@@ -256,7 +279,7 @@ mod tests {
         let (a, b) = (regtest(1), regtest(2));
         let outs = distribute(
             100,
-            triples(&[(a.clone(), 1.0), (b.clone(), 3.0)]),
+            triples(&[(a.clone(), 1), (b.clone(), 3)]),
             &script(&a),
         );
         // 25 + 75 exact; force rounding with a value that floors unevenly.
@@ -264,7 +287,7 @@ mod tests {
         assert_eq!(outs[1].value.to_sat(), 75);
         let outs = distribute(
             101,
-            triples(&[(a.clone(), 1.0), (b.clone(), 3.0)]),
+            triples(&[(a.clone(), 1), (b.clone(), 3)]),
             &script(&a),
         );
         // floors: 25 + 75 = 100, remainder 1 -> largest weight (b).
@@ -275,7 +298,7 @@ mod tests {
     #[test]
     fn distribute_zero_total_weight_falls_back() {
         let (a, b) = (regtest(1), regtest(2));
-        let outs = distribute(500, triples(&[(a.clone(), 0.0)]), &script(&b));
+        let outs = distribute(500, triples(&[(a.clone(), 0)]), &script(&b));
         assert_eq!(outs.len(), 1);
         assert_eq!(outs[0].value.to_sat(), 500);
         assert_eq!(outs[0].script_pubkey, script(&b));
@@ -286,18 +309,25 @@ mod tests {
         let (a, b) = (regtest(1), regtest(2));
         let text = serde_json::json!({
             "outputs": [
-                {"miner": "miner-1", "address": a.to_string(), "weight": 0.5},
-                {"miner": "miner-2", "address": "not-an-address", "weight": 0.5},
-                {"miner": "miner-3", "address": b.to_string(), "weight": -1.0},
-                {"miner": "miner-4", "address": b.to_string(), "weight": 0.0},
-                {"miner": "miner-5", "address": b.to_string(), "weight": 0.5},
+                {"miner": "miner-1", "address": a.to_string(), "weight": 1},
+                {"miner": "miner-2", "address": "not-an-address", "weight": 1},
+                {"miner": "miner-3", "address": b.to_string(), "weight": -1},
+                {"miner": "miner-4", "address": b.to_string(), "weight": 0},
+                {"miner": "miner-5", "address": b.to_string(), "weight": 1},
+                // Fractional weights are not the wire format: skipped
+                // like any other bad entry.
+                {"miner": "miner-6", "address": b.to_string(), "weight": 0.5},
+                // Integral notation is accepted as the same integer.
+                {"miner": "miner-7", "address": b.to_string(), "weight": 2.0},
             ]
         })
         .to_string();
         let out = parse_split(&text, Some(Network::Regtest)).unwrap();
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 3);
         assert_eq!(out[0].0, "miner-1");
         assert_eq!(out[1].0, "miner-5");
+        assert_eq!(out[2].0, "miner-7");
+        assert_eq!(out[2].2, 2);
     }
 
     #[test]
@@ -307,7 +337,7 @@ mod tests {
         let bad = mainnet(1);
         let text = serde_json::json!({
             "outputs": [
-                {"miner": "m", "address": bad.to_string(), "weight": 1.0},
+                {"miner": "m", "address": bad.to_string(), "weight": 1},
             ]
         })
         .to_string();
@@ -335,7 +365,7 @@ mod tests {
                 serde_json::json!({
                     "miner": format!("miner-{i}"),
                     "address": a.to_string(),
-                    "weight": 1.0,
+                    "weight": 1,
                 })
             })
             .collect();
@@ -350,7 +380,7 @@ mod tests {
     fn parse_split_miner_defaults_to_address() {
         let a = regtest(1);
         let text = serde_json::json!({
-            "outputs": [{"address": a.to_string(), "weight": 1.0}]
+            "outputs": [{"address": a.to_string(), "weight": 1}]
         })
         .to_string();
         let out = parse_split(&text, Some(Network::Regtest)).unwrap();

@@ -2,11 +2,10 @@
 //! (`coinbase::distribute`, docs/DECENTRALIZED_MINING_STRATEGY.md "the
 //! split is in the block itself").
 //!
-//! The production split floors f64 weight ratios; this module states the
-//! same algorithm in exact integer arithmetic (weights as natural
-//! numbers), generates a Lean 4 module proving the money invariants, and
-//! pins the model to production with the `model_matches_production` test
-//! below. Invariants proved (over ALL inputs, not samples):
+//! The split is stated in exact integer arithmetic (weights as natural
+//! numbers), the money invariants are proved in Lean 4, and production
+//! runs the SAME arithmetic, so the theorems hold of the coinbase
+//! builder itself. Invariants proved (over ALL inputs, not samples):
 //!
 //!   A. `each_floor_le` — every output is at most the template value.
 //!   B. `sum_floors_le` — the floors never over-assign: Σ floors ≤ value,
@@ -22,15 +21,15 @@
 //! unbounded Nat arithmetic the list theorems quantify over, under an
 //! explicit no-overflow precondition (`value * weight < 2^64`).
 //!
-//! Model vs production: `distribute` computes `fl(v·w)/W` in f64. With
-//! integer-valued f64 weights and `v * max_w < 2^52` the quotient error
-//! is below `1/W`, so the f64 floors are bit-identical to the integer
-//! model (the test range). Non-integer weights (0.1, 0.333, …) are
-//! inexact in f64 and can move an individual floor by ±1 sat — the
-//! remainder rule absorbs that into the largest output, so the SUM stays
-//! exact in production regardless (invariant C is f64-independent), but
-//! per-output values are only exact in the model. Making production
-//! integer-exact end to end is the follow-up this spec argues for.
+//! Model vs production: THERE IS NO GAP. Production `distribute` floors
+//! via `coinbase::floor_share_wide` — a u128 intermediate, so the
+//! product of any two u64 values/weights fits and the floor is the
+//! mathematical floor for every conceivable coinbase value and weight.
+//! The Lean theorems quantify over unbounded Nat; u128 arithmetic IS Nat
+//! arithmetic below 2^128, and invariant A keeps every result inside
+//! u64. The parity test below is therefore unconditional. (History:
+//! weights used to travel as f64 ratios; a fractional weight is no
+//! longer the wire format — `parse_split` skips such entries.)
 //!
 //! Checking: `scripts/verify-spec.sh` emits the module via
 //! `gnostr-spec-emit` and runs `lean` on it when a toolchain is
@@ -42,8 +41,9 @@ lean_spec! {
     emit_coinbase_lean;
 
     /// Integer model of one split output: floor(value * weight / total).
-    /// Production computes the same floor in f64; see the module docs
-    /// for exactly when the two agree.
+    /// Production computes the identical floor via
+    /// `coinbase::floor_share_wide` (u128 intermediate); this UInt64 form
+    /// is the fixed-width anchor the bridge theorem is stated about.
     fn floor_share(value: u64, weight: u64, total_weight: u64) -> u64 [
         pre: "weight ≤ total_weight ∧ 0 < total_weight ∧ value.toNat * weight.toNat < UInt64.size",
         spec: "(floor_share value weight total_weight).toNat = value.toNat * weight.toNat / total_weight.toNat",
@@ -151,10 +151,11 @@ theorem top_output_positive (v : Nat) (W : Nat)
 }
 
 /// Executable integer model of the full `distribute` algorithm: floors
-/// via `floor_share`, the rounding remainder to the first strictly
-/// largest weight (production's tie-break), zero-value outputs filtered.
-/// Empty or all-zero weights fall back to the single full-value output,
-/// mirroring `distribute`'s `total_w <= 0` fallback.
+/// via the same exact helper production uses
+/// (`coinbase::floor_share_wide`), the rounding remainder to the first
+/// strictly largest weight (production's tie-break), zero-value outputs
+/// filtered. Empty or all-zero weights fall back to the single
+/// full-value output, mirroring `distribute`'s `total_w == 0` fallback.
 pub fn model_distribute(value: u64, weights: &[u64]) -> Vec<u64> {
     let total: u64 = weights.iter().sum();
     if total == 0 {
@@ -162,7 +163,7 @@ pub fn model_distribute(value: u64, weights: &[u64]) -> Vec<u64> {
     }
     let mut sats: Vec<u64> = weights
         .iter()
-        .map(|&w| floor_share(value, w, total))
+        .map(|&w| crate::coinbase::floor_share_wide(value, w, total))
         .collect();
     let assigned: u64 = sats.iter().sum();
     let mut top = 0;
@@ -197,14 +198,14 @@ mod tests {
 
     fn production_sats(value: u64, weights: &[u64]) -> Vec<u64> {
         let fallback: ScriptBuf = addr(200).script_pubkey();
-        let outputs: Vec<(String, ScriptBuf, f64)> = weights
+        let outputs: Vec<(String, ScriptBuf, u64)> = weights
             .iter()
             .enumerate()
             .map(|(i, &w)| {
                 (
                     format!("miner-{}", i + 1),
                     addr((i + 1) as u8).script_pubkey(),
-                    w as f64,
+                    w,
                 )
             })
             .collect();
@@ -216,12 +217,13 @@ mod tests {
 
     #[test]
     fn model_matches_production() {
-        // Integer weights are exact in f64, and with v * max_w < 2^52
-        // the f64 quotient error is below 1/W, so production's f64
-        // floors are provably identical to the integer model over this
-        // range (see the module docs). The vectors cover: single
-        // output, ties, first-max tie-breaks, zero-floor minorities
-        // (value < n), and the realistic 50 BTC regtest subsidy.
+        // Unconditional: production floors via the same exact helper the
+        // model uses, so parity holds for ALL inputs — including the
+        // adversarial cases below where a u64 product would overflow
+        // (the u128 intermediate keeps the floor exact). The vectors
+        // cover: single output, ties, first-max tie-breaks, zero-floor
+        // minorities (value < n), the realistic 50 BTC regtest subsidy,
+        // and 21M BTC against skewed weights.
         let weight_sets: Vec<Vec<u64>> = vec![
             vec![1],
             vec![1, 1],
@@ -232,6 +234,9 @@ mod tests {
             vec![1, 2, 3],
             vec![7, 7, 7, 7],
             vec![1; 16],
+            vec![999_999_937, 1],
+            vec![32_000_000_000_000, 1],
+            vec![1_000_000_000; 8],
         ];
         let values = [
             1u64,
@@ -244,6 +249,7 @@ mod tests {
             100_000,
             5_000_000_000,
             1_000_000_000_000,
+            2_100_000_000_000_000,
         ];
         for weights in &weight_sets {
             for &value in &values {
@@ -260,6 +266,31 @@ mod tests {
                     prod.iter().all(|&s| s > 0),
                     "no dust outputs (invariants B + D)"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn wide_floor_matches_the_verified_model_in_its_precondition() {
+        // floor_share_wide (production, u128) must agree with the
+        // UInt64-verified floor_share wherever the bridge theorem
+        // floor_share_verified applies (value * weight < 2^64); beyond
+        // that range the u128 form remains the exact Nat floor.
+        for value in [0u64, 1, 3, 777, 5_000_000_000, u64::MAX / 4] {
+            for weight in [0u64, 1, 2, 7, 1_000_000] {
+                for total in [1u64, 2, 10, 1_000_000] {
+                    if weight > total
+                        || (value as u128) * (weight as u128) >= (1u128 << 64)
+                    {
+                        continue;
+                    }
+                    assert_eq!(
+                        floor_share(value, weight, total),
+                        crate::coinbase::floor_share_wide(value, weight, total),
+                        "u128 floor must match the verified model \
+                         (value {value}, weight {weight}, total {total})"
+                    );
+                }
             }
         }
     }

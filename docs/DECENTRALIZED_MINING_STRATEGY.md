@@ -140,17 +140,20 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
   target bits (not the claimed bits) and must arrive within the window plus
   grace on the verifier's own consensus clock (no backdated timestamps).
 - **Live payout**: the coordinator aggregates the pools' attested scores
-  (median per miner across pools) into `weight = score / Σ scores` and
-  writes `.gnostr/pool/.ipfs/coinbase-outputs.json`; the pool server re-reads
-  that file on every template and pays each miner's `reward-accounts.json`
-  address its exact ratio of `coinbase_tx_value_remaining` (rounding
-  remainder to the largest weight). Quorum rule: while split mode is
-  configured but no verified weights exist yet, the pool hands out no work
-  at all — channels open, no jobs are distributed, no blocks are produced,
-  and no coinbase pays anyone until the mining quorum is verified. Only a
-  pool started without the split env var pays its single configured
-  address. Verified end to end on regtest: mined blocks pay miner-1 and
-  miner-2 their attested ratios, and each miner's wallet sees its coinbase.
+  (median per miner across pools) and writes
+  `.gnostr/pool/.ipfs/coinbase-outputs.json` as INTEGER milli-H/s
+  weights; the pool server re-reads that file on every template and pays
+  each miner's `reward-accounts.json` address its exact integer ratio of
+  `coinbase_tx_value_remaining` (rounding remainder to the largest
+  weight — exact to the satoshi, machine-checked; see
+  `pleblottery::coinbase_spec`). Quorum rule: while split mode is
+  configured but no verified weights exist yet, the pool hands out no
+  work at all — channels open, no jobs are distributed, no blocks are
+  produced, and no coinbase pays anyone until the mining quorum is
+  verified. Only a pool started without the split env var pays its single
+  configured address. Verified end to end on regtest: mined blocks pay
+  miner-1 and miner-2 their attested ratios, and each miner's wallet sees
+  its coinbase.
 
 ## Test boundary
 
@@ -161,16 +164,17 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   policy (bad-entry skip, wrong-network rejection, output cap) and the
   exact-sum invariant with remainder-to-largest; zero-value outputs are
   filtered (0-sat TxOuts are consensus-invalid dust).
-- `pleblottery::coinbase_spec` — the split algorithm restated as an exact
+- `pleblottery::coinbase_spec` — the split algorithm stated as an exact
   integer model and **machine-checked in Lean 4** (`spec/lean/
   GnostrCoinbase.lean`, regenerated and verified by
   `scripts/verify-spec.sh`): per-output floors never exceed the template
   value, floors never over-assign (so the remainder never saturates), the
   remainder rule keeps the coinbase sum exact to the satoshi, and the
-  remainder recipient's output is never dust. A model-parity test pins the
-  integer model to the production f64 algorithm on shared inputs; the
-  module docs state exactly where f64 rounding can move an individual
-  floor by ±1 sat (the sum stays exact regardless).
+  remainder recipient's output is never dust. Production runs the SAME
+  exact arithmetic (integer weights on the wire, floors via a u128
+  intermediate — exact for every conceivable coinbase value and weight),
+  so the invariants hold of the coinbase builder itself; the parity test
+  is unconditional.
 - `gnostr_pool_ffi::chain::aggregate_rates` — median-across-pools,
   staleness window, no-account-no-pay, malformed-input isolation.
 - `gnostr_pool_ffi::chain_spec` — the fault budget **machine-checked in
