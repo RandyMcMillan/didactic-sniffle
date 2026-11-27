@@ -226,6 +226,17 @@ gaps and win on conflicts.
 
   e.g. `tag-version: v976205.1838.616639`.
 
+- Every commit is also TAGGED with that same value: generate one fresh
+  tag-version per commit (never reuse a value across commits), put it in
+  the trailer, then create a lightweight tag pointing at the commit:
+
+  ```
+  git tag <tag-version> <commit>
+  ```
+
+  e.g. `git tag v976205.1838.616639 HEAD`. (Owner directive 2026-11-27;
+  matches the existing `v976304.1838.487963`-style tags in the repo.)
+
 - **The 10-minute cadence is a standing order.** A recurring timer
   drives watchkeeping (height advancing, sv2 listener on 3333, mesh
   merged, syspolicyd quiet — the 12-bit share target broke the exec-
