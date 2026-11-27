@@ -14,6 +14,11 @@
 #              bitcoin-cli, bitcoin-gui) — REQUIRED binaries for
 #              `--chain testnet5 --gui` (stock Core v32 dies on the unknown
 #              chain), plus the coordinator and rbitcoin-node.
+# spec:        regenerate the Lean 4 verification modules under spec/lean/
+#              and machine-check them (scripts/verify-spec.sh; needs
+#              elan/Lean — the proof check skips cleanly without it).
+# spec-verbose: same modules, watching the checker work — per-tactic
+#              timings (omega/simp) and kernel type-checks for each.
 #
 # Binaries land in:
 #   Core:     rbitcoin/third_party/bitcoin/build/bin/
@@ -35,8 +40,12 @@ QT_PREFIX     := $(shell brew --prefix qt 2>/dev/null)
 T5_DIR        := testnet5
 T5_BUILD      := $(T5_DIR)/build
 
+# elan-installed Lean toolchain for the spec targets; harmless when absent
+# (verify-spec.sh skips the proof check cleanly).
+ELAN_BIN      := $(HOME)/.elan/bin
+
 .PHONY: all core core-checkout gui install-gui rbitcoin clean-core clean-gui \
-        testnet5 testnet5-checkout clean-testnet5
+        testnet5 testnet5-checkout clean-testnet5 spec spec-verbose
 
 all: rbitcoin core
 
@@ -109,3 +118,16 @@ clean-core:
 
 clean-gui:
 	rm -rf $(CORE_GUI_BUILD)
+
+# Lean 4 verification of the machine-checked specs (spec/lean/). Run from
+# spec/lean so elan picks up the pinned toolchain (lean-toolchain file).
+spec:
+	PATH="$(ELAN_BIN):$$PATH" scripts/verify-spec.sh
+
+spec-verbose:
+	@for m in spec/lean/*.lean; do \
+		echo "=== $$m ==="; \
+		( cd spec/lean && PATH="$(ELAN_BIN):$$PATH" \
+			lean -D profiler=true -D profiler.threshold=1 \
+			$$(basename $$m) ) || exit 1; \
+	done

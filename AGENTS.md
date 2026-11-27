@@ -125,6 +125,10 @@ the Makefile hands cmake its prefix).
 - `make rbitcoin` — the rbitcoin-node + rbitcoin-cli binaries.
 - `make testnet5` — the BIP95 draft build (bitcoind, bitcoin-cli,
   bitcoin-gui) plus the coordinator; REQUIRED for `--chain testnet5 --gui`.
+- `make spec` / `make spec-verbose` — regenerate and machine-check the
+  Lean 4 spec modules under `spec/lean/` (verbose adds per-tactic
+  timings); needs elan/Lean, and the proof check skips cleanly without
+  it.
 
 Binaries land in `rbitcoin/third_party/bitcoin/build{,-gui}/bin/`,
 `testnet5/build/bin/`, `./bin/`, and the shared cargo target dir.
