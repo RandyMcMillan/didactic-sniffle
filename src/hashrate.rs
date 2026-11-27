@@ -414,7 +414,8 @@ fn verify_share(
 /// Un-fakeable window score: sum-of-work per consensus second. Each accepted
 /// share represents 2^target expected hashes; crediting achieved bits would
 /// be luck-dominated, crediting claimed bits farmable with weak shares.
-fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
+/// `pub(crate)` for `hashrate_spec`'s model-parity tests.
+pub(crate) fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
     accepted as f64 * (share_bits as f64).exp2() / secs
 }
 

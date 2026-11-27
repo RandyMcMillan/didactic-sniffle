@@ -37,6 +37,9 @@ reqwest = { version = "0.12", default-features = false, features = [
 # pubkeys; only the holder reads them.
 aes-gcm = "0.10"
 hkdf = "0.12"
+# lean_spec! macro for hashrate_spec (the Lean 4 verification spec of the
+# pool-verified hash-rate score). Zero-dependency workspace micro-crate.
+lean-spec = { path = "lean-spec" }
 
 [dev-dependencies]
 ratatui = "0.30"

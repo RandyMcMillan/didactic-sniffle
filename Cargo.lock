@@ -2509,6 +2509,7 @@ dependencies = [
  "ctrlc",
  "gnostr-pool",
  "hkdf",
+ "lean-spec",
  "libc",
  "log",
  "rand 0.8.8",

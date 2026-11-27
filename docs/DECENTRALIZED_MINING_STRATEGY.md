@@ -178,6 +178,13 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   without consuming their nonce), nonce dedupe, exact PoW recompute
   against the protocol target, and the expected-work score
   (`accepted × 2^bits / secs`).
+- `gnostr_pool_ffi::hashrate_spec` — the score's "cannot be faked"
+  claims **machine-checked in Lean 4** (`spec/lean/GnostrHashrate.lean`):
+  the work numerator grows with accepted shares (withholding can only
+  lower a miner's score), grows with target bits, is zero without
+  shares, and the per-second division preserves the order. A
+  model-parity test pins production's f64 score to the integer model in
+  the f64-exact range, and a sweep demonstrates the monotonicity.
 
 ## Next phases
 

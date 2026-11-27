@@ -13,7 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # module-name:package:bin — one line per lean_spec! emit bin.
-MODULES="GnostrCoinbase:pleblottery:gnostr-spec-emit"
+MODULES="GnostrCoinbase:pleblottery:gnostr-spec-emit
+GnostrHashrate:gnostr-pool-ffi:gnostr-hashrate-spec-emit"
 
 STATUS=0
 
