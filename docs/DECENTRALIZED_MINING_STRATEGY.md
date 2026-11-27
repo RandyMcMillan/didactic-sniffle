@@ -173,6 +173,16 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   floor by ±1 sat (the sum stays exact regardless).
 - `gnostr_pool_ffi::chain::aggregate_rates` — median-across-pools,
   staleness window, no-account-no-pay, malformed-input isolation.
+- `gnostr_pool_ffi::chain_spec` — the fault budget **machine-checked in
+  Lean 4** (`spec/lean/GnostrChain.lean`): over the order-theoretic
+  median, a strict majority of attestations for v makes v a median;
+  under a strict majority ANY median equals v (a Byzantine minority
+  cannot move the payout — with n = 2f+1 pools, f+1 honest attestations
+  outvote any f Byzantine values); and any two medians coincide, so the
+  odd-count index rule and the even-count average agree. Property tests
+  demonstrate the theorems on the production index rule and show the
+  bound is tight (a bare minority of honest attestations CAN be
+  outvoted).
 - `gnostr_pool_ffi::hashrate::{verify_share, window_score}` — the
   anti-fake core: verifier-clock arrival bound (late shares rejected
   without consuming their nonce), nonce dedupe, exact PoW recompute
