@@ -21,6 +21,7 @@ pub mod entity;
 pub mod payout;
 pub mod sealed;
 pub mod submit;
+pub mod submit_spec;
 pub mod trail;
 pub mod wiring;
 

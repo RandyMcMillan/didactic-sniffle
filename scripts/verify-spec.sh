@@ -19,7 +19,8 @@ GnostrChain:gnostr-pool-ffi:gnostr-chain-spec-emit
 GnostrBftTime:gnostr-pool-ffi:gnostr-bft-time-spec-emit
 GnostrVerifyShare:gnostr-pool-ffi:gnostr-verify-share-spec-emit
 GnostrAnchor:gnostr-pool-ffi:gnostr-anchor-spec-emit
-GnostrTopics:gnostr-pool-ffi:gnostr-topics-spec-emit"
+GnostrTopics:gnostr-pool-ffi:gnostr-topics-spec-emit
+GnostrSubmit:gnostr-pool-ffi:gnostr-submit-spec-emit"
 
 STATUS=0
 
