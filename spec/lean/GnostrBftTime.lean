@@ -116,3 +116,94 @@ theorem midpoint_mem_window (m_min m_max t : Nat)
     (h1 : m_min ≤ t) (h2 : t ≤ m_max) :
     m_min ≤ (m_min + m_max) / 2 ∧ (m_min + m_max) / 2 ≤ m_max := by
   omega
+
+/-- The logical clock's emission state: the last timestamp handed out
+(nanoseconds, exact integer model of the f64 unix-seconds clock). -/
+structure ClockState where
+  last : Nat
+  deriving Repr
+
+/-- One emission (BFT_TIME.md §3.1). The candidate time `cand`
+(base + elapsed * slew, computed by the caller from the sync state) is
+forced strictly above the last emission: if it is not, the clock steps
+1 µs (1000 ns) past the last emission instead. The state records what
+was emitted. -/
+def tick (s : ClockState) (cand : Nat) : ClockState × Nat :=
+  if cand ≤ s.last then ({ last := s.last + 1000 }, s.last + 1000)
+  else ({ last := cand }, cand)
+
+/-- Run a trace of candidate times: the final state. -/
+def runState (s : ClockState) (cs : List Nat) : ClockState :=
+  match cs with
+  | [] => s
+  | c :: cs => runState (tick s c).1 cs
+
+/-- Run a trace of candidate times: the emitted timestamps, in order. -/
+def runOuts (s : ClockState) (cs : List Nat) : List Nat :=
+  match cs with
+  | [] => []
+  | c :: cs => (tick s c).2 :: runOuts (tick s c).1 cs
+
+/-- Single step: the emission is strictly above the previous last, and
+the state records exactly what was emitted. -/
+theorem tick_emits_above (s : ClockState) (cand : Nat) :
+    s.last < (tick s cand).2 ∧
+      (tick s cand).1.last = (tick s cand).2 := by
+  by_cases h : cand ≤ s.last
+  · rw [show tick s cand = (⟨s.last + 1000⟩, s.last + 1000) from by
+      simp only [tick, ite_eq_left h]]
+    exact ⟨by omega, rfl⟩
+  · rw [show tick s cand = (⟨cand⟩, cand) from by
+      simp only [tick, ite_eq_right h]]
+    exact ⟨by omega, rfl⟩
+
+/-- The clock never regresses: the state after any trace is at least
+the initial last. -/
+theorem runState_mono (s : ClockState) (cs : List Nat) :
+    s.last ≤ (runState s cs).last := by
+  induction cs generalizing s with
+  | nil => simp [runState]
+  | cons c cs ih =>
+    have h1 : runState s (c :: cs) = runState (tick s c).1 cs := rfl
+    rw [h1]
+    have h_tick := tick_emits_above s c
+    have h_ih := ih (tick s c).1
+    rw [h_tick.2] at h_ih
+    exact Nat.le_trans (Nat.le_of_lt h_tick.1) h_ih
+
+/-- The monotonicity theorem: for ANY sequence of candidate times —
+clock jumps backward, frozen base, lying sync — the emitted timestamps
+are strictly increasing, and every emission is above the initial last.
+The forced 1 µs step is what makes this unconditional. -/
+theorem run_strictly_increasing (s : ClockState) (cs : List Nat) :
+    (runOuts s cs).Pairwise (· < ·) ∧
+      (∀ o ∈ runOuts s cs, s.last < o) := by
+  induction cs generalizing s with
+  | nil => simp [runOuts]
+  | cons c cs ih =>
+    have h_run : runOuts s (c :: cs) =
+        (tick s c).2 :: runOuts (tick s c).1 cs := rfl
+    rw [h_run]
+    obtain ⟨h_pair, h_all⟩ := ih (tick s c).1
+    have h_tick := tick_emits_above s c
+    have h_all' : ∀ o ∈ runOuts (tick s c).1 cs, (tick s c).2 < o := by
+      intro o ho
+      rw [← h_tick.2]
+      exact h_all o ho
+    constructor
+    · exact List.Pairwise.cons h_all' h_pair
+    · intro o ho
+      cases ho with
+      | head => exact h_tick.1
+      | tail _ h' => exact Nat.lt_trans h_tick.1 (h_all' o h')
+
+/-- Corollary: after any non-empty trace the recorded last is strictly
+above the initial last — the clock never freezes. -/
+theorem run_never_freezes (s : ClockState) (c : Nat) (cs : List Nat) :
+    s.last < (runState s (c :: cs)).last := by
+  have h1 : runState s (c :: cs) = runState (tick s c).1 cs := rfl
+  rw [h1]
+  have h_tick := tick_emits_above s c
+  have h_mono := runState_mono (tick s c).1 cs
+  rw [h_tick.2] at h_mono
+  exact Nat.lt_of_lt_of_le h_tick.1 h_mono

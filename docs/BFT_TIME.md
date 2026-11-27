@@ -100,6 +100,14 @@ theorems on the production index rule and show the bound is tight: one
 honest interval short of `n − f`, the Byzantine side can push the
 window off the truth.
 
+The §3.1 monotonicity claim is machine-checked in the same module, as a
+state machine over candidate-time traces: every emission is strictly
+above the last (the forced 1 µs step makes this unconditional — clock
+jumps backward, frozen base, or lying sync cannot regress the emitted
+timestamps), and a non-empty trace always advances the recorded last. A
+parity test drives the production clock down the forced path and
+matches the model's step exactly.
+
 ## 6. Discussion
 
 This design favors clarity and bounded correction over aggressive clock convergence. It is therefore suitable for collaborative distributed applications where relative ordering and operational stability matter more than sub-millisecond precision.

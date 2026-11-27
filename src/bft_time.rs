@@ -349,4 +349,30 @@ mod tests {
         assert!((state.slew_rate() - slew).abs() < 1e-12);
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn logical_clock_forced_path_matches_the_model() {
+        // Trace parity with the verified `tick` (bft_time_spec): with
+        // last_emitted far in the future every emission takes the
+        // forced path, and production must emit exactly the model's
+        // step — strictly increasing, `last + 1e-6` per call (the f64
+        // form of the model's 1000 ns; identical expression, identical
+        // bits).
+        let path = temp_clock_file("forced");
+        let _ = std::fs::remove_file(&path);
+        let mut state = SyncState::new(1, &path);
+        state.last_emitted = state.base_unix + 1e9; // a generation ahead
+        let mut prev = state.logical_unix();
+        for i in 0..1000 {
+            let now = state.logical_unix();
+            assert!(now > prev, "forced path must strictly increase");
+            assert_eq!(
+                now,
+                prev + 1e-6,
+                "forced step is the model's 1 µs (call {i})"
+            );
+            prev = now;
+        }
+        let _ = std::fs::remove_file(&path);
+    }
 }
