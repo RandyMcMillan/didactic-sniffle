@@ -36,6 +36,18 @@
 //!   - `run_never_freezes` — a non-empty trace always advances the
 //!     recorded last.
 //!
+//! Two ROBUSTNESS bounds round out the clock story:
+//!
+//!   - `adoptRate_in_band` / `adoptTrace_in_band`
+//!     (`hashrate::ConsensusClock`, the consumer side): a rate read from
+//!     the clock file is adopted only inside the sane band (0.5..=2.0,
+//!     modeled per-mille); no sequence of garbage files can push the
+//!     extrapolation rate out of the band, and `extrapolation_mono`
+//!     keeps the consumer's clock monotone between reads.
+//!   - `clampInt_bounds` / `slewPermille_in_band` — the sync's clamp
+//!     (`MAX_SLEW_DEVIATION`): whatever the consensus offset, the clock
+//!     never runs more than 0.5% fast or slow.
+//!
 //! Model vs production: the window theorems are pure order theory,
 //! stated over Nat and carrying to any linear order (the f64 interval
 //! bounds under partial_cmp). The clock model works in exact integer
@@ -260,7 +272,84 @@ theorem run_never_freezes (s : ClockState) (c : Nat) (cs : List Nat) :
   have h_tick := tick_emits_above s c
   have h_mono := runState_mono (tick s c).1 cs
   rw [h_tick.2] at h_mono
-  exact Nat.lt_of_lt_of_le h_tick.1 h_mono"#;
+  exact Nat.lt_of_lt_of_le h_tick.1 h_mono
+
+/-- Consumer-side rate adoption (`hashrate::ConsensusClock`), modeled in
+per-mille (1000 = 1.0; the sane band is 500..=2000, i.e. 0.5..=2.0): a
+rate read from the clock file is adopted only when it lies in the band;
+anything else — out-of-band, malformed, or NaN (which fails every
+comparison and so lands in the reject path) — keeps the previous rate. -/
+def rateSane (r : Nat) : Bool := decide (500 ≤ r) && decide (r ≤ 2000)
+
+def adoptRate (current candidate : Nat) : Nat :=
+  if rateSane candidate then candidate else current
+
+/-- The band invariant, single step: an in-band current rate stays
+in-band whatever the file claims. -/
+theorem adoptRate_in_band (current candidate : Nat)
+    (h : 500 ≤ current ∧ current ≤ 2000) :
+    500 ≤ adoptRate current candidate ∧
+      adoptRate current candidate ≤ 2000 := by
+  by_cases hs : rateSane candidate = true
+  · simp only [adoptRate, hs, ite_true]
+    simp only [rateSane, Bool.and_eq_true, decide_eq_true_eq] at hs
+    exact hs
+  · simp only [adoptRate, hs, Bool.false_eq_true, ite_false]
+    exact h
+
+/-- The band invariant over any trace of file reads: no sequence of
+garbage clock files can push the extrapolation rate out of the band. -/
+def adoptTrace (current : Nat) : List Nat → Nat
+  | [] => current
+  | c :: cs => adoptTrace (adoptRate current c) cs
+
+theorem adoptTrace_in_band (current : Nat) (cs : List Nat)
+    (h : 500 ≤ current ∧ current ≤ 2000) :
+    500 ≤ adoptTrace current cs ∧ adoptTrace current cs ≤ 2000 := by
+  induction cs generalizing current with
+  | nil => exact h
+  | cons c cs ih =>
+    exact ih (adoptRate current c) (adoptRate_in_band current c h)
+
+/-- Extrapolation is monotone in elapsed time at any adopted rate (the
+band's lower bound is positive), so a consumer's consensus clock never
+runs backward between reads. -/
+theorem extrapolation_mono (base e1 e2 rate : Nat)
+    (h : e1 ≤ e2) :
+    base + e1 * rate ≤ base + e2 * rate := by
+  have hm : e1 * rate ≤ e2 * rate := Nat.mul_le_mul_right rate h
+  omega
+
+/-- Bounded correction (`bft_time::MAX_SLEW_DEVIATION`): the sync clamps
+the offset correction before bending the clock. -/
+def clampInt (x lo hi : Int) : Int :=
+  if x < lo then lo else if hi < x then hi else x
+
+theorem clampInt_bounds (x lo hi : Int) (h : lo ≤ hi) :
+    lo ≤ clampInt x lo hi ∧ clampInt x lo hi ≤ hi := by
+  by_cases h1 : x < lo
+  · rw [show clampInt x lo hi = lo from by
+      simp only [clampInt, ite_eq_left h1]]
+    omega
+  · rw [show clampInt x lo hi = if hi < x then hi else x from by
+      simp only [clampInt, ite_eq_right h1]]
+    by_cases h2 : hi < x
+    · rw [ite_eq_left h2]
+      omega
+    · rw [ite_eq_right h2]
+      omega
+
+/-- The slew in per-mille: 1000 plus the clamped correction — whatever
+the consensus offset, the clock never runs more than 0.5% fast or slow
+(the §3.1 bounded-correction claim). -/
+def slewPermille (correction : Int) : Int :=
+  1000 + clampInt correction (-5) 5
+
+theorem slewPermille_in_band (correction : Int) :
+    995 ≤ slewPermille correction ∧ slewPermille correction ≤ 1005 := by
+  have h := clampInt_bounds correction (-5) 5 (by omega)
+  simp only [slewPermille]
+  omega"#;
 }
 
 /// Production's window edges (`bft_time::SyncState::apply_bft_sync`):
@@ -322,6 +411,21 @@ impl ModelClock {
         self.last = out;
         out
     }
+}
+
+/// Executable mirror of the Lean `adoptRate` (per-mille rates: 1000 =
+/// 1.0; the band 500..=2000 is the file reader's 0.5..=2.0).
+pub fn model_adopt_rate(current: u64, candidate: u64) -> u64 {
+    if (500..=2000).contains(&candidate) {
+        candidate
+    } else {
+        current
+    }
+}
+
+/// Executable mirror of the Lean `slewPermille`.
+pub fn model_slew_permille(correction: i64) -> i64 {
+    1000 + correction.clamp(-5, 5)
 }
 
 #[cfg(test)]
@@ -406,5 +510,30 @@ mod tests {
         let mut c = ModelClock { last: 5_000 };
         assert_eq!(c.tick(0), 6_000, "forced step is 1 µs");
         assert_eq!(c.tick(0), 7_000);
+    }
+
+    #[test]
+    fn rate_adoption_trace_stays_in_band() {
+        // adoptTrace_in_band demonstrated: no candidate sequence pushes
+        // the adopted rate out of the band; sane candidates win.
+        let mut r = 1000u64;
+        for cand in [99_000, 100, 500, 2_000, 2_001, 499, 1_500, 0] {
+            r = model_adopt_rate(r, cand);
+            assert!((500..=2000).contains(&r), "band after {cand}");
+        }
+        assert_eq!(r, 1_500, "the last sane candidate wins");
+    }
+
+    #[test]
+    fn slew_permille_clamps_any_correction() {
+        // slewPermille_in_band demonstrated, including the extremes.
+        for c in
+            [i64::MIN, -1_000_000, -6, -5, 0, 5, 6, 1_000_000, i64::MAX]
+        {
+            let s = model_slew_permille(c);
+            assert!((995..=1005).contains(&s), "band at correction {c}");
+        }
+        assert_eq!(model_slew_permille(3), 1003);
+        assert_eq!(model_slew_permille(-3), 997);
     }
 }

@@ -207,3 +207,80 @@ theorem run_never_freezes (s : ClockState) (c : Nat) (cs : List Nat) :
   have h_mono := runState_mono (tick s c).1 cs
   rw [h_tick.2] at h_mono
   exact Nat.lt_of_lt_of_le h_tick.1 h_mono
+
+/-- Consumer-side rate adoption (`hashrate::ConsensusClock`), modeled in
+per-mille (1000 = 1.0; the sane band is 500..=2000, i.e. 0.5..=2.0): a
+rate read from the clock file is adopted only when it lies in the band;
+anything else — out-of-band, malformed, or NaN (which fails every
+comparison and so lands in the reject path) — keeps the previous rate. -/
+def rateSane (r : Nat) : Bool := decide (500 ≤ r) && decide (r ≤ 2000)
+
+def adoptRate (current candidate : Nat) : Nat :=
+  if rateSane candidate then candidate else current
+
+/-- The band invariant, single step: an in-band current rate stays
+in-band whatever the file claims. -/
+theorem adoptRate_in_band (current candidate : Nat)
+    (h : 500 ≤ current ∧ current ≤ 2000) :
+    500 ≤ adoptRate current candidate ∧
+      adoptRate current candidate ≤ 2000 := by
+  by_cases hs : rateSane candidate = true
+  · simp only [adoptRate, hs, ite_true]
+    simp only [rateSane, Bool.and_eq_true, decide_eq_true_eq] at hs
+    exact hs
+  · simp only [adoptRate, hs, Bool.false_eq_true, ite_false]
+    exact h
+
+/-- The band invariant over any trace of file reads: no sequence of
+garbage clock files can push the extrapolation rate out of the band. -/
+def adoptTrace (current : Nat) : List Nat → Nat
+  | [] => current
+  | c :: cs => adoptTrace (adoptRate current c) cs
+
+theorem adoptTrace_in_band (current : Nat) (cs : List Nat)
+    (h : 500 ≤ current ∧ current ≤ 2000) :
+    500 ≤ adoptTrace current cs ∧ adoptTrace current cs ≤ 2000 := by
+  induction cs generalizing current with
+  | nil => exact h
+  | cons c cs ih =>
+    exact ih (adoptRate current c) (adoptRate_in_band current c h)
+
+/-- Extrapolation is monotone in elapsed time at any adopted rate (the
+band's lower bound is positive), so a consumer's consensus clock never
+runs backward between reads. -/
+theorem extrapolation_mono (base e1 e2 rate : Nat)
+    (h : e1 ≤ e2) :
+    base + e1 * rate ≤ base + e2 * rate := by
+  have hm : e1 * rate ≤ e2 * rate := Nat.mul_le_mul_right rate h
+  omega
+
+/-- Bounded correction (`bft_time::MAX_SLEW_DEVIATION`): the sync clamps
+the offset correction before bending the clock. -/
+def clampInt (x lo hi : Int) : Int :=
+  if x < lo then lo else if hi < x then hi else x
+
+theorem clampInt_bounds (x lo hi : Int) (h : lo ≤ hi) :
+    lo ≤ clampInt x lo hi ∧ clampInt x lo hi ≤ hi := by
+  by_cases h1 : x < lo
+  · rw [show clampInt x lo hi = lo from by
+      simp only [clampInt, ite_eq_left h1]]
+    omega
+  · rw [show clampInt x lo hi = if hi < x then hi else x from by
+      simp only [clampInt, ite_eq_right h1]]
+    by_cases h2 : hi < x
+    · rw [ite_eq_left h2]
+      omega
+    · rw [ite_eq_right h2]
+      omega
+
+/-- The slew in per-mille: 1000 plus the clamped correction — whatever
+the consensus offset, the clock never runs more than 0.5% fast or slow
+(the §3.1 bounded-correction claim). -/
+def slewPermille (correction : Int) : Int :=
+  1000 + clampInt correction (-5) 5
+
+theorem slewPermille_in_band (correction : Int) :
+    995 ≤ slewPermille correction ∧ slewPermille correction ≤ 1005 := by
+  have h := clampInt_bounds correction (-5) 5 (by omega)
+  simp only [slewPermille]
+  omega

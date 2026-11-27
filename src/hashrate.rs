@@ -1036,6 +1036,44 @@ mod tests {
     }
 
     #[test]
+    fn consensus_clock_rate_adoption_matches_the_model() {
+        // adoptTrace_in_band parity (bft_time_spec): each file rewrite
+        // is one adopt step; the reader's private rate must equal the
+        // verified model's after every read, garbage included.
+        let path = temp_clock_json(
+            "adopt",
+            "{\"logical_ts\":1700000000.0,\"slew_rate\":1.0}",
+        );
+        let mut clock = ConsensusClock::new(path.clone());
+        let mut model = 1000u64;
+        clock.now(); // adopts 1.0 (in band)
+        for sr in [1.5f64, 99.0, 0.5, 2.001, 0.499, 2.0] {
+            std::fs::write(
+                &path,
+                format!(
+                    "{{\"logical_ts\":1700000000.0,\"slew_rate\":{sr}}}"
+                ),
+            )
+            .unwrap();
+            clock.now();
+            model = crate::bft_time_spec::model_adopt_rate(
+                model,
+                (sr * 1000.0) as u64,
+            );
+            assert_eq!(
+                clock.slew_rate,
+                model as f64 / 1000.0,
+                "adopted rate after sr={sr}"
+            );
+            assert!(
+                (0.5..=2.0).contains(&clock.slew_rate),
+                "band invariant at sr={sr}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn verify_share_matches_the_trace_model() {
         // Trace parity with the Lean-verified acceptance policy
         // (verify_share_spec): drive the real verify_share and the

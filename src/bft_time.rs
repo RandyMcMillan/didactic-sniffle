@@ -375,4 +375,29 @@ mod tests {
         }
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn extreme_offsets_still_clamp_the_slew() {
+        // slewPermille_in_band parity (bft_time_spec): whatever the
+        // consensus offset — huge, tiny, exactly at the clamp — the
+        // adopted slew stays within ±0.5%.
+        for d in [1e9f64, -1e9, 1e-9, 30.0, -30.0, 0.15, -0.15, 0.0] {
+            let path = temp_clock_file("clamp");
+            let _ = std::fs::remove_file(&path);
+            let mut state = SyncState::new(1, &path);
+            let estimates = [
+                Estimation { d, a: 0.001 },
+                Estimation { d, a: 0.001 },
+                Estimation { d, a: 0.001 },
+            ];
+            state.apply_bft_sync(&estimates);
+            let slew = state.slew_rate();
+            assert!(
+                (1.0 - MAX_SLEW_DEVIATION..=1.0 + MAX_SLEW_DEVIATION)
+                    .contains(&slew),
+                "slew {slew} within band at offset {d}"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
