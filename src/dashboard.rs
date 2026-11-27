@@ -317,10 +317,26 @@ pub fn start(
             )],
         );
     }
-    let logf = std::fs::File::create(home.join("dashboard.log")).unwrap();
+    // The launcher runs as early as possible in the boot — possibly
+    // before anything else has created the mesh home (the create at
+    // orchestrator boot happens later on this path). Create it here
+    // rather than panic on the log file, and degrade like the
+    // not-built case if the filesystem genuinely refuses.
+    let _ = std::fs::create_dir_all(home);
+    let logf = match std::fs::File::create(home.join("dashboard.log")) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!(
+                "warning: dashboard log not creatable in {} ({e}); \
+                 skipping dashboard.",
+                home.display()
+            );
+            return;
+        }
+    };
     let mut cmd = Command::new(bin);
     cmd.env("POOL_DASHBOARD_REPO", &repo)
-        .env("GNOSTR_POOL_DASHBOARD_PORT", port.to_string());
+        .env("POOL_DASHBOARD_PORT", port.to_string());
     if let Some(key) = &topics.key {
         // Only the derived key crosses to the child — never the raw
         // protocol string.
