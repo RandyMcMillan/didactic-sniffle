@@ -263,7 +263,7 @@ gaps and win on conflicts.
   process-priority policy with tx labeling made both harder to review and
   revert.)
 - Version bumps are their own commit, and `Cargo.lock` always rides the
-  version bump. Tag format is `v<version>` (current: v0.5.16).
+  version bump. Tag format is `v<version>` (current: v0.5.19).
 - Push only when asked. Check `git status` / `git log` before committing —
   the owner works in the same tree in parallel. Never force-push; never
   touch `.github/` (the workflows there are vendored from the upstream
