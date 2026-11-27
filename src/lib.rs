@@ -3,6 +3,7 @@ pub mod bft_time_spec;
 pub mod chain;
 pub mod chain_spec;
 pub mod child_reaper;
+pub mod classify_spec;
 pub mod cli;
 pub mod coinjoin_api;
 pub mod cpu_miner;
