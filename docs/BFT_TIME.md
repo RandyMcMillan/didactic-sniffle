@@ -85,6 +85,21 @@ The implementation is validated by unit tests that demonstrate the intended prop
 
 The multi-peer consensus test prints peer samples and the resulting consensus window, making the outlier rejection behavior observable under `--nocapture`.
 
+### 5.1 Machine-Checked Invariants
+
+The safety claim of §3.2 is also stated and proved in Lean 4
+(`src/bft_time_spec.rs`, checked artifact `spec/lean/GnostrBftTime.lean`,
+regenerated and verified by `scripts/verify-spec.sh`). Over the
+order-theoretic selection that any sorted-index rule satisfies: if at
+least `n − f` intervals contain the true offset `t` (every honest
+interval brackets the truth), then the (f+1)-th largest lower bound is
+≤ t and the (f+1)-th smallest upper bound is ≥ t — **the consensus
+window contains t no matter what the Byzantine f claim** — and the
+chosen midpoint stays inside the window. Property tests demonstrate the
+theorems on the production index rule and show the bound is tight: one
+honest interval short of `n − f`, the Byzantine side can push the
+window off the truth.
+
 ## 6. Discussion
 
 This design favors clarity and bounded correction over aggressive clock convergence. It is therefore suitable for collaborative distributed applications where relative ordering and operational stability matter more than sub-millisecond precision.

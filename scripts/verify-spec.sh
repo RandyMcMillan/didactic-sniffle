@@ -15,7 +15,8 @@ cd "$(dirname "$0")/.."
 # module-name:package:bin — one line per lean_spec! emit bin.
 MODULES="GnostrCoinbase:pleblottery:gnostr-spec-emit
 GnostrHashrate:gnostr-pool-ffi:gnostr-hashrate-spec-emit
-GnostrChain:gnostr-pool-ffi:gnostr-chain-spec-emit"
+GnostrChain:gnostr-pool-ffi:gnostr-chain-spec-emit
+GnostrBftTime:gnostr-pool-ffi:gnostr-bft-time-spec-emit"
 
 STATUS=0
 

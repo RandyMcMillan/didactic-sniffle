@@ -1,4 +1,5 @@
 pub mod bft_time;
+pub mod bft_time_spec;
 pub mod chain;
 pub mod chain_spec;
 pub mod child_reaper;
