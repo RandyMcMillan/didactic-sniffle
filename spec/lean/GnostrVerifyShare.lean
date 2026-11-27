@@ -158,3 +158,68 @@ theorem timely_retry_after_late_rejection (s : VState) (late retry : Arrival)
   refine ⟨rfl, ?_⟩
   simp only [step, hw2, hb2, hp2, hsame, hfresh, Bool.not_true,
     ite_false, Bool.false_eq_true]
+
+/-- The window-announcement sanity gate (`hashrate::window_sane`,
+docs/DECENTRALIZED_MINING_STRATEGY.md "No stretched window"), in exact
+arithmetic: not backdated (`now < start + 5` is the Nat-faithful form
+of `start > now - 5`), lead-bounded, positively lasting, and
+duration-bounded (`fin ≤ start + maxLen` is `end - start ≤ maxLen`
+without truncated subtraction). Times model as Nat; the production
+predicate is pure order arithmetic on f64, which exact arithmetic
+mirrors at any magnitude where the constants are exact. -/
+def windowSane (now start fin maxLead maxLen : Nat) : Bool :=
+  decide (now < start + 5) &&
+  decide (start < now + maxLead) &&
+  decide (start < fin) &&
+  decide (fin ≤ start + maxLen)
+
+/-- Admission implies the backdating bound: a sane window starts within
+5 seconds of the verifier's consensus now. -/
+theorem sane_no_backdating {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    now < start + 5 := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, _⟩, _⟩, _⟩ := h
+  exact h1
+
+/-- Admission implies the lead bound: no window opening far in the
+verifier's future. -/
+theorem sane_bounded_lead {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    start < now + maxLead := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨_, h2⟩, _⟩, _⟩ := h
+  exact h2
+
+/-- Admission implies positive duration. -/
+theorem sane_positive_duration {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    start < fin := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨_, h3⟩, _⟩ := h
+  exact h3
+
+/-- Admission implies the duration bound — the "no stretched window"
+pillar: a window can never span more than the protocol maximum. -/
+theorem sane_bounded_duration {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    fin ≤ start + maxLen := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨_, h4⟩ := h
+  exact h4
+
+/-- The composite freshness horizon: a share counted for a sane window
+(in-window, and inside the verifier's arrival bound
+`start ≤ receipt ≤ fin + grace`) arrived within the bounded horizon
+around the verifier's now — no credit from the far future, none from
+the deep past. With the trace theorems this closes the freshness story:
+every accepted share was mined inside a bounded, fresh window. -/
+theorem sane_arrival_horizon
+    {now start fin maxLead maxLen grace receipt : Nat}
+    (h : windowSane now start fin maxLead maxLen = true)
+    (harr_lo : start ≤ receipt) (harr_hi : receipt ≤ fin + grace) :
+    now < receipt + 5 ∧
+      receipt ≤ now + maxLead + maxLen + grace := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  omega

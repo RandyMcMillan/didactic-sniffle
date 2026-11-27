@@ -334,6 +334,24 @@ pub fn run_miner(args: &HashrateConfig) {
     }
 }
 
+/// The window-announcement sanity gate (docs/DECENTRALIZED_MINING_STRATEGY.md
+/// "No stretched window"): not backdated (start within 5s of the verifier's
+/// consensus now), not too far in the future, positively lasting, and
+/// duration-bounded. Pure, so the anti-clock-game policy is unit-testable
+/// and mirrored by the verified model (`verify_share_spec`).
+pub(crate) fn window_sane(
+    now: f64,
+    start: f64,
+    end: f64,
+    max_window_lead: f64,
+    max_window_len: f64,
+) -> bool {
+    start > now - 5.0
+        && start < now + max_window_lead
+        && end > start
+        && end - start <= max_window_len
+}
+
 /// One miner's measurement window as this pool recorded it.
 struct WindowState {
     start: f64,
@@ -478,10 +496,13 @@ pub fn run_verifier(args: &HashrateConfig) {
                         continue;
                     };
                     let now = clock.now();
-                    let sane = start > now - 5.0
-                        && start < now + args.max_window_lead
-                        && end > start
-                        && end - start <= args.max_window_len;
+                    let sane = window_sane(
+                        now,
+                        start,
+                        end,
+                        args.max_window_lead,
+                        args.max_window_len,
+                    );
                     if sane {
                         let miner_name = v["miner_name"]
                             .as_str()

@@ -30,6 +30,21 @@
 //!     inside the bound. The griefing attack — replay a miner's share
 //!     early to burn its nonce — does not work.
 //!
+//! The module also carries the verifier's WINDOW ADMISSION gate
+//! (`hashrate::window_sane`, the strategy doc's "No stretched window" —
+//! the third pillar of the anti-fake triad next to `GnostrVerifyShare`'s
+//! acceptance policy and `GnostrHashrate`'s score monotonicity):
+//!
+//!   - `sane_no_backdating` / `sane_bounded_lead` /
+//!     `sane_positive_duration` / `sane_bounded_duration` — every
+//!     admitted window starts within 5 s of the verifier's consensus
+//!     now, opens within the lead bound, and spans at most the protocol
+//!     maximum.
+//!   - `sane_arrival_horizon` — the composite: a share counted for a
+//!     sane window (in-window and inside the arrival bound) arrived
+//!     within a bounded horizon around the verifier's now — no credit
+//!     from the far future or the deep past.
+//!
 //! The Rust `model_step` below is the executable mirror; the trace-parity
 //! test in `hashrate`'s tests drives the REAL `verify_share` and this
 //! model through the same scripted arrivals and compares verdicts,
@@ -198,7 +213,72 @@ theorem timely_retry_after_late_rejection (s : VState) (late retry : Arrival)
   rw [h1]
   refine ⟨rfl, ?_⟩
   simp only [step, hw2, hb2, hp2, hsame, hfresh, Bool.not_true,
-    ite_false, Bool.false_eq_true]"#;
+    ite_false, Bool.false_eq_true]
+
+/-- The window-announcement sanity gate (`hashrate::window_sane`,
+docs/DECENTRALIZED_MINING_STRATEGY.md "No stretched window"), in exact
+arithmetic: not backdated (`now < start + 5` is the Nat-faithful form
+of `start > now - 5`), lead-bounded, positively lasting, and
+duration-bounded (`fin ≤ start + maxLen` is `end - start ≤ maxLen`
+without truncated subtraction). Times model as Nat; the production
+predicate is pure order arithmetic on f64, which exact arithmetic
+mirrors at any magnitude where the constants are exact. -/
+def windowSane (now start fin maxLead maxLen : Nat) : Bool :=
+  decide (now < start + 5) &&
+  decide (start < now + maxLead) &&
+  decide (start < fin) &&
+  decide (fin ≤ start + maxLen)
+
+/-- Admission implies the backdating bound: a sane window starts within
+5 seconds of the verifier's consensus now. -/
+theorem sane_no_backdating {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    now < start + 5 := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, _⟩, _⟩, _⟩ := h
+  exact h1
+
+/-- Admission implies the lead bound: no window opening far in the
+verifier's future. -/
+theorem sane_bounded_lead {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    start < now + maxLead := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨_, h2⟩, _⟩, _⟩ := h
+  exact h2
+
+/-- Admission implies positive duration. -/
+theorem sane_positive_duration {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    start < fin := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨_, h3⟩, _⟩ := h
+  exact h3
+
+/-- Admission implies the duration bound — the "no stretched window"
+pillar: a window can never span more than the protocol maximum. -/
+theorem sane_bounded_duration {now start fin maxLead maxLen : Nat}
+    (h : windowSane now start fin maxLead maxLen = true) :
+    fin ≤ start + maxLen := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨_, h4⟩ := h
+  exact h4
+
+/-- The composite freshness horizon: a share counted for a sane window
+(in-window, and inside the verifier's arrival bound
+`start ≤ receipt ≤ fin + grace`) arrived within the bounded horizon
+around the verifier's now — no credit from the far future, none from
+the deep past. With the trace theorems this closes the freshness story:
+every accepted share was mined inside a bounded, fresh window. -/
+theorem sane_arrival_horizon
+    {now start fin maxLead maxLen grace receipt : Nat}
+    (h : windowSane now start fin maxLead maxLen = true)
+    (harr_lo : start ≤ receipt) (harr_hi : receipt ≤ fin + grace) :
+    now < receipt + 5 ∧
+      receipt ≤ now + maxLead + maxLen + grace := by
+  simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  omega"#;
 }
 
 /// One share arrival at the verifier — the executable mirror of the
@@ -227,6 +307,22 @@ pub enum ModelVerdict {
     Ignored,
     Rejected,
     Accepted,
+}
+
+/// Executable mirror of the Lean `windowSane` — kept
+/// expression-identical to production's `hashrate::window_sane`; the
+/// parity test pins the two on a boundary grid.
+pub fn model_window_sane(
+    now: f64,
+    start: f64,
+    fin: f64,
+    max_lead: f64,
+    max_len: f64,
+) -> bool {
+    start > now - 5.0
+        && start < now + max_lead
+        && fin > start
+        && fin - start <= max_len
 }
 
 /// The acceptance policy — the executable mirror of the Lean `step`,
@@ -321,5 +417,60 @@ mod tests {
         }
         assert_eq!(s.accepted + s.rejected, 3);
         assert_eq!(s.accepted, 1);
+    }
+
+    #[test]
+    fn window_sane_matches_production_on_a_boundary_grid() {
+        // Parity with the extracted production predicate over a grid
+        // straddling every boundary of the gate.
+        let now = 1_700_000_000.0f64;
+        for start_off in [-10.0, -5.0, -4.999, -1.0, 0.0, 1.0, 29.0, 30.0, 31.0]
+        {
+            for len in [0.0, 0.5, 4.0, 30.0, 30.001, 60.0] {
+                let start = now + start_off;
+                let fin = start + len;
+                for (lead, max_len) in
+                    [(30.0, 30.0), (60.0, 30.0), (30.0, 60.0)]
+                {
+                    assert_eq!(
+                        model_window_sane(now, start, fin, lead, max_len),
+                        crate::hashrate::window_sane(
+                            now, start, fin, lead, max_len
+                        ),
+                        "model must match production (start_off \
+                         {start_off}, len {len}, lead {lead}, \
+                         max_len {max_len})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn window_gate_bounds_demonstrated() {
+        // The four admission bounds of the verified gate, on concrete
+        // values: each violation is rejected, and an admitted window
+        // satisfies the arrival horizon.
+        let (now, lead, max_len, grace) =
+            (1_000.0f64, 30.0f64, 30.0f64, 2.0f64);
+        // Backdated beyond 5s.
+        assert!(!model_window_sane(now, now - 6.0, now - 2.0, lead, max_len));
+        // Too far in the future.
+        assert!(!model_window_sane(now, now + 31.0, now + 35.0, lead, max_len));
+        // Zero duration.
+        assert!(!model_window_sane(now, now, now, lead, max_len));
+        // Stretched past the protocol maximum.
+        assert!(!model_window_sane(now, now, now + 31.0, lead, max_len));
+        // Admitted: inside the horizon.
+        let (start, fin) = (now + 1.0, now + 25.0);
+        assert!(model_window_sane(now, start, fin, lead, max_len));
+        for receipt in [start, (start + fin) / 2.0, fin + grace] {
+            assert!(receipt >= start && receipt <= fin + grace);
+            assert!(
+                receipt <= now + lead + max_len + grace,
+                "arrival horizon (receipt {receipt})"
+            );
+            assert!(now < receipt + 5.0, "no credit from the deep past");
+        }
     }
 }
