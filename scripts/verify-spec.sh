@@ -16,7 +16,8 @@ cd "$(dirname "$0")/.."
 MODULES="GnostrCoinbase:pleblottery:gnostr-spec-emit
 GnostrHashrate:gnostr-pool-ffi:gnostr-hashrate-spec-emit
 GnostrChain:gnostr-pool-ffi:gnostr-chain-spec-emit
-GnostrBftTime:gnostr-pool-ffi:gnostr-bft-time-spec-emit"
+GnostrBftTime:gnostr-pool-ffi:gnostr-bft-time-spec-emit
+GnostrVerifyShare:gnostr-pool-ffi:gnostr-verify-share-spec-emit"
 
 STATUS=0
 

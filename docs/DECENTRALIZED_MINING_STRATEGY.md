@@ -199,6 +199,17 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   shares, and the per-second division preserves the order. A
   model-parity test pins production's f64 score to the integer model in
   the f64-exact range, and a sweep demonstrates the monotonicity.
+- `gnostr_pool_ffi::verify_share_spec` — the verifier's acceptance
+  POLICY **machine-checked in Lean 4** as a state machine over arrival
+  traces (`spec/lean/GnostrVerifyShare.lean`): the tallies conserve
+  (every in-window share gets exactly one verdict), no accept happens
+  without an in-window, in-bound, PoW-valid share, a replay never
+  double-accepts (a double-accept would be direct score inflation), and
+  an out-of-bound rejection leaves the dedupe set untouched — so a
+  timely retry is accepted and the early-replay griefing attack fails.
+  A trace-parity test drives the real `verify_share` and the executable
+  model through the same scripted arrivals, comparing verdicts, tallies,
+  and the dedupe set after every event.
 
 ## Next phases
 

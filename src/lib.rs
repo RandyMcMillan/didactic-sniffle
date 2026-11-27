@@ -21,6 +21,7 @@ pub mod swarm;
 pub mod time_sync;
 pub mod topics;
 pub mod util;
+pub mod verify_share_spec;
 
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;

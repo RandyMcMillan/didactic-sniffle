@@ -1013,4 +1013,89 @@ mod tests {
         let t = clock.now();
         assert!(t > base, "missing file still extrapolates (t {t})");
     }
+
+    #[test]
+    fn verify_share_matches_the_trace_model() {
+        // Trace parity with the Lean-verified acceptance policy
+        // (verify_share_spec): drive the real verify_share and the
+        // executable model through the same scripted arrivals and
+        // compare verdicts, tallies, and the dedupe set after every
+        // event. The script exercises every policy branch: stale window,
+        // early arrival (no poison), timely retry, replay, PoW failure
+        // (consumes the nonce), replay of the failure, late arrival (no
+        // poison), and a second acceptance.
+        use crate::verify_share_spec::{
+            model_step, Arrival as ModelArrival, ModelState, ModelVerdict,
+        };
+        let (start, end, grace) = (1_000.0f64, 1_004.0f64, 2.0f64);
+        let bits = 4u32;
+        let good = (0u64..)
+            .find(|&n| leading_zero_bits(&share_hash(start, "m", n)) >= bits)
+            .unwrap();
+        let good2 = (0u64..)
+            .filter(|&n| leading_zero_bits(&share_hash(start, "m", n)) >= bits)
+            .nth(1)
+            .unwrap();
+        let bad = (0u64..)
+            .find(|&n| leading_zero_bits(&share_hash(start, "m", n)) < bits)
+            .unwrap();
+
+        let mut ws = WindowState {
+            start,
+            end,
+            miner_name: "m".into(),
+            seen: HashSet::new(),
+            accepted: 0,
+            rejected: 0,
+            bits_sum: 0,
+            attested: false,
+        };
+        let mut model = ModelState::default();
+
+        let trace = [
+            (start + 100.0, good, start + 1.0), // stale window: Ignored
+            (start, good, start - 0.5),         // early: Rejected, no poison
+            (start, good, start + 1.0),         // timely retry: Accepted
+            (start, good, start + 1.5),         // replay: duplicate Rejected
+            (start, bad, start + 1.6),          // PoW fail: Rejected, consumes
+            (start, bad, start + 1.7), // replay of failure: dup Rejected
+            (start, good2, end + grace + 1.0), // late: Rejected, no poison
+            (start, good2, end + 0.5), // in-grace retry: Accepted
+        ];
+        for (i, &(win, nonce, receipt)) in trace.iter().enumerate() {
+            let hash_hex = hex(&share_hash(start, "m", nonce));
+            let verdict = verify_share(
+                &mut ws, "m", win, nonce, &hash_hex, receipt, bits, grace,
+            );
+            let arrival = ModelArrival {
+                in_window: (win - start).abs() <= f64::EPSILON,
+                in_bound: (start..=end + grace).contains(&receipt),
+                pow_ok: leading_zero_bits(&share_hash(start, "m", nonce))
+                    >= bits,
+                nonce,
+            };
+            let expected = model_step(&mut model, &arrival);
+            let got = match verdict {
+                ShareVerdict::Accepted => ModelVerdict::Accepted,
+                ShareVerdict::Rejected => ModelVerdict::Rejected,
+                ShareVerdict::Ignored => ModelVerdict::Ignored,
+            };
+            assert_eq!(got, expected, "verdict mismatch at event {i}");
+            assert_eq!(
+                ws.accepted, model.accepted,
+                "accepted tally at event {i}"
+            );
+            assert_eq!(
+                ws.rejected, model.rejected,
+                "rejected tally at event {i}"
+            );
+            assert_eq!(
+                ws.seen.len(),
+                model.seen.len(),
+                "dedupe set at event {i}"
+            );
+        }
+        assert_eq!(model.accepted, 2, "the two timely valid shares");
+        assert_eq!(model.rejected, 5);
+    }
 }
