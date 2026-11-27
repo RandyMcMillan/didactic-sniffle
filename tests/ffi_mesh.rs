@@ -415,3 +415,139 @@ fn linear_mesh_propagates_end_to_end() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Byzantine clock injectors on the live transport — the Marzullo
+/// coverage theorem's live analog (docs/BFT_TIME.md §5.1 and §3.2,
+/// machine-checked in spec/lean/GnostrBftTime.lean): f lying heartbeat
+/// publishers among 2f+1 cannot move the consensus window off the
+/// truth; f+1 liars break the coverage precondition and move it — but
+/// the slew clamp still bounds the correction. The strategy doc's
+/// "Larger network simulation" next phase, first increment: the
+/// injector + assertion pattern at f=1, n=3.
+#[test]
+#[ignore = "boots real kubo nodes via the FFI"]
+fn byzantine_clock_injectors() {
+    use gnostr_pool_ffi::bft_time::{ClockStatus, Estimation, SyncState};
+    use gnostr_pool_ffi::bft_time_spec::model_window;
+    use gnostr_pool_ffi::time_sync::system_unix;
+
+    let f = 1usize;
+    let n_pub = 2 * f + 1; // heartbeat senders: 2 honest + 1 liar at f=1
+    let home = test_dir("byz-clock");
+    let nodes: Vec<TestNode> = (0..=n_pub)
+        .map(|i| spawn_node(&home, &format!("node-{i}")))
+        .collect();
+    let observer = &nodes[0];
+    for p in &nodes[1..] {
+        connect(observer, p);
+    }
+    for p in &nodes[1..] {
+        wait_connected(observer, p, Duration::from_secs(15));
+    }
+
+    let topic = format!("gnostr-test/byz-clock/{}", std::process::id());
+    let sub = Arc::new(
+        observer.node.pubsub_subscribe(&topic).expect("subscribe"),
+    );
+
+    // Publish the heartbeats over the real mesh: honest publishers
+    // advertise true time, the Byzantine one advertises now + 1h. The
+    // retry helper proves each payload crossed the transport.
+    let lie = 3600.0f64;
+    let mut advertised: Vec<f64> = Vec::new();
+    for (i, p) in nodes[1..].iter().enumerate() {
+        let ts = system_unix() + if i + 1 == n_pub { lie } else { 0.0 };
+        advertised.push(ts);
+        let payload = format!(
+            "{{\"type\":\"health\",\"peer\":\"{}\",\"ts\":{ts}}}",
+            p.peer
+        );
+        publish_with_retry(
+            &p.node,
+            &sub,
+            &topic,
+            payload.as_bytes(),
+            &p.peer,
+            Duration::from_secs(30),
+        );
+    }
+
+    // Estimates exactly as the time-sync sidecar builds them (fresh
+    // samples: accuracy = the 0.5s base bound, age ~ 0).
+    let now = system_unix();
+    let estimates: Vec<Estimation> = advertised
+        .iter()
+        .map(|&ts| Estimation {
+            d: ts - now,
+            a: 0.5,
+        })
+        .collect();
+
+    // The verified model in a shifted Nat frame (all bounds positive):
+    // within budget, the window covers the truth.
+    let frame = 4000.0f64;
+    let to_ms = |x: f64| ((x + frame) * 1000.0).round() as u64;
+    let truth = to_ms(0.0);
+    let window_of = |es: &[Estimation]| {
+        let lowers: Vec<u64> =
+            es.iter().map(|e| to_ms(e.d - e.a)).collect();
+        let uppers: Vec<u64> =
+            es.iter().map(|e| to_ms(e.d + e.a)).collect();
+        model_window(&lowers, &uppers, f)
+    };
+    let (m_min, m_max) =
+        window_of(&estimates).expect("window exists within budget");
+    assert!(
+        m_min <= truth && truth <= m_max,
+        "window_covers_truth, live: [{m_min}, {m_max}] must contain          the truth {truth}"
+    );
+
+    // And the real SyncState syncs WITHOUT bending toward the lie: the
+    // honest midpoint keeps the slew at ~1.0, nowhere near the clamp a
+    // 1-hour offset would force.
+    let mut state = SyncState::new(f, &home.join("clock-ckpt"));
+    state.apply_bft_sync(&estimates);
+    assert!(
+        matches!(
+            state.status,
+            ClockStatus::Synced | ClockStatus::Slewing
+        ),
+        "honest majority syncs (status {:?})",
+        state.status
+    );
+    assert!(
+        (state.slew_rate() - 1.0).abs() < 0.001,
+        "honest majority keeps the slew near 1.0 (got {})",
+        state.slew_rate()
+    );
+
+    // Budget broken: f+1 = 2 liars of 3. The coverage precondition
+    // fails and the window moves off the truth (the tightness direction
+    // of the theorem, live)...
+    let broken = vec![
+        Estimation { d: 0.0, a: 0.5 },
+        Estimation { d: lie, a: 0.5 },
+        Estimation { d: lie, a: 0.5 },
+    ];
+    let (m_min2, m_max2) =
+        window_of(&broken).expect("the lying window still exists");
+    assert!(
+        m_min2 > truth,
+        "tightness, live: the Byzantine majority-of-window pushes the \
+         truth out ([{m_min2}, {m_max2}] excludes {truth})"
+    );
+
+    // ...but the clamp still bounds the correction: the slew saturates
+    // at exactly +0.5%, never more (slewPermille_in_band, live).
+    let mut state2 = SyncState::new(f, &home.join("clock2-ckpt"));
+    state2.apply_bft_sync(&broken);
+    assert_eq!(
+        state2.slew_rate(),
+        1.0 + 0.005,
+        "the slew saturates at the clamp, never beyond"
+    );
+
+    for n in &nodes {
+        n.node.stop();
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
