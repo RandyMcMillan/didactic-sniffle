@@ -368,7 +368,6 @@ fn linear_mesh_propagates_end_to_end() {
     // hop along the chain and a publish relays down the line.
     let topic = format!("gnostr-test/linear/{}", std::process::id());
     let publisher = &nodes[0];
-    let tail = &nodes[n - 1];
     // Subscribe tail-first so the publisher joins last and its mesh grafts
     // toward already-subscribed neighbors at subscribe time.
     let subs: Vec<_> = nodes
@@ -415,3 +414,4 @@ fn linear_mesh_propagates_end_to_end() {
     }
     let _ = std::fs::remove_dir_all(&home);
 }
+
