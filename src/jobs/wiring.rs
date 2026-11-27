@@ -8,8 +8,11 @@
 //! Determinism notes (the cross-machine contract):
 //! * `window` is the newest attestation window across the pools'
 //!   `.scores` files — both coordinators read the same attestations.
-//! * amounts are `weight * PAYOUT_SUBSIDY_SATS` rounded — the audit
-//!   basis, not the pool server's fee-inclusive coinbase.
+//! * amounts are each entry's integer weight share of
+//!   `PAYOUT_SUBSIDY_SATS`, floored via u128 — the audit basis, not the
+//!   pool server's fee-inclusive coinbase. Same proportioning as the
+//!   coinbase itself (machine-checked: spec/lean/GnostrCoinbase.lean),
+//!   so the legs mirror the split's ratios on every coordinator.
 //! * `tip` is whatever the chain node answers; if a block lands
 //!   between two coordinators' polls, their records differ for that
 //!   window — steady-state tips agree, which is when the trail is
@@ -551,21 +554,41 @@ fn record_line(run: &CollectedRun) -> String {
 }
 
 /// Split file (`coinbase_outputs.json`) -> (miner, address, sats).
-/// Weights scale to PAYOUT_SUBSIDY_SATS, rounded — the audit basis.
+/// The wire weights are integers (milli-H/s from the coordinator); each
+/// entry's audit amount is its exact integer share of
+/// PAYOUT_SUBSIDY_SATS — floor(weight * subsidy / total_weight) via a
+/// u128 intermediate, the same proportioning the coinbase itself uses
+/// (machine-checked: spec/lean/GnostrCoinbase.lean), so the audit legs
+/// mirror the split's ratios deterministically on every coordinator.
+/// Zero weights and zero-flooring entries drop out (as in the coinbase);
+/// unlike the coinbase there is no remainder rule — the legs are
+/// evidence, not money.
 fn split_accounts(
     split: &serde_json::Value,
 ) -> Option<Vec<(String, String, u64)>> {
-    let mut out = Vec::new();
+    let mut entries = Vec::new();
     for entry in split["outputs"].as_array()? {
         let miner = entry["miner"].as_str()?.to_string();
         let address = entry["address"].as_str()?.to_string();
-        let weight = entry["weight"].as_f64()?;
-        out.push((
-            miner,
-            address,
-            (weight * PAYOUT_SUBSIDY_SATS as f64).round() as u64,
-        ));
+        let weight = entry["weight"].as_u64()?;
+        if weight == 0 {
+            continue;
+        }
+        entries.push((miner, address, weight));
     }
+    let total: u64 = entries.iter().map(|(_, _, w)| w).sum();
+    if total == 0 {
+        return None;
+    }
+    let out: Vec<(String, String, u64)> = entries
+        .into_iter()
+        .map(|(miner, address, w)| {
+            let sats = ((w as u128 * PAYOUT_SUBSIDY_SATS as u128)
+                / total as u128) as u64;
+            (miner, address, sats)
+        })
+        .filter(|(_, _, sats)| *sats > 0)
+        .collect();
     if out.is_empty() {
         None
     } else {
@@ -672,18 +695,53 @@ mod tests {
 
     #[test]
     fn split_accounts_scales_weights_to_the_subsidy() {
+        // Integer wire weights, any scale: the amounts are the exact
+        // integer shares of the audit subsidy, so the RATIOS mirror the
+        // split. 3:2 divides the 50 BTC subsidy exactly.
         let split = serde_json::json!({
             "outputs": [
-                {"miner": "miner-1", "address": "tb1q…", "weight": 0.6},
-                {"miner": "miner-2", "address": "bcrt1q…", "weight": 0.4},
+                {"miner": "miner-1", "address": "tb1q…", "weight": 3},
+                {"miner": "miner-2", "address": "bcrt1q…", "weight": 2},
             ]
         });
         let accounts = split_accounts(&split).unwrap();
         assert_eq!(accounts.len(), 2);
+        assert_eq!(accounts[0].2, 3_000_000_000);
+        assert_eq!(accounts[1].2, 2_000_000_000);
+    }
+
+    #[test]
+    fn split_accounts_milli_hps_weights_keep_the_ratio() {
+        // Regression: the coordinator writes milli-H/s integer weights
+        // (e.g. 225_000_000), not normalized ratios — the amounts must
+        // still be proportional shares of the subsidy, never
+        // weight * subsidy.
+        let split = serde_json::json!({
+            "outputs": [
+                {"miner": "miner-1", "address": "tb1q…",
+                 "weight": 225_000_000u64},
+                {"miner": "miner-2", "address": "bcrt1q…",
+                 "weight": 150_000_000u64},
+            ]
+        });
+        let accounts = split_accounts(&split).unwrap();
+        assert_eq!(accounts[0].2, 3_000_000_000, "3:2 of 50 BTC");
+        assert_eq!(accounts[1].2, 2_000_000_000);
+        // Indivisible splits floor per entry: the total never exceeds
+        // the subsidy and drifts by less than one sat per entry.
+        let thirds = serde_json::json!({
+            "outputs": [
+                {"miner": "a", "address": "tb1q…", "weight": 1},
+                {"miner": "b", "address": "tb1q…", "weight": 1},
+                {"miner": "c", "address": "tb1q…", "weight": 1},
+            ]
+        });
+        let accounts = split_accounts(&thirds).unwrap();
         let total: u64 = accounts.iter().map(|(_, _, s)| s).sum();
+        assert!(total <= PAYOUT_SUBSIDY_SATS);
         assert!(
-            (total as i64 - PAYOUT_SUBSIDY_SATS as i64).abs() <= 2,
-            "rounding drift stays within a satoshi per leg, got {total}"
+            PAYOUT_SUBSIDY_SATS - total < 3,
+            "floor drift is under one sat per entry, got {total}"
         );
     }
 
@@ -693,6 +751,16 @@ mod tests {
         assert!(split_accounts(
             &serde_json::json!({"outputs": [{"miner": 1}]})
         )
+        .is_none());
+        // Fractional weights are not the wire format (same policy as
+        // the pool server's parse_split); zero weights drop out.
+        assert!(split_accounts(&serde_json::json!({
+            "outputs": [{"miner": "m", "address": "a", "weight": 0.5}]
+        }))
+        .is_none());
+        assert!(split_accounts(&serde_json::json!({
+            "outputs": [{"miner": "m", "address": "a", "weight": 0}]
+        }))
         .is_none());
     }
 
