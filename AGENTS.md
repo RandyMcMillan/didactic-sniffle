@@ -70,6 +70,13 @@ and a Core `bitcoind` wallet sidecar.
   dashboard node; the browser talks to the same-origin Kubo CoreAPI.
 - `swift/`, `xcode/` — Swift bindings for the Kubo FFI and a sample app.
 - `scripts/` — ops and test helpers (see Testing).
+- `lean-spec/` — the `lean_spec!` macro crate: one token stream emits both
+  real Rust items and a generated Lean 4 verification module (inductive
+  types, defs, theorems). Zero dependencies; used by `pleblottery`'s
+  `coinbase_spec` for the coinbase-split money invariants.
+- `spec/lean/` — checked-in generated Lean 4 modules plus the pinned
+  `lean-toolchain`. Regenerate + machine-check with
+  `scripts/verify-spec.sh`; never hand-edit the `.lean` files.
 - `docs/`, `Makefile`, `rustfmt.toml` (`max_width = 80`).
 
 ## Wire identity — single source of truth
@@ -157,6 +164,10 @@ every RPC probe lie, and the scripts refuse to start in that state.
   `REALWORLD_BASE` / `REALWORLD_CHAIN` / `REALWORLD_WALLET`.
 - `scripts/nonce-bench.sh` — A/B benchmark of full vs gaps vs mixed nonce
   ranges (time-to-first-block, block rate, time-to-maturity).
+- `scripts/verify-spec.sh` — regenerate the Lean 4 verification modules
+  under `spec/lean/` (byte-identical or it reports spec drift) and run
+  `lean` on them when a toolchain is installed (elan; pinned by
+  `spec/lean/lean-toolchain`). Skips the proof check cleanly otherwise.
 - `scripts/status.sh`, `scripts/logs.sh`, `scripts/clean.sh` — health
   snapshot, log tail, stop leftover demo processes (does NOT wipe state;
   full reset is `--clean`).

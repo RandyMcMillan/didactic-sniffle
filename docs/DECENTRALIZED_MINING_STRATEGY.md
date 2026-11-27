@@ -161,6 +161,16 @@ test (see AGENTS.md gates — `cargo test` must stay green):
   policy (bad-entry skip, wrong-network rejection, output cap) and the
   exact-sum invariant with remainder-to-largest; zero-value outputs are
   filtered (0-sat TxOuts are consensus-invalid dust).
+- `pleblottery::coinbase_spec` — the split algorithm restated as an exact
+  integer model and **machine-checked in Lean 4** (`spec/lean/
+  GnostrCoinbase.lean`, regenerated and verified by
+  `scripts/verify-spec.sh`): per-output floors never exceed the template
+  value, floors never over-assign (so the remainder never saturates), the
+  remainder rule keeps the coinbase sum exact to the satoshi, and the
+  remainder recipient's output is never dust. A model-parity test pins the
+  integer model to the production f64 algorithm on shared inputs; the
+  module docs state exactly where f64 rounding can move an individual
+  floor by ±1 sat (the sum stays exact regardless).
 - `gnostr_pool_ffi::chain::aggregate_rates` — median-across-pools,
   staleness window, no-account-no-pay, malformed-input isolation.
 - `gnostr_pool_ffi::hashrate::{verify_share, window_score}` — the
