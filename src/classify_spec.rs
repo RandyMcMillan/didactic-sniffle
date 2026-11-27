@@ -298,18 +298,39 @@ mod tests {
             vec![7, 7, 1, 9],
             vec![1_000_000_000, 1_000_000_000, 3],
         ];
+        let mut seen: std::collections::HashSet<&'static str> =
+            std::collections::HashSet::new();
         for vins in [0usize, 1, 2, 3, 4, 6] {
             for sats in &vout_shapes {
                 for op in [None, Some(memo.as_str()), Some(anchor.as_str())] {
                     let e = entry(vins, sats, op);
+                    let production = crate::sidecars::classify_tx(&e);
                     assert_eq!(
-                        crate::sidecars::classify_tx(&e),
+                        production,
                         model_of(vins, sats, op),
                         "badge parity (vins {vins}, sats {sats:?},                          op {:?})",
                         op.map(|h| &h[..8.min(h.len())])
                     );
+                    seen.insert(production);
                 }
             }
+        }
+        // Non-vacuity: the grid must exercise EVERY badge class — a
+        // malformed entry constructor would make both sides agree on
+        // "other" for everything and this test would prove nothing.
+        for badge in [
+            "anchor",
+            "coinjoin",
+            "consolidation",
+            "opreturn",
+            "sweep",
+            "payment",
+            "other",
+        ] {
+            assert!(
+                seen.contains(badge),
+                "the parity grid must produce the {badge} badge"
+            );
         }
     }
 
