@@ -243,6 +243,10 @@ gaps and win on conflicts.
 
   e.g. `git tag v976205.1838.616639 HEAD`. (Owner directive 2026-11-27;
   matches the existing `v976304.1838.487963`-style tags in the repo.)
+  The generator is time-derived and CAN return the same value for two
+  calls in quick succession — when committing rapidly, check
+  `git tag -l <value>` is empty before tagging (observed collision
+  2026-11-27: two calls ~1s apart produced identical values).
 
 - **The 10-minute cadence is a standing order.** A recurring timer
   drives watchkeeping (height advancing, sv2 listener on 3333, mesh
