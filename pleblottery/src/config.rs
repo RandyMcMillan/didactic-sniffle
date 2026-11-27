@@ -104,8 +104,14 @@ impl PlebLotteryMiningServerConfig {
 
     // Constraints the pool declares to the Template Provider: room for its
     // coinbase outputs in every template. When a consensus-split outputs
-    // file is configured, reserve room for the worst case (one legacy P2PKH
-    // output per slot) so the split never overflows the template.
+    // file is configured, reserve 34 bytes / 4 sigop-cost per slot — enough
+    // for any split paying the P2PKH CLASS of addresses (script ≤ 25 bytes:
+    // P2PKH, P2SH, P2WPKH — what node-generated reward addresses are).
+    // P2WSH/P2TR outputs (43 bytes) or bare-multisig outputs (up to 12
+    // sigop-cost) would EXCEED this reserve: machine-checked both ways in
+    // spec/lean/GnostrCoinbase.lean (reserve_covers_p2pkh_class /
+    // reserve_overflows_witness_outputs). If split addresses ever leave the
+    // P2PKH class, raise the per-slot constants or restrict parse_split.
     pub fn split_aware_constraints(&self) -> (u32, u16) {
         let (size, sigops) = self.calculate_coinbase_output_constraints();
         if std::env::var("PLEBLOTTERY_COINBASE_OUTPUTS").is_ok() {

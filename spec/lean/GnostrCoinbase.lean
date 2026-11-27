@@ -136,3 +136,75 @@ theorem gate_distribute_requires_quorum (configured hp : Bool)
     (h : quorumGate configured hp = GateDecision.distribute) :
     configured = true ∧ hp = true := by
   cases configured <;> cases hp <;> simp [quorumGate] at h ⊢
+
+/-- Serialized size of a coinbase TxOut whose script is `scriptLen`
+bytes: 8 (value) + 1 (compactsize length; scripts ≤ 252) + script. -/
+def outputSize (scriptLen : Nat) : Nat := 8 + 1 + scriptLen
+
+/-- Per-output sigop cost at the ×4 scale (a legacy OP_CHECKSIG costs 4
+in Core's sigop-cost units). -/
+def outputSigopCost (legacySigops : Nat) : Nat := legacySigops * 4
+
+/-- The pool's split-mode reserve (`config::split_aware_constraints`):
+MAX_SPLIT_OUTPUTS slots at 34 bytes / 4 sigop-cost each. -/
+def splitReserveSize : Nat := 32 * 34
+
+def splitReserveSigops : Nat := 32 * 4
+
+/-- Sufficiency, with the precondition made explicit: any split of at
+most 32 outputs whose scripts are at most 25 bytes — the P2PKH class:
+P2PKH (25), P2SH (23), P2WPKH (22) — fits the size reserve. -/
+theorem reserve_covers_p2pkh_class (sizes : List Nat)
+    (hlen : sizes.length ≤ 32) (h : ∀ s ∈ sizes, s ≤ 25) :
+    (sizes.map outputSize).sum ≤ splitReserveSize := by
+  have step : ∀ l : List Nat, (∀ s ∈ l, s ≤ 25) →
+      (l.map outputSize).sum ≤ l.length * 34 := by
+    intro l hl
+    induction l with
+    | nil => simp
+    | cons s l ih =>
+      have hs : s ≤ 25 := hl s (by simp)
+      have hrest := ih (fun x hx => hl x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons, List.length_cons,
+        outputSize, Nat.add_mul, Nat.one_mul]
+      omega
+  have hsum := step sizes h
+  simp only [splitReserveSize]
+  omega
+
+/-- The precondition is NECESSARY: P2WSH and P2TR outputs carry 34-byte
+scripts (43-byte TxOuts), and 32 of them overflow the 34-per-slot
+reserve. The reserve's "worst case (legacy P2PKH)" reasoning holds only
+for the P2PKH class — a split paying segwit-v0-multisig or taproot
+addresses under-declares its constraint. -/
+theorem reserve_overflows_witness_outputs :
+    splitReserveSize < ((List.replicate 32 34).map outputSize).sum := by
+  decide
+
+/-- Sigop side, sufficiency: at most one legacy sigop per output (every
+single-sig class, and every witness program, which costs zero) fits the
+sigop reserve. -/
+theorem sigop_reserve_covers_single_sig (ops : List Nat)
+    (hlen : ops.length ≤ 32) (h : ∀ o ∈ ops, o ≤ 1) :
+    (ops.map outputSigopCost).sum ≤ splitReserveSigops := by
+  have step : ∀ l : List Nat, (∀ o ∈ l, o ≤ 1) →
+      (l.map outputSigopCost).sum ≤ l.length * 4 := by
+    intro l hl
+    induction l with
+    | nil => simp
+    | cons o l ih =>
+      have ho : o ≤ 1 := hl o (by simp)
+      have hrest := ih (fun x hx => hl x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons, List.length_cons,
+        outputSigopCost, Nat.add_mul, Nat.one_mul]
+      omega
+  have hsum := step ops h
+  simp only [splitReserveSigops]
+  omega
+
+/-- And its gap: bare 3-of-3 multisig outputs carry 3 legacy sigops
+(cost 12 each), and 32 of them overflow the sigop reserve. -/
+theorem sigop_reserve_overflows_multisig :
+    splitReserveSigops <
+      ((List.replicate 32 3).map outputSigopCost).sum := by
+  decide

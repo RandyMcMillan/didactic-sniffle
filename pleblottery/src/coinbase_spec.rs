@@ -196,7 +196,79 @@ path from an unverified quorum to a payable coinbase. -/
 theorem gate_distribute_requires_quorum (configured hp : Bool)
     (h : quorumGate configured hp = GateDecision.distribute) :
     configured = true ∧ hp = true := by
-  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢"#;
+  cases configured <;> cases hp <;> simp [quorumGate] at h ⊢
+
+/-- Serialized size of a coinbase TxOut whose script is `scriptLen`
+bytes: 8 (value) + 1 (compactsize length; scripts ≤ 252) + script. -/
+def outputSize (scriptLen : Nat) : Nat := 8 + 1 + scriptLen
+
+/-- Per-output sigop cost at the ×4 scale (a legacy OP_CHECKSIG costs 4
+in Core's sigop-cost units). -/
+def outputSigopCost (legacySigops : Nat) : Nat := legacySigops * 4
+
+/-- The pool's split-mode reserve (`config::split_aware_constraints`):
+MAX_SPLIT_OUTPUTS slots at 34 bytes / 4 sigop-cost each. -/
+def splitReserveSize : Nat := 32 * 34
+
+def splitReserveSigops : Nat := 32 * 4
+
+/-- Sufficiency, with the precondition made explicit: any split of at
+most 32 outputs whose scripts are at most 25 bytes — the P2PKH class:
+P2PKH (25), P2SH (23), P2WPKH (22) — fits the size reserve. -/
+theorem reserve_covers_p2pkh_class (sizes : List Nat)
+    (hlen : sizes.length ≤ 32) (h : ∀ s ∈ sizes, s ≤ 25) :
+    (sizes.map outputSize).sum ≤ splitReserveSize := by
+  have step : ∀ l : List Nat, (∀ s ∈ l, s ≤ 25) →
+      (l.map outputSize).sum ≤ l.length * 34 := by
+    intro l hl
+    induction l with
+    | nil => simp
+    | cons s l ih =>
+      have hs : s ≤ 25 := hl s (by simp)
+      have hrest := ih (fun x hx => hl x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons, List.length_cons,
+        outputSize, Nat.add_mul, Nat.one_mul]
+      omega
+  have hsum := step sizes h
+  simp only [splitReserveSize]
+  omega
+
+/-- The precondition is NECESSARY: P2WSH and P2TR outputs carry 34-byte
+scripts (43-byte TxOuts), and 32 of them overflow the 34-per-slot
+reserve. The reserve's "worst case (legacy P2PKH)" reasoning holds only
+for the P2PKH class — a split paying segwit-v0-multisig or taproot
+addresses under-declares its constraint. -/
+theorem reserve_overflows_witness_outputs :
+    splitReserveSize < ((List.replicate 32 34).map outputSize).sum := by
+  decide
+
+/-- Sigop side, sufficiency: at most one legacy sigop per output (every
+single-sig class, and every witness program, which costs zero) fits the
+sigop reserve. -/
+theorem sigop_reserve_covers_single_sig (ops : List Nat)
+    (hlen : ops.length ≤ 32) (h : ∀ o ∈ ops, o ≤ 1) :
+    (ops.map outputSigopCost).sum ≤ splitReserveSigops := by
+  have step : ∀ l : List Nat, (∀ o ∈ l, o ≤ 1) →
+      (l.map outputSigopCost).sum ≤ l.length * 4 := by
+    intro l hl
+    induction l with
+    | nil => simp
+    | cons o l ih =>
+      have ho : o ≤ 1 := hl o (by simp)
+      have hrest := ih (fun x hx => hl x (by simp [hx]))
+      simp only [List.map_cons, List.sum_cons, List.length_cons,
+        outputSigopCost, Nat.add_mul, Nat.one_mul]
+      omega
+  have hsum := step ops h
+  simp only [splitReserveSigops]
+  omega
+
+/-- And its gap: bare 3-of-3 multisig outputs carry 3 legacy sigops
+(cost 12 each), and 32 of them overflow the sigop reserve. -/
+theorem sigop_reserve_overflows_multisig :
+    splitReserveSigops <
+      ((List.replicate 32 3).map outputSigopCost).sum := by
+  decide"#;
 }
 
 /// Executable integer model of the full `distribute` algorithm: floors
@@ -405,5 +477,79 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn output_size_model_matches_bitcoin_types() {
+        // Parity for the reserve model: outputSize(scriptLen) is the
+        // real serialized TxOut size for every address class the split
+        // could pay, and the reserve constants tie to MAX_SPLIT_OUTPUTS.
+        use bitcoin::{Amount, ScriptBuf, TxOut};
+        let cases: [(ScriptBuf, u64); 4] = [
+            // P2PKH: 25-byte script (the reserve's namesake).
+            (
+                ScriptBuf::from_bytes(
+                    [vec![0x76, 0xa9, 0x14], vec![0u8; 20], vec![0x88, 0xac]]
+                        .concat(),
+                ),
+                34,
+            ),
+            // P2WPKH: 22-byte script.
+            (
+                ScriptBuf::from_bytes(
+                    [vec![0x00, 0x14], vec![0u8; 20]].concat(),
+                ),
+                31,
+            ),
+            // P2WSH: 34-byte script — LARGER than the 34-byte slot.
+            (
+                ScriptBuf::from_bytes(
+                    [vec![0x00, 0x20], vec![0u8; 32]].concat(),
+                ),
+                43,
+            ),
+            // P2TR: 34-byte script — same overflow class.
+            (
+                ScriptBuf::from_bytes(
+                    [vec![0x51, 0x20], vec![0u8; 32]].concat(),
+                ),
+                43,
+            ),
+        ];
+        for (script, expect_size) in cases {
+            let out = TxOut {
+                value: Amount::from_sat(1),
+                script_pubkey: script.clone(),
+            };
+            assert_eq!(
+                out.size() as u64,
+                expect_size,
+                "TxOut size for script len {}",
+                script.len()
+            );
+            // The Lean model: outputSize s = 8 + 1 + s.
+            assert_eq!(
+                expect_size,
+                8 + 1 + script.len() as u64,
+                "model outputSize parity"
+            );
+        }
+        // The overflow witness on REAL types: 32 P2TR outputs exceed
+        // the reserve — reserve_overflows_witness_outputs demonstrated
+        // with the bitcoin crate's own serialization.
+        let p2tr = TxOut {
+            value: Amount::from_sat(1),
+            script_pubkey: ScriptBuf::from_bytes(
+                [vec![0x51, 0x20], vec![0u8; 32]].concat(),
+            ),
+        };
+        let split_total: usize =
+            (0..crate::coinbase::MAX_SPLIT_OUTPUTS).map(|_| p2tr.size()).sum();
+        let reserve = crate::coinbase::MAX_SPLIT_OUTPUTS * 34;
+        assert!(
+            split_total > reserve,
+            "32 taproot outputs ({split_total}) overflow the reserve \
+             ({reserve}) — the P2PKH-class precondition is necessary"
+        );
     }
 }
