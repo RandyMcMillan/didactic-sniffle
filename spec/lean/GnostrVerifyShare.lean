@@ -223,3 +223,77 @@ theorem sane_arrival_horizon
   simp only [windowSane, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
   omega
+
+/-- Split a list at the first occurrence of `stop` (self-contained copy
+of the anchor module's helper — each Lean module stands alone). -/
+def takeUntil (stop : Char) : List Char → Option (List Char × List Char)
+  | [] => none
+  | x :: xs =>
+    if x == stop then some ([], xs)
+    else (takeUntil stop xs).map fun (pre, rest) => (x :: pre, rest)
+
+theorem takeUntil_append {stop : Char} {xs rest : List Char}
+    (h : ∀ c ∈ xs, c ≠ stop) :
+    takeUntil stop (xs ++ stop :: rest) = some (xs, rest) := by
+  induction xs with
+  | nil => simp [takeUntil]
+  | cons c xs ih =>
+    have hc : c ≠ stop := h c (by simp)
+    have hrest := ih (fun c' hc' => h c' (by simp [hc']))
+    simp [takeUntil, hc, hrest]
+
+/-- The share PoW preimage (`hashrate::share_hash`):
+`start | miner | nonce`. The window start and nonce render digit-pure
+(f64 Display and u64 Display never contain '|'); the miner name is
+arbitrary wire data. -/
+def sharePreimage (startR miner nonceR : List Char) : List Char :=
+  startR ++ '|' :: (miner ++ '|' :: nonceR)
+
+/-- The preimage decoder: the first '|' ends the start field (start is
+'|'-free); the nonce is '|-free, so the last '|' — found by splitting
+the reverse — begins the nonce field. The miner name is whatever lies
+between, '|' characters included. -/
+def shareDecode (s : List Char) :
+    Option (List Char × List Char × List Char) := do
+  let (startR, rest) ← takeUntil '|' s
+  let (nonceRev, minerRev) ← takeUntil '|' rest.reverse
+  some (startR, minerRev.reverse, nonceRev.reverse)
+
+/-- Roundtrip: the decoder inverts the encoder whenever the numeric
+fields are '|'-free — the miner name needs no restriction. -/
+theorem shareDecode_encode {startR miner nonceR : List Char}
+    (hstart : ∀ c ∈ startR, c ≠ '|')
+    (hnonce : ∀ c ∈ nonceR, c ≠ '|') :
+    shareDecode (sharePreimage startR miner nonceR) =
+      some (startR, miner, nonceR) := by
+  have h1 : takeUntil '|' (sharePreimage startR miner nonceR) =
+      some (startR, miner ++ '|' :: nonceR) :=
+    takeUntil_append hstart
+  have hnr : ∀ c ∈ nonceR.reverse, c ≠ '|' := by
+    intro c hc
+    rw [List.mem_reverse] at hc
+    exact hnonce c hc
+  have h2 : takeUntil '|' (nonceR.reverse ++ '|' :: miner.reverse) =
+      some (nonceR.reverse, miner.reverse) := takeUntil_append hnr
+  simp [shareDecode, h1, h2]
+
+/-- The PoW identity is sound: distinct (window, miner, nonce) triples
+have distinct preimages — even with '|' characters in miner names, the
+digit-pure numeric fields force the split points. A collision here
+would let one identity's share count for another, silently defeating
+the dedupe set and per-miner scoring; this theorem is why that cannot
+happen. (SHA-256 collision resistance lifts preimage-distinctness to
+hash-distinctness.) -/
+theorem sharePreimage_injective {a1 m1 n1 a2 m2 n2 : List Char}
+    (ha1 : ∀ c ∈ a1, c ≠ '|') (hn1 : ∀ c ∈ n1, c ≠ '|')
+    (ha2 : ∀ c ∈ a2, c ≠ '|') (hn2 : ∀ c ∈ n2, c ≠ '|')
+    (h : sharePreimage a1 m1 n1 = sharePreimage a2 m2 n2) :
+    a1 = a2 ∧ m1 = m2 ∧ n1 = n2 := by
+  have h1 := shareDecode_encode (miner := m1) ha1 hn1
+  have h2 := shareDecode_encode (miner := m2) ha2 hn2
+  rw [h] at h1
+  rw [h2] at h1
+  have h3 := Option.some.inj h1
+  obtain ⟨e1, e23⟩ := Prod.mk.inj h3
+  obtain ⟨e2, e3⟩ := Prod.mk.inj e23
+  exact ⟨e1.symm, e2.symm, e3.symm⟩
