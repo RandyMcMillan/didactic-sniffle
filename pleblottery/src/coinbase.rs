@@ -125,7 +125,10 @@ fn parse_split(
     Some(out)
 }
 
-fn distribute(
+/// `pub(crate)` for `coinbase_spec`'s model-parity tests, which drive
+/// the production algorithm and the verified integer model with the
+/// same inputs.
+pub(crate) fn distribute(
     value_sats: u64,
     outputs: Vec<(String, ScriptBuf, f64)>,
     fallback_script: &ScriptBuf,

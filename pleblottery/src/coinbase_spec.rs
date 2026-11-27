@@ -1,0 +1,274 @@
+//! Lean 4 verification spec for the consensus-split coinbase
+//! (`coinbase::distribute`, docs/DECENTRALIZED_MINING_STRATEGY.md "the
+//! split is in the block itself").
+//!
+//! The production split floors f64 weight ratios; this module states the
+//! same algorithm in exact integer arithmetic (weights as natural
+//! numbers), generates a Lean 4 module proving the money invariants, and
+//! pins the model to production with the `model_matches_production` test
+//! below. Invariants proved (over ALL inputs, not samples):
+//!
+//!   A. `each_floor_le` — every output is at most the template value.
+//!   B. `sum_floors_le` — the floors never over-assign: Σ floors ≤ value,
+//!      so the remainder `value - assigned` never saturates.
+//!   C. `exact_sum` — the remainder rule keeps the total exact:
+//!      assigned + (value - assigned) = value, to the satoshi.
+//!   D. `top_output_positive` — the remainder recipient's output is never
+//!      dust, so the zero-filter can only remove minor zero-floor
+//!      outputs, never the remainder recipient.
+//!
+//! The UInt64 bridge theorems (`floor_share_verified`,
+//! `close_top_verified`) tie the fixed-width model functions to the
+//! unbounded Nat arithmetic the list theorems quantify over, under an
+//! explicit no-overflow precondition (`value * weight < 2^64`).
+//!
+//! Model vs production: `distribute` computes `fl(v·w)/W` in f64. With
+//! integer-valued f64 weights and `v * max_w < 2^52` the quotient error
+//! is below `1/W`, so the f64 floors are bit-identical to the integer
+//! model (the test range). Non-integer weights (0.1, 0.333, …) are
+//! inexact in f64 and can move an individual floor by ±1 sat — the
+//! remainder rule absorbs that into the largest output, so the SUM stays
+//! exact in production regardless (invariant C is f64-independent), but
+//! per-output values are only exact in the model. Making production
+//! integer-exact end to end is the follow-up this spec argues for.
+//!
+//! Checking: `scripts/verify-spec.sh` emits the module via
+//! `gnostr-spec-emit` and runs `lean` on it when a toolchain is
+//! installed.
+
+use lean_spec::lean_spec;
+
+lean_spec! {
+    emit_coinbase_lean;
+
+    /// Integer model of one split output: floor(value * weight / total).
+    /// Production computes the same floor in f64; see the module docs
+    /// for exactly when the two agree.
+    fn floor_share(value: u64, weight: u64, total_weight: u64) -> u64 [
+        pre: "weight ≤ total_weight ∧ 0 < total_weight ∧ value.toNat * weight.toNat < UInt64.size",
+        spec: "(floor_share value weight total_weight).toNat = value.toNat * weight.toNat / total_weight.toNat",
+        tactic: "intro value weight total_weight h; obtain ⟨_, _, hbound⟩ := h; simp only [floor_share, UInt64.toNat_div, UInt64.toNat_mul]; rw [Nat.mod_eq_of_lt hbound]"
+    ] {
+        value * weight / total_weight
+    }
+
+    /// The remainder recipient's final value: its own floor plus the
+    /// rounding remainder. Invariant C (`exact_sum`) is what makes this
+    /// exact; the precondition `assigned ≤ value` is invariant B.
+    fn close_top(top_share: u64, assigned: u64, value: u64) -> u64 [
+        pre: "top_share ≤ assigned ∧ assigned ≤ value",
+        spec: "(close_top top_share assigned value).toNat = top_share.toNat + (value.toNat - assigned.toNat)",
+        tactic: "intro top_share assigned value h; obtain ⟨htop, hle⟩ := h; have htop' := UInt64.le_iff_toNat_le.mp htop; have hle' := UInt64.le_iff_toNat_le.mp hle; have h1 := top_share.toNat_lt; have h2 := assigned.toNat_lt; have h3 := value.toNat_lt; simp only [close_top, UInt64.toNat_add, UInt64.toNat_sub]; omega"
+    ] {
+        top_share + (value - assigned)
+    }
+
+    raw: r#"/-- Invariant B: per-output floors never over-assign the template value. -/
+theorem sum_floors_le (v : Nat) (W : Nat) (hW : 0 < W) :
+    ∀ ws : List Nat, ws.sum = W →
+      (ws.map (fun w => v * w / W)).sum ≤ v := by
+  intro ws hsum
+  have key : ∀ ws : List Nat,
+      (ws.map (fun w => v * w / W)).sum * W ≤ v * ws.sum := by
+    intro ws
+    induction ws with
+    | nil => simp
+    | cons w ws ih =>
+      simp only [List.map_cons, List.sum_cons, Nat.add_mul, Nat.mul_add]
+      have h1 : v * w / W * W ≤ v * w := Nat.div_mul_le_self _ _
+      omega
+  have h := key ws
+  rw [hsum] at h
+  exact Nat.le_of_mul_le_mul_right h hW
+
+/-- Invariant A: every single output is at most the template value. -/
+theorem each_floor_le (v : Nat) (W : Nat) (hW : 0 < W) :
+    ∀ ws : List Nat, ws.sum = W →
+      ∀ x ∈ ws.map (fun w => v * w / W), x ≤ v := by
+  intro ws hsum x hx
+  have aux : ∀ xs : List Nat, x ∈ xs → x ≤ xs.sum := by
+    intro xs h
+    induction xs with
+    | nil => simp at h
+    | cons a xs ih =>
+      rcases List.mem_cons.mp h with rfl | h'
+      · simp only [List.sum_cons]
+        omega
+      · have ih' := ih h'
+        simp only [List.sum_cons]
+        omega
+  have hle : x ≤ (ws.map (fun w => v * w / W)).sum := aux _ hx
+  have hsum_le := sum_floors_le v W hW ws hsum
+  omega
+
+/-- Invariant C: adding the rounding remainder to any single output keeps
+the total exact — the split pays the template value to the satoshi. -/
+theorem exact_sum (v : Nat) (W : Nat) (hW : 0 < W)
+    (ws : List Nat) (hsum : ws.sum = W) :
+    (ws.map (fun w => v * w / W)).sum +
+      (v - (ws.map (fun w => v * w / W)).sum) = v := by
+  have h := sum_floors_le v W hW ws hsum
+  omega
+
+/-- Invariant D: with a positive template value, the output that receives
+the rounding remainder is never dust — the zero-filter in `distribute`
+can only remove minor zero-floor outputs, never the remainder recipient.
+The weights are presented as `wtop :: rest`; any list with a designated
+largest element decomposes this way. Note the proof needs neither
+`0 < W` (implied by `0 < wtop` and the sum) nor wtop to be the largest:
+any positive weight suffices. -/
+theorem top_output_positive (v : Nat) (W : Nat)
+    (wtop : Nat) (rest : List Nat)
+    (hsum : wtop + rest.sum = W) (hwtop : 0 < wtop) (hv : 0 < v) :
+    0 < v * wtop / W +
+      (v - (v * wtop / W + (rest.map (fun w => v * w / W)).sum)) := by
+  by_cases h : 0 < v * wtop / W
+  · omega
+  · have h0 : v * wtop / W = 0 := Nat.eq_zero_of_not_pos h
+    have hrest : rest.sum < W := by omega
+    have key : (rest.map (fun w => v * w / W)).sum * W ≤ v * rest.sum := by
+      have key2 : ∀ xs : List Nat,
+          (xs.map (fun w => v * w / W)).sum * W ≤ v * xs.sum := by
+        intro xs
+        induction xs with
+        | nil => simp
+        | cons w xs ih =>
+          simp only [List.map_cons, List.sum_cons, Nat.add_mul, Nat.mul_add]
+          have h1 : v * w / W * W ≤ v * w := Nat.div_mul_le_self _ _
+          omega
+      exact key2 rest
+    have hS : (rest.map (fun w => v * w / W)).sum < v := by
+      have h2 : v * rest.sum < v * W :=
+        Nat.mul_lt_mul_of_pos_left hrest hv
+      by_cases hcase : (rest.map (fun w => v * w / W)).sum < v
+      · exact hcase
+      · have hvs : v ≤ (rest.map (fun w => v * w / W)).sum :=
+          Nat.not_lt.mp hcase
+        have h1 : v * W ≤ (rest.map (fun w => v * w / W)).sum * W :=
+          Nat.mul_le_mul_right W hvs
+        omega
+    omega"#;
+}
+
+/// Executable integer model of the full `distribute` algorithm: floors
+/// via `floor_share`, the rounding remainder to the first strictly
+/// largest weight (production's tie-break), zero-value outputs filtered.
+/// Empty or all-zero weights fall back to the single full-value output,
+/// mirroring `distribute`'s `total_w <= 0` fallback.
+pub fn model_distribute(value: u64, weights: &[u64]) -> Vec<u64> {
+    let total: u64 = weights.iter().sum();
+    if total == 0 {
+        return vec![value];
+    }
+    let mut sats: Vec<u64> = weights
+        .iter()
+        .map(|&w| floor_share(value, w, total))
+        .collect();
+    let assigned: u64 = sats.iter().sum();
+    let mut top = 0;
+    for i in 1..weights.len() {
+        if weights[i] > weights[top] {
+            top = i;
+        }
+    }
+    sats[top] = close_top(sats[top], assigned, value);
+    sats.into_iter().filter(|&v| v > 0).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bitcoin::{Address, Network, ScriptBuf};
+    use std::str::FromStr;
+
+    // Addresses derived from fixed keys, same policy as the coinbase
+    // tests: a bad transcription would silently weaken nothing here, but
+    // keep the fixtures real anyway. Seed 0 is not a valid secret key
+    // and all-0xFF exceeds the curve order, so miners use seeds 1..=n
+    // and the fallback uses 200.
+    fn addr(seed: u8) -> Address {
+        use bitcoin::key::CompressedPublicKey;
+        use bitcoin::secp256k1::{PublicKey, Secp256k1, SecretKey};
+        let secp = Secp256k1::new();
+        let sk = SecretKey::from_slice(&[seed; 32]).expect("valid key");
+        let pk = PublicKey::from_secret_key(&secp, &sk);
+        Address::p2wpkh(&CompressedPublicKey(pk), Network::Regtest)
+    }
+
+    fn production_sats(value: u64, weights: &[u64]) -> Vec<u64> {
+        let fallback: ScriptBuf = addr(200).script_pubkey();
+        let outputs: Vec<(String, ScriptBuf, f64)> = weights
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                (
+                    format!("miner-{}", i + 1),
+                    addr((i + 1) as u8).script_pubkey(),
+                    w as f64,
+                )
+            })
+            .collect();
+        crate::coinbase::distribute(value, outputs, &fallback)
+            .iter()
+            .map(|o| o.value.to_sat())
+            .collect()
+    }
+
+    #[test]
+    fn model_matches_production() {
+        // Integer weights are exact in f64, and with v * max_w < 2^52
+        // the f64 quotient error is below 1/W, so production's f64
+        // floors are provably identical to the integer model over this
+        // range (see the module docs). The vectors cover: single
+        // output, ties, first-max tie-breaks, zero-floor minorities
+        // (value < n), and the realistic 50 BTC regtest subsidy.
+        let weight_sets: Vec<Vec<u64>> = vec![
+            vec![1],
+            vec![1, 1],
+            vec![1, 3],
+            vec![2, 1, 1],
+            vec![1, 1, 1],
+            vec![5, 3, 2],
+            vec![1, 2, 3],
+            vec![7, 7, 7, 7],
+            vec![1; 16],
+        ];
+        let values = [
+            1u64,
+            2,
+            3,
+            7,
+            100,
+            101,
+            777,
+            100_000,
+            5_000_000_000,
+            1_000_000_000_000,
+        ];
+        for weights in &weight_sets {
+            for &value in &values {
+                let model = model_distribute(value, weights);
+                let prod = production_sats(value, weights);
+                assert_eq!(
+                    model, prod,
+                    "model must match production (value {value}, \
+                     weights {weights:?})"
+                );
+                let sum: u64 = prod.iter().sum();
+                assert_eq!(sum, value, "invariant C in production");
+                assert!(
+                    prod.iter().all(|&s| s > 0),
+                    "no dust outputs (invariants B + D)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn model_empty_and_zero_weights_fall_back() {
+        // Mirrors distribute's total_w <= 0 fallback: one output paying
+        // the full value to the fallback script.
+        assert_eq!(model_distribute(500, &[]), vec![500]);
+        assert_eq!(model_distribute(500, &[0, 0]), vec![500]);
+    }
+}

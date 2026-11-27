@@ -61,7 +61,7 @@ gnostr-pool = { path = "./gnostr-pool", package = "gnostr-pool" }
 # ---------------------------------------------------------------------------
 [workspace]
 resolver = "2"
-members = [".", "gnostr-pool", "miner", "pleblottery"]
+members = [".", "gnostr-pool", "miner", "pleblottery", "lean-spec"]
 
 # Preserve stratum-apps' Swagger UI 9 API while using the patched ZIP reader.
 [patch.crates-io]

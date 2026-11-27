@@ -36,6 +36,9 @@ tracing-subscriber = "0.3.19"
 ureq = { version = "2.9", features = ["json"] }
 base64 = "0.22"
 integration_tests_sv2 = { git = "https://github.com/gnostr-org/stratum", branch = "v1.4.0" }
+# lean_spec! macro for coinbase_spec (the Lean 4 verification spec of the
+# coinbase split). Zero-dependency workspace micro-crate.
+lean-spec = { path = "../lean-spec" }
 
 
 [dev-dependencies]

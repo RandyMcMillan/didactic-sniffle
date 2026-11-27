@@ -1,0 +1,8 @@
+[package]
+name = "lean-spec"
+version = "0.1.0"
+edition = "2021"
+description = "lean_spec! macro: Rust items and a generated Lean 4 verification module from one token stream"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
