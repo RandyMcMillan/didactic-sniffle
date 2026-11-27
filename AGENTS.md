@@ -248,6 +248,16 @@ gaps and win on conflicts.
   `git tag -l <value>` is empty before tagging (observed collision
   2026-11-27: two calls ~1s apart produced identical values).
 
+- **Continuity lives in `git notes`.** Attach dev/debug notes to
+  commits whose backstory outgrows the message: probe recipes, root-
+  cause trails, wire-format facts discovered by experiment, pending
+  decisions, run commands for reproducing a verification. `git log`
+  renders them by default. Notes are local by default; share with:
+
+  ```
+  git push origin refs/notes/commits
+  ```
+
 - **The 10-minute cadence is a standing order.** A recurring timer
   drives watchkeeping (height advancing, sv2 listener on 3333, mesh
   merged, syspolicyd quiet — the 12-bit share target broke the exec-
