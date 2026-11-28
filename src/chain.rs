@@ -986,8 +986,10 @@ pub fn start_wallet_sidecar(
                 return false;
             }
         };
-        // Like rbitcoin-node, the sidecar stays our child and dies with us.
-        // It only ever peers with the chain node (-connect=) and never mines.
+        // Like rbitcoin-node, the sidecar stays our child and dies with
+        // us. It never mines; peering is mode-aware (core_node_argv):
+        // isolated chains peer only with the chain node, the global
+        // signet also peers publicly via Core's built-in seeds.
         let mut argv: Vec<String> = Vec::new();
         if net == ChainNet::Testnet5 {
             if let Some(conf) = testnet5_example_conf() {
@@ -1048,10 +1050,17 @@ pub fn start_wallet_sidecar(
         None,
         &["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"],
     );
-    if net == ChainNet::Signet {
-        // The p2p path stalls on this network (see start_signet_block_
-        // bridge); carry blocks over RPC instead.
-        start_signet_block_bridge();
+    if net.is_global_signet(challenge) {
+        // Global signet: the sidecar syncs the public chain from
+        // Core's built-in seeds; carry its blocks UP to the chain
+        // node (rbitcoin has no seed support and does not sync from
+        // the inbound sidecar peer).
+        start_signet_block_bridge(BridgeWay::ToChainNode);
+    } else if net == ChainNet::Signet {
+        // Custom signet: the p2p path stalls on this network (see
+        // start_signet_block_bridge); carry the pool's own blocks
+        // DOWN to the sidecar over RPC instead.
+        start_signet_block_bridge(BridgeWay::ToSidecar);
     }
     ensure_hd_wallet(net)
 }
@@ -1081,73 +1090,130 @@ fn submit_outcome(result: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Which way the signet RPC block bridge carries blocks (the p2p path
+/// stalls on this network — see start_signet_block_bridge).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BridgeWay {
+    /// Custom signet: the chain node mints the pool's blocks; carry
+    /// them DOWN to the Core sidecar.
+    ToSidecar,
+    /// Global signet: the Core sidecar syncs the public chain from
+    /// Core's built-in seeds; carry its blocks UP to the chain node.
+    /// rbitcoin has no seed support and does not sync from the
+    /// inbound sidecar peer (observed live: it answers the sidecar's
+    /// getheaders but never requests), so the bridge is its only
+    /// sync path. rbitcoin's submitblock speaks Core's result shape
+    /// (null = accepted, "duplicate" = held), which submit_outcome
+    /// already classifies.
+    ToChainNode,
+}
+
 /// Signet-only block bridge (TEST_MATRIX known gaps): rbitcoin serves
 /// the private signet, but its inbound version handshake stalls
 /// against Core on this network — regtest syncs fine (transport v2,
 /// version 70016 observed), so it is signet-specific — and the
-/// wallet/Qt sidecars never receive a single block. Bridge the pool's
-/// blocks over RPC: poll the chain node for new tips and submitblock
-/// each to the sidecar, then rescan the demo wallets once so the
-/// descriptors the import already activated pick up the coinbases
-/// they missed. Idempotent across restarts: submitblock answers
+/// wallet/Qt sidecars never receive a single block. Bridge blocks
+/// over RPC instead, in the direction the mode needs: poll the SOURCE
+/// node for new tips and submitblock each to the SINK. Custom signet
+/// carries the pool's minted blocks down to the sidecar, then rescans
+/// the demo wallets once so the descriptors the import already
+/// activated pick up the coinbases they missed; the global signet
+/// carries the public chain up to the chain node (no rescan — the
+/// sidecar is the source, and its wallets scan new blocks as they
+/// connect). The first global catch-up walks the public history
+/// block-by-block over RPC — signet blocks are small, and the tip
+/// moves at the public 10-minute rhythm, so the gap closes once and
+/// then tracks. Idempotent across restarts: submitblock answers
 /// "duplicate" for known blocks, and the rescan is range-bounded to
 /// the bridged chain.
-fn start_signet_block_bridge() {
-    std::thread::spawn(|| {
+fn start_signet_block_bridge(way: BridgeWay) {
+    std::thread::spawn(move || {
+        let source = |args: &[&str]| match way {
+            BridgeWay::ToSidecar => btc(args),
+            BridgeWay::ToChainNode => wbtc(None, args),
+        };
+        let sink_submit = |hex: &str| match way {
+            BridgeWay::ToSidecar => {
+                rpc(WALLET_RPC_PORT, None, &["submitblock", hex])
+            }
+            BridgeWay::ToChainNode => btc(&["submitblock", hex]),
+        };
+        let sink_tip = || match way {
+            BridgeWay::ToSidecar => wbtc(None, &["getblockcount"]),
+            BridgeWay::ToChainNode => btc(&["getblockcount"]),
+        };
+        let sink_name = match way {
+            BridgeWay::ToSidecar => "the sidecar",
+            BridgeWay::ToChainNode => "the chain node",
+        };
         let mut rescanned = false;
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            let local: u64 = match wbtc(None, &["getblockcount"])
-                .and_then(|s| s.trim().parse().ok())
+            let local: u64 = match sink_tip().and_then(|s| s.trim().parse().ok())
             {
                 Some(h) => h,
-                None => continue, // sidecar still booting (or gone)
+                None => continue, // sink still booting (or gone)
             };
-            let pool_tip: u64 = match btc(&["getblockcount"])
+            let pool_tip: u64 = match source(&["getblockcount"])
                 .and_then(|s| s.trim().parse().ok())
             {
                 Some(h) => h,
-                None => continue, // chain node not answering
+                None => continue, // source not answering
             };
             if let Some(range) = bridge_target(local, pool_tip) {
                 let first = *range.start();
                 let last = *range.end();
                 let mut first_rejection: Option<String> = None;
                 for h in range {
-                    let hash = match btc(&["getblockhash", &h.to_string()]) {
+                    let hash = match source(&["getblockhash", &h.to_string()])
+                    {
                         Some(hash) => hash.trim().to_string(),
                         None => break,
                     };
-                    let hex = match btc(&["getblock", &hash, "0"]) {
+                    let hex = match source(&["getblock", &hash, "0"]) {
                         Some(hex) => hex.trim().to_string(),
                         None => break,
                     };
-                    let r = rpc(WALLET_RPC_PORT, None, &["submitblock", &hex]);
+                    let r = sink_submit(&hex);
                     if let Err(e) = submit_outcome(r.as_deref()) {
                         if first_rejection.is_none() {
                             first_rejection = Some(e);
                         }
                         break;
                     }
+                    if way == BridgeWay::ToChainNode && h % 10000 == 0 {
+                        // The global catch-up walks ~10^5 blocks; say
+                        // so while it grinds.
+                        println!(
+                            "signet bridge: catching the chain node up \
+                             ({h}/{last})"
+                        );
+                    }
                 }
                 // Report against what actually stuck, not what we sent.
-                let now: u64 = wbtc(None, &["getblockcount"])
+                let now: u64 = sink_tip()
                     .and_then(|s| s.trim().parse().ok())
                     .unwrap_or(0);
                 match first_rejection {
                     Some(reason) => eprintln!(
-                        "signet bridge: sidecar rejected block {first}..: {reason}"
+                        "signet bridge: {sink_name} rejected block \
+                         {first}..: {reason}"
                     ),
                     None if now >= last => println!(
-                        "signet bridge: carried blocks {first}..={last} to the sidecar"
+                        "signet bridge: carried blocks {first}..={last} to \
+                         {sink_name}"
                     ),
                     None => eprintln!(
-                        "signet bridge: sidecar at {now}, expected {last} \
-                         (blocks not sticking)"
+                        "signet bridge: {sink_name} at {now}, expected \
+                         {last} (blocks not sticking)"
                     ),
                 }
             }
-            if !rescanned && pool_tip > 0 && local >= pool_tip {
+            if way == BridgeWay::ToSidecar
+                && !rescanned
+                && pool_tip > 0
+                && local >= pool_tip
+            {
                 // Caught up: make every loaded demo wallet rescan the
                 // now-complete chain so the coinbases become spendable.
                 let wallets: Vec<String> = wbtc(None, &["listwallets"])

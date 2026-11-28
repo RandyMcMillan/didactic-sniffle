@@ -36,9 +36,18 @@ becomes mode-aware:
   exactly today's behavior and rationale.
 - Global: no `-connect=`; Core's built-in signet DNS seeds peer
   publicly; `-addnode=127.0.0.1:<rbitcoin-p2p>` keeps the local link.
-  rbitcoin-node syncs from the sidecar over the existing RPC block
-  bridge (`start_signet_block_bridge`, already running for all signet)
-  — no rbitcoin seed support required.
+  rbitcoin-node syncs from the sidecar over the RPC block bridge
+  running in its Global direction (`BridgeWay::ToChainNode`:
+  `start_signet_block_bridge` polls the sidecar for new tips and
+  `submitblock`s each block to rbitcoin, which speaks Core's result
+  shape). rbitcoin has no seed support and does not sync from the
+  inbound sidecar peer — observed live: it answers the sidecar's
+  getheaders but never requests — so the bridge is its only sync
+  path, and no rbitcoin seed support is required. The first catch-up
+  walks the public history block-by-block over RPC; signet blocks are
+  small and the public tip moves at a 10-minute rhythm, so the gap
+  closes once and then tracks. The Custom direction
+  (`BridgeWay::ToSidecar`, the pre-split behavior) is unchanged.
 
 Gotcha (found in the first live Global run): the Global sidecar must
 NOT be passed `-signetchallenge`, not even with the default value
