@@ -358,7 +358,7 @@ pub fn cluster_mesh(
         &paths::ipfs_home(),
         dashboard_port,
         topics,
-        btc_node.chain.as_str(),
+        &args.net().mesh_scope(&args.signetchallenge),
     );
 
     (nodes, miner_nodes)
@@ -598,13 +598,17 @@ pub fn run() {
 
     let net = args.net();
     // Chain-scoped topics: a regtest mesh and a testnet5 mesh on one LAN
-    // join disjoint topic sets, so no data ever crosses chains.
+    // join disjoint topic sets, so no data ever crosses chains. A custom
+    // signet additionally scopes by its challenge fingerprint
+    // (docs/SIGNET_MODES.md): global and custom signet demos never share
+    // a mesh.
+    let mesh_scope = net.mesh_scope(&args.signetchallenge);
     let topics = crate::topics::MeshTopics::derive(
         args.protocol.as_deref(),
-        net.as_str(),
+        &mesh_scope,
     );
     let default_proto =
-        crate::topics::MeshTopics::derive(None, net.as_str()).proto_id;
+        crate::topics::MeshTopics::derive(None, &mesh_scope).proto_id;
     println!("mesh protocol: default {default_proto} (public)");
     if let Some(p) = args.protocol.as_deref() {
         println!(

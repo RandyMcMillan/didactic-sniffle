@@ -210,12 +210,16 @@ fn rbitcoin_node_argv(
 }
 
 /// Core-shaped node argv (wallet sidecar and Qt node share it): same
-/// test-vector wallet policy, peering ONLY with the chain node
-/// (`-connect=` is restricted — `-addnode=` would also sync the public
-/// signet, which out-works the private OP_TRUE chain and leaves the
-/// wallet rescanned against the wrong blocks), never mining. `listen`
-/// differs (sidecar off, Qt on) and the ports/datadir are the caller's.
-/// Extracted so the launch shape is unit-testable without a node.
+/// test-vector wallet policy, never mining. Peering is mode-aware
+/// (docs/SIGNET_MODES.md): isolated local chains (regtest, testnet5,
+/// custom signet) peer ONLY with the chain node (`-connect=` is
+/// restricted — `-addnode=` would also sync the public signet, which
+/// out-works a private chain and leaves the wallet rescanned against
+/// the wrong blocks), while the GLOBAL signet peers publicly via Core's
+/// built-in seeds with the chain node as an additive `-addnode=`.
+/// `listen` differs (sidecar off, Qt on) and the ports/datadir are the
+/// caller's. Extracted so the launch shape is unit-testable without a
+/// node.
 fn core_node_argv(
     net: ChainNet,
     datadir: &Path,
@@ -244,8 +248,21 @@ fn core_node_argv(
         "-uacomment=gnostr-pool".into(),
         format!("-port={p2p_port}"),
         format!("-rpcport={rpc_port}"),
-        format!("-connect=127.0.0.1:{}", net.p2p_port()),
     ];
+    if net.is_global_signet(challenge) {
+        // Global signet (docs/SIGNET_MODES.md): peer with the public
+        // network via Core's built-in signet seeds; the local chain
+        // node is an ADDITIVE peer — -connect would cut this node off
+        // from the public peers and the chain would never sync.
+        v.push(format!("-addnode=127.0.0.1:{}", net.p2p_port()));
+    } else {
+        // Isolated local chains (regtest, testnet5, custom signet):
+        // peer ONLY with the chain node (-connect is restricted) —
+        // -addnode would also sync the public network, which out-works
+        // a private chain and leaves the wallet rescanned against the
+        // wrong blocks.
+        v.push(format!("-connect=127.0.0.1:{}", net.p2p_port()));
+    }
     if net == ChainNet::Signet {
         // Without this the node keeps the OFFICIAL signet challenge
         // and rejects every private block the bridge submits. Core
@@ -301,11 +318,39 @@ pub fn chain_subdir(net: ChainNet, challenge: &str) -> String {
 /// Core's default. The official signet, regtest and testnet5 keep the
 /// plain base.
 fn core_datadir(base: &Path, net: ChainNet, challenge: &str) -> PathBuf {
-    if net == ChainNet::Signet && challenge != SIGNET_CHALLENGE_DEFAULT {
+    if net.is_custom_signet(challenge) {
         base.join("signet")
             .join(signet_challenge_fingerprint(challenge))
     } else {
         base.to_path_buf()
+    }
+}
+
+impl ChainNet {
+    /// The signet network mode (docs/SIGNET_MODES.md): the official
+    /// challenge joins the real public signet (Global); any other
+    /// challenge is the isolated, pool-mintable private signet
+    /// (Custom). Every other chain is neither.
+    pub fn is_global_signet(self, challenge: &str) -> bool {
+        self == ChainNet::Signet && challenge == SIGNET_CHALLENGE_DEFAULT
+    }
+
+    pub fn is_custom_signet(self, challenge: &str) -> bool {
+        self == ChainNet::Signet && challenge != SIGNET_CHALLENGE_DEFAULT
+    }
+
+    /// The mesh namespace scope for this chain configuration: a custom
+    /// signet scopes by its challenge fingerprint so a global and a
+    /// custom signet demo never share topics; every other chain keeps
+    /// its plain name. Only the mesh scope changes — the chain the
+    /// nodes run stays `signet`.
+    pub fn mesh_scope(self, challenge: &str) -> String {
+        if self.is_custom_signet(challenge) {
+            let fp = signet_challenge_fingerprint(challenge);
+            format!("signet-{}", &fp[..8])
+        } else {
+            self.as_str().to_string()
+        }
     }
 }
 
@@ -794,6 +839,18 @@ pub fn ensure_chain_node(
             net.as_str(),
             net.payout_addr(),
         );
+        if net.is_global_signet(challenge) {
+            println!(
+                "signet: GLOBAL mode (docs/SIGNET_MODES.md) — the sidecar \
+                 peers with the public signet and the chain syncs from \
+                 it; the pool cannot sign official-challenge blocks, so \
+                 block production stays with the public signers. Reward \
+                 accounts are watch-only until faucet-funded: {} from \
+                 https://signet.bitcoincontract.org/ (or another public \
+                 signet faucet).",
+                net.payout_addr(),
+            );
+        }
     }
     BtcNode {
         chain,
@@ -2783,14 +2840,46 @@ mod tests {
     }
 
     /// The Core-shaped nodes must follow ONLY the pool's chain node:
-    /// -connect= (restricted) instead of -addnode= (additive). With
-    /// -addnode the sidecar also syncs the public signet, which carries
-    /// more work than the private OP_TRUE signet — the wallet then
-    /// rescans the WRONG chain, owns the payout address, and still sees
-    /// zero coinbase transactions (demo-found: txcount 0 at maturity).
+    /// Peering is mode-aware (docs/SIGNET_MODES.md): an isolated local
+    /// chain (regtest, testnet5, custom signet) dials ONLY the chain
+    /// node — with -addnode the sidecar would also sync the public
+    /// signet, which carries more work than the private OP_TRUE chain;
+    /// the wallet then rescans the WRONG chain, owns the payout
+    /// address, and still sees zero coinbase transactions (demo-found:
+    /// txcount 0 at maturity). The GLOBAL signet inverts it: public
+    /// seeds plus the chain node as an additive peer, or the chain
+    /// never syncs.
     #[test]
-    fn core_nodes_connect_only_to_the_chain_node() {
+    fn core_node_peering_is_mode_aware() {
         for listen in [false, true] {
+            for (net, challenge) in [
+                (ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE),
+                (ChainNet::Regtest, SIGNET_CHALLENGE_DEFAULT),
+                (ChainNet::Testnet5, SIGNET_CHALLENGE_DEFAULT),
+            ] {
+                let core = core_node_argv(
+                    net,
+                    Path::new("/tmp/pool-test-wallet"),
+                    listen,
+                    18646,
+                    18643,
+                    challenge,
+                    1024,
+                );
+                let want =
+                    format!("-connect=127.0.0.1:{}", net.p2p_port());
+                assert!(
+                    core.iter().any(|a| a == &want),
+                    "{} argv (listen={listen}) must dial only the chain \
+                     node",
+                    net.as_str()
+                );
+                assert!(
+                    !core.iter().any(|a| a.starts_with("-addnode")),
+                    "{}: -addnode would also sync the public network",
+                    net.as_str()
+                );
+            }
             let core = core_node_argv(
                 ChainNet::Signet,
                 Path::new("/tmp/pool-test-wallet"),
@@ -2801,14 +2890,52 @@ mod tests {
                 1024,
             );
             assert!(
-                core.iter().any(|a| a == "-connect=127.0.0.1:38333"),
-                "core argv (listen={listen}) must dial only the chain node"
+                core.iter().any(|a| a == "-addnode=127.0.0.1:38333"),
+                "global signet keeps the chain node as an additive peer"
             );
             assert!(
-                !core.iter().any(|a| a.starts_with("-addnode")),
-                "-addnode would also sync the public signet (more work)"
+                !core.iter().any(|a| a.starts_with("-connect=")),
+                "global signet must NOT be -connect-restricted (no sync)"
             );
         }
+    }
+
+    /// The mesh scope (docs/SIGNET_MODES.md): a custom signet scopes by
+    /// its challenge fingerprint; the global signet and every other
+    /// chain keep the plain name.
+    #[test]
+    fn mesh_scope_separates_custom_signets() {
+        assert_eq!(
+            ChainNet::Signet.mesh_scope(SIGNET_CHALLENGE_DEFAULT),
+            "signet"
+        );
+        let scoped = ChainNet::Signet.mesh_scope(SIGNET_CHALLENGE_OP_TRUE);
+        assert!(
+            scoped.starts_with("signet-") && scoped.len() == "signet-".len() + 8,
+            "custom signet scopes by the fingerprint prefix: {scoped}"
+        );
+        assert_eq!(
+            scoped,
+            format!(
+                "signet-{}",
+                &signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE)[..8]
+            )
+        );
+        assert_eq!(ChainNet::Regtest.mesh_scope(SIGNET_CHALLENGE_DEFAULT), "regtest");
+        assert_eq!(
+            ChainNet::Testnet5.mesh_scope(SIGNET_CHALLENGE_DEFAULT),
+            "testnet5"
+        );
+        // Topics derived for the two signet modes are disjoint.
+        let global = crate::topics::MeshTopics::derive(
+            None,
+            &ChainNet::Signet.mesh_scope(SIGNET_CHALLENGE_DEFAULT),
+        );
+        let custom = crate::topics::MeshTopics::derive(
+            None,
+            &ChainNet::Signet.mesh_scope(SIGNET_CHALLENGE_OP_TRUE),
+        );
+        assert_ne!(global.control, custom.control);
     }
 
     /// Miner reward wallet names: `miner-N`, optionally @suffixed;

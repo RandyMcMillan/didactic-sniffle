@@ -165,12 +165,13 @@ pub struct Args {
     /// Chain to boot the cluster on.
     ///
     /// "regtest" (default), "testnet5" — the BIP95 draft whose rules
-    /// rbitcoin validates — or "signet": the public signet (official
-    /// challenge, isolated: the demo never peers with the public
-    /// network), or a private mintable signet with --signetchallenge 51
-    /// (OP_TRUE) and --signet-block-time. Testnet5 ships no seeds: peer
-    /// with GNOSTR_T5_ADDNODE, and point BITCOIND_BIN at a
-    /// testnet5-capable build for the wallet sidecar.
+    /// rbitcoin validates — or "signet": the GLOBAL public signet
+    /// (official challenge; the sidecar peers with the real network
+    /// and the pool runs its economy on live templates), or a private
+    /// mintable signet with --signetchallenge 51 (OP_TRUE) and
+    /// --signet-block-time. See docs/SIGNET_MODES.md. Testnet5 ships
+    /// no seeds: peer with GNOSTR_T5_ADDNODE, and point BITCOIND_BIN
+    /// at a testnet5-capable build for the wallet sidecar.
     #[arg(long, help_heading = "Chain", default_value = "regtest")]
     pub chain: String,
 
