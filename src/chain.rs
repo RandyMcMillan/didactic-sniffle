@@ -987,7 +987,7 @@ pub fn start_wallet_sidecar(
         // bridge); carry blocks over RPC instead.
         start_signet_block_bridge();
     }
-    ensure_hd_wallet()
+    ensure_hd_wallet(net)
 }
 
 /// Heights to fetch from the chain node so the sidecar reaches the
@@ -1151,12 +1151,13 @@ fn import_wallet_descriptors(
 /// import the test-vector BIP44 receive/change chains (legacy pkh +
 /// bech32 wpkh) when it does not. Fresh imports rescan from 0, so the
 /// wallet picks up every bootstrap and pool coinbase paying
-/// REGTEST_PAYOUT_ADDR. `call` is the node's RPC (sidecar or Qt) and
+/// the chain's payout address. `call` is the node's RPC (sidecar or Qt) and
 /// `node` names it in messages — both nodes keep their own wallet copy
 /// (a wallet dir loads into only one node), tracking the same keys.
 pub fn ensure_hd_wallet_on(
     call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
     node: &str,
+    net: ChainNet,
 ) -> bool {
     const WALLET: &str = "miner-hd";
     let loaded = call(Some(WALLET), &["getwalletinfo"]).is_some()
@@ -1180,7 +1181,7 @@ pub fn ensure_hd_wallet_on(
         eprintln!("warning: could not create/load {node} wallet '{WALLET}'");
         return false;
     }
-    if owns_payout_addr_on(call, WALLET) {
+    if owns_payout_addr_on(call, WALLET, net.payout_addr()) {
         return true;
     }
     let bodies = [
@@ -1194,7 +1195,7 @@ pub fn ensure_hd_wallet_on(
     }
     // importdescriptors reports per-item failures inside a successful call;
     // the real contract is that the wallet ends up owning the payout key.
-    if !owns_payout_addr_on(call, WALLET) {
+    if !owns_payout_addr_on(call, WALLET, net.payout_addr()) {
         eprintln!("warning: descriptor import did not take on the {node}");
         return false;
     }
@@ -1205,17 +1206,21 @@ pub fn ensure_hd_wallet_on(
     true
 }
 
-pub fn ensure_hd_wallet() -> bool {
-    ensure_hd_wallet_on(&|wallet, args| wbtc(wallet, args), "sidecar")
+pub fn ensure_hd_wallet(net: ChainNet) -> bool {
+    ensure_hd_wallet_on(&|wallet, args| wbtc(wallet, args), "sidecar", net)
 }
 
-/// Does the node's wallet own REGTEST_PAYOUT_ADDR (i.e. the test-vector
-/// descriptors are imported)?
+/// Does the node's wallet own the chain's payout address (i.e. the
+/// test-vector descriptors are imported)? The address is chain-encoded
+/// (bcrt1… on regtest, tb1… on signet/testnet5) — asking about the
+/// regtest form on a signet wallet answers "not mine" even when the
+/// import succeeded (the signet-debug finding).
 pub fn owns_payout_addr_on(
     call: &dyn Fn(Option<&str>, &[&str]) -> Option<String>,
     wallet: &str,
+    payout_addr: &str,
 ) -> bool {
-    call(Some(wallet), &["getaddressinfo", REGTEST_PAYOUT_ADDR])
+    call(Some(wallet), &["getaddressinfo", payout_addr])
         .and_then(|out| serde_json::from_str::<serde_json::Value>(&out).ok())
         .and_then(|v| v["ismine"].as_bool())
         .unwrap_or(false)
@@ -1225,8 +1230,8 @@ pub fn owns_payout_addr_on(
 /// the test-vector HD wallet (same descriptors, same keys — a wallet dir
 /// loads into only one node), so the bootstrap coins and test spends show
 /// up next to the miner-N reward wallets.
-pub fn ensure_qt_hd_wallet() {
-    ensure_hd_wallet_on(&|wallet, args| qbtc(wallet, args), "Qt GUI node");
+pub fn ensure_qt_hd_wallet(net: ChainNet) {
+    ensure_hd_wallet_on(&|wallet, args| qbtc(wallet, args), "Qt GUI node", net);
 }
 
 // ---------------------------------------------------------------------------
@@ -2285,7 +2290,7 @@ pub fn start_gui(
     let _ = cli(&["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"]);
     // The GUI also gets the test-vector HD wallet: the bootstrap coins
     // show next to the miner-N reward wallets.
-    ensure_qt_hd_wallet();
+    ensure_qt_hd_wallet(net);
     // The demo parties live in the GUI too: same deterministic branches
     // as the sidecar copies (ensure_note_wallets may have run before
     // the Qt RPC was up).
@@ -2646,6 +2651,28 @@ mod tests {
 
         // Payout: same test-vector key, different hrp. Never lose the coins.
         assert_eq!(ChainNet::Regtest.payout_addr(), REGTEST_PAYOUT_ADDR);
+
+        // Regression (signet debug): the ownership check must ask about
+        // the CHAIN's payout address. A wallet that owns the signet
+        // address passes with the signet address and fails with the
+        // regtest one — the old hardcoded REGTEST_PAYOUT_ADDR made every
+        // signet import report "did not take".
+        let signet_addr = ChainNet::Signet.payout_addr();
+        assert!(signet_addr.starts_with("tb1q"));
+        let signet_wallet = |_: Option<&str>, args: &[&str]| {
+            (args[0] == "getaddressinfo" && args[1] == signet_addr)
+                .then(|| "{\"ismine\":true}".to_string())
+        };
+        assert!(owns_payout_addr_on(
+            &signet_wallet,
+            "miner-hd",
+            signet_addr
+        ));
+        assert!(!owns_payout_addr_on(
+            &signet_wallet,
+            "miner-hd",
+            REGTEST_PAYOUT_ADDR
+        ));
         assert!(ChainNet::Testnet5.payout_addr().starts_with("tb1q"));
         assert_eq!(ChainNet::Signet.payout_addr(), SIGNET_PAYOUT_ADDR);
         assert_eq!(ChainNet::Signet.payout_addr(), TESTNET5_PAYOUT_ADDR);
