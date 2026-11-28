@@ -43,11 +43,29 @@ becomes mode-aware:
   shape). rbitcoin has no seed support and does not sync from the
   inbound sidecar peer — observed live: it answers the sidecar's
   getheaders but never requests — so the bridge is its only sync
-  path, and no rbitcoin seed support is required. The first catch-up
-  walks the public history block-by-block over RPC; signet blocks are
-  small and the public tip moves at a 10-minute rhythm, so the gap
-  closes once and then tracks. The Custom direction
+  path, and no rbitcoin seed support is required. The Custom direction
   (`BridgeWay::ToSidecar`, the pre-split behavior) is unchanged.
+- Header walk (Global): before the body walk each pass, the bridge
+  carries HEADERS sidecar→chain-node over batched JSON-RPC (Core
+  answers `getblockhash`/`getblockheader` in bulk; rbitcoin's
+  `submitheader` takes batches — 2000 headers per round trip per
+  stage), so the chain node's header index rides at the public tip
+  within minutes of boot while bodies validate at the serial walk's
+  pace. Sequential from the chain node's header tip (submitheader
+  requires the parent), idempotent, restart-safe.
+- Mining during IBD: rbitcoin stamps SV2 templates on the CONNECTED
+  tip today — `prepare_stamp` takes `prev` from
+  `mempool().template_prev()` (rbitcoin-sv2/src/template.rs), which
+  moves only on block connect (rbitcoin-net/src/chain.rs,
+  `note_template_prev` in the strip path). Headers alone therefore do
+  NOT move the template; until the rbitcoin update stamps on the
+  header tip, miners follow the body walk. Once it does, the header
+  walk above delivers empty-block templates at the real tip within
+  minutes of boot (an empty template needs only prev hash + nBits +
+  MTP time — no UTXO set), and tip-following becomes seconds-fast
+  forever. The body walk still validates underneath, and on Global
+  every submitted block is rejected regardless (no signer keys) —
+  shares are accounting, per the economics section.
 
 Gotcha (found in the first live Global run): the Global sidecar must
 NOT be passed `-signetchallenge`, not even with the default value

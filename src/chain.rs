@@ -502,6 +502,84 @@ pub fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
     }
 }
 
+/// Map a JSON-RPC batch response body onto per-call results in REQUEST
+/// order, matched by id (the spec does not promise response order). A
+/// call that answered an error maps to None; a malformed body maps the
+/// whole batch to None. Pure for testing.
+fn batch_results(body: &str, n: usize) -> Option<Vec<Option<String>>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let arr = v.as_array()?;
+    let mut results: Vec<Option<String>> = vec![None; n];
+    for item in arr {
+        let id = usize::try_from(item["id"].as_u64()?).ok()?;
+        if id >= n {
+            return None;
+        }
+        results[id] = if item["error"].is_null() {
+            match &item["result"] {
+                serde_json::Value::String(s) => Some(s.clone()),
+                other => Some(other.to_string()),
+            }
+        } else {
+            None
+        };
+    }
+    Some(results)
+}
+
+/// Batched JSON-RPC against a Core-shaped node on `port`: one HTTP
+/// round trip carries every call (Core and rbitcoin both answer batch
+/// arrays). Args follow the same JSON-or-string convention as [`rpc`];
+/// per-call results come back in request order, an errored call as
+/// None. Wallet-scoped calls stay single — the batch walks node-level
+/// methods only.
+pub fn rpc_batch(
+    port: u16,
+    calls: &[Vec<String>],
+) -> Option<Vec<Option<String>>> {
+    if calls.is_empty() {
+        return Some(Vec::new());
+    }
+    let body: Vec<serde_json::Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(i, args)| {
+            let params: Vec<serde_json::Value> = args[1..]
+                .iter()
+                .map(|a| {
+                    serde_json::from_str(a).unwrap_or_else(|_| {
+                        serde_json::Value::String(a.to_string())
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "jsonrpc": "1.0",
+                "id": i,
+                "method": args[0],
+                "params": params,
+            })
+        })
+        .collect();
+    let userpass = format!("{RPC_USER}:{RPC_PASSWORD}");
+    let url = format!("http://127.0.0.1:{port}/");
+    let out = util::run(
+        "curl",
+        &[
+            "-sf",
+            "-m",
+            "600",
+            "-u",
+            &userpass,
+            "--data-binary",
+            &serde_json::Value::Array(body).to_string(),
+            "-H",
+            "content-type: application/json",
+            &url,
+        ],
+    )?;
+    batch_results(&out, calls.len())
+}
+
 /// (--clean, regtest only) Wipe everything a run creates so the boot that
 /// follows is a fresh slate: the regtest chain + wallets, the IPFS mesh
 /// repos (peer IDs change!), the TP side chains, leftover pool/miner
@@ -1090,6 +1168,84 @@ fn submit_outcome(result: Option<&str>) -> Result<(), String> {
     }
 }
 
+/// Headers per batch in the Global header walk: one HTTP round trip
+/// per stage (hashes, headers, submits) per chunk.
+const HEADER_WALK_BATCH: u64 = 2000;
+
+/// The `blocks`/`headers` height out of a getblockchaininfo reply.
+fn chain_info_height(info: &str, key: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(info)
+        .ok()?
+        .get(key)?
+        .as_u64()
+}
+
+/// One pass of the Global header walk: carry every header the sidecar
+/// knows past the chain node's header tip, over batched RPC — Core
+/// answers getblockhash/getblockheader in bulk and rbitcoin's
+/// submitheader takes batches too, so the chain node's HEADER index
+/// rides at the public tip within minutes of boot instead of trailing
+/// the serial body walk by days. Sequential from the chain node's own
+/// header tip (submitheader requires the parent), idempotent (known
+/// headers answer null), restart-safe; a rejected header stops the
+/// pass and the next pass resumes from what stuck. Bodies still arrive
+/// over the body walk — this stages the header index the template
+/// builder needs. (rbitcoin stamps templates on the CONNECTED tip
+/// today — `template_prev` moves on block connect — so miners follow
+/// the body walk until the rbitcoin update stamps on the header tip;
+/// docs/SIGNET_MODES.md.) Returns the chain node's header height after
+/// the pass, or None while either node is unreachable.
+fn header_walk_pass() -> Option<u64> {
+    let local = chain_info_height(&btc(&["getblockchaininfo"])?, "headers")?;
+    let net =
+        chain_info_height(&wbtc(None, &["getblockchaininfo"])?, "headers")?;
+    let Some(gap) = bridge_target(local, net) else {
+        return Some(local);
+    };
+    let first = *gap.start();
+    let last = *gap.end();
+    let mut h = first;
+    while h <= last {
+        let end = (h + HEADER_WALK_BATCH - 1).min(last);
+        let hash_calls: Vec<Vec<String>> = (h..=end)
+            .map(|i| vec!["getblockhash".into(), i.to_string()])
+            .collect();
+        let hashes = rpc_batch(WALLET_RPC_PORT, &hash_calls)?;
+        let header_calls: Vec<Vec<String>> = hashes
+            .iter()
+            .map(|hash| {
+                hash.as_ref().map(|hash| {
+                    vec!["getblockheader".into(), hash.clone(), "false".into()]
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let headers = rpc_batch(WALLET_RPC_PORT, &header_calls)?;
+        let submit_calls: Vec<Vec<String>> = headers
+            .iter()
+            .map(|hex| {
+                hex.as_ref()
+                    .map(|hex| vec!["submitheader".into(), hex.clone()])
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let results = rpc_batch(RPC_PORT, &submit_calls)?;
+        if let Some(i) = results.iter().position(|r| r.is_none()) {
+            eprintln!(
+                "signet bridge: chain node rejected header {} — the walk \
+                 resumes from what stuck next pass",
+                h + i as u64
+            );
+            return btc(&["getblockchaininfo"])
+                .and_then(|s| chain_info_height(&s, "headers"));
+        }
+        h = end + 1;
+    }
+    println!(
+        "signet bridge: carried headers {first}..={last} to the chain \
+         node (header walk)"
+    );
+    Some(last)
+}
+
 /// Which way the signet RPC block bridge carries blocks (the p2p path
 /// stalls on this network — see start_signet_block_bridge).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1149,11 +1305,18 @@ fn start_signet_block_bridge(way: BridgeWay) {
         let mut rescanned = false;
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            let local: u64 = match sink_tip().and_then(|s| s.trim().parse().ok())
-            {
-                Some(h) => h,
-                None => continue, // sink still booting (or gone)
-            };
+            if way == BridgeWay::ToChainNode {
+                // Headers before bodies: the batched walk pins the
+                // chain node's header index to the public tip in
+                // minutes; the serial body walk below then validates
+                // at its own pace (see header_walk_pass).
+                let _ = header_walk_pass();
+            }
+            let local: u64 =
+                match sink_tip().and_then(|s| s.trim().parse().ok()) {
+                    Some(h) => h,
+                    None => continue, // sink still booting (or gone)
+                };
             let pool_tip: u64 = match source(&["getblockcount"])
                 .and_then(|s| s.trim().parse().ok())
             {
@@ -1165,8 +1328,7 @@ fn start_signet_block_bridge(way: BridgeWay) {
                 let last = *range.end();
                 let mut first_rejection: Option<String> = None;
                 for h in range {
-                    let hash = match source(&["getblockhash", &h.to_string()])
-                    {
+                    let hash = match source(&["getblockhash", &h.to_string()]) {
                         Some(hash) => hash.trim().to_string(),
                         None => break,
                     };
@@ -1191,9 +1353,8 @@ fn start_signet_block_bridge(way: BridgeWay) {
                     }
                 }
                 // Report against what actually stuck, not what we sent.
-                let now: u64 = sink_tip()
-                    .and_then(|s| s.trim().parse().ok())
-                    .unwrap_or(0);
+                let now: u64 =
+                    sink_tip().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
                 match first_rejection {
                     Some(reason) => eprintln!(
                         "signet bridge: {sink_name} rejected block \
@@ -2795,11 +2956,7 @@ mod tests {
             (args[0] == "getaddressinfo" && args[1] == signet_addr)
                 .then(|| "{\"ismine\":true}".to_string())
         };
-        assert!(owns_payout_addr_on(
-            &signet_wallet,
-            "miner-hd",
-            signet_addr
-        ));
+        assert!(owns_payout_addr_on(&signet_wallet, "miner-hd", signet_addr));
         assert!(!owns_payout_addr_on(
             &signet_wallet,
             "miner-hd",
@@ -2941,8 +3098,7 @@ mod tests {
                     challenge,
                     1024,
                 );
-                let want =
-                    format!("-connect=127.0.0.1:{}", net.p2p_port());
+                let want = format!("-connect=127.0.0.1:{}", net.p2p_port());
                 assert!(
                     core.iter().any(|a| a == &want),
                     "{} argv (listen={listen}) must dial only the chain \
@@ -2986,7 +3142,8 @@ mod tests {
         );
         let scoped = ChainNet::Signet.mesh_scope(SIGNET_CHALLENGE_OP_TRUE);
         assert!(
-            scoped.starts_with("signet-") && scoped.len() == "signet-".len() + 8,
+            scoped.starts_with("signet-")
+                && scoped.len() == "signet-".len() + 8,
             "custom signet scopes by the fingerprint prefix: {scoped}"
         );
         assert_eq!(
@@ -2996,7 +3153,10 @@ mod tests {
                 &signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE)[..8]
             )
         );
-        assert_eq!(ChainNet::Regtest.mesh_scope(SIGNET_CHALLENGE_DEFAULT), "regtest");
+        assert_eq!(
+            ChainNet::Regtest.mesh_scope(SIGNET_CHALLENGE_DEFAULT),
+            "regtest"
+        );
         assert_eq!(
             ChainNet::Testnet5.mesh_scope(SIGNET_CHALLENGE_DEFAULT),
             "testnet5"
@@ -3099,6 +3259,49 @@ mod tests {
         assert_eq!(r.count(), 3);
         let r = bridge_target(100, 103).expect("three new blocks");
         assert_eq!(r.count(), 3, "no refetch of known blocks");
+    }
+
+    /// Batch responses map onto per-call results by id, not position
+    /// (the JSON-RPC spec promises no order); an errored call is None;
+    /// a malformed body fails the whole batch.
+    #[test]
+    fn batch_results_match_by_id_not_position() {
+        let body = r#"[
+            {"jsonrpc":"1.0","result":"bb","error":null,"id":1},
+            {"jsonrpc":"1.0","result":"aa","error":null,"id":0},
+            {"jsonrpc":"1.0","result":null,"error":{"code":-1},"id":2}
+        ]"#;
+        let r = batch_results(body, 3).expect("well-formed batch");
+        assert_eq!(
+            r,
+            vec![Some("aa".to_string()), Some("bb".to_string()), None]
+        );
+        // Numeric results unwrap like rpc()'s (unquoted JSON).
+        let body = r#"[{"result":332895,"error":null,"id":0}]"#;
+        assert_eq!(
+            batch_results(body, 1).unwrap(),
+            vec![Some("332895".to_string())]
+        );
+        assert!(batch_results("not json", 1).is_none());
+        assert!(
+            batch_results(r#"{"result":1,"id":0}"#, 1).is_none(),
+            "a single-object reply is not a batch"
+        );
+        assert!(
+            batch_results(r#"[{"result":1,"error":null,"id":7}]"#, 1).is_none(),
+            "an out-of-range id fails the batch"
+        );
+        assert_eq!(batch_results("[]", 0), Some(vec![]));
+    }
+
+    /// The header walk reads its heights out of getblockchaininfo.
+    #[test]
+    fn chain_info_height_reads_blocks_and_headers() {
+        let info = r#"{"chain":"signet","blocks":124182,"headers":332898}"#;
+        assert_eq!(chain_info_height(info, "blocks"), Some(124182));
+        assert_eq!(chain_info_height(info, "headers"), Some(332898));
+        assert_eq!(chain_info_height(info, "nope"), None);
+        assert_eq!(chain_info_height("not json", "headers"), None);
     }
 
     /// submitblock result classification: accepted/duplicate/inconclusive
