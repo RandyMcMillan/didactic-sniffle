@@ -1,5 +1,0 @@
-# Optional host client. Not a mutants gate. Same stance as coverage.
-# cargo-mutants ignores this file when the command line passes --exclude.
-exclude_globs = ["crates/rbitcoin-bench/**/*.rs"]
-# The skip attributes compile only with this feature. Default node builds leave it off.
-features = ["mutants"]
