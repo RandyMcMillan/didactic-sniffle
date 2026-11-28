@@ -263,12 +263,21 @@ fn core_node_argv(
         // wrong blocks.
         v.push(format!("-connect=127.0.0.1:{}", net.p2p_port()));
     }
-    if net == ChainNet::Signet {
+    if net.is_custom_signet(challenge) {
         // Without this the node keeps the OFFICIAL signet challenge
         // and rejects every private block the bridge submits. Core
         // takes this one in = form only: a space-separated value dies
         // with "Command line contains unexpected token" — unlike
         // rbitcoin's space-separated --signet-challenge.
+        //
+        // The GLOBAL signet must NOT carry this flag, not even with
+        // the default value spelled out: Core's SigNetParams only
+        // populates vSeeds/vFixedSeeds in the no-override branch
+        // (`if (!options.challenge)`), so an explicit
+        // -signetchallenge=<default> boots a peerless node — DNS
+        // seeding runs with an empty seed list ("0 addresses found
+        // from DNS seeds") and 0 fixed seeds are added. Omitting the
+        // flag IS the global signet.
         v.push(format!("-signetchallenge={challenge}"));
     }
     v
@@ -3047,7 +3056,9 @@ mod tests {
     /// class). Core takes this arg in = form only (a space-separated
     /// value dies with "unexpected token"), unlike rbitcoin's
     /// space-separated --signet-challenge. Other networks never carry
-    /// the flag.
+    /// the flag — and neither does the GLOBAL signet: an explicit
+    /// -signetchallenge (even the default value) skips Core's built-in
+    /// seed list entirely, booting a peerless node.
     #[test]
     fn core_nodes_carry_the_signet_challenge_on_signet() {
         let core = core_node_argv(
@@ -3062,10 +3073,11 @@ mod tests {
         assert!(
             core.iter().any(|a| a
                 == &format!("-signetchallenge={SIGNET_CHALLENGE_OP_TRUE}")),
-            "signet core argv must carry the challenge it was given (= form)"
+            "custom signet core argv must carry the challenge (= form)"
         );
 
-        // Threading: the official default surfaces verbatim too.
+        // Global signet: NO -signetchallenge, or Core's SigNetParams
+        // skips vSeeds/vFixedSeeds and the node can never sync.
         let core = core_node_argv(
             ChainNet::Signet,
             Path::new("/tmp/pool-test-wallet"),
@@ -3075,10 +3087,10 @@ mod tests {
             SIGNET_CHALLENGE_DEFAULT,
             1024,
         );
-        assert!(core
-            .iter()
-            .any(|a| a
-                == &format!("-signetchallenge={SIGNET_CHALLENGE_DEFAULT}")));
+        assert!(
+            !core.iter().any(|a| a.starts_with("-signetchallenge")),
+            "global signet must omit -signetchallenge (built-in seeds)"
+        );
 
         for net in [ChainNet::Regtest, ChainNet::Testnet5] {
             let core = core_node_argv(

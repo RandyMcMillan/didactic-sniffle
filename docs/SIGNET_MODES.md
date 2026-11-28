@@ -40,6 +40,17 @@ becomes mode-aware:
   bridge (`start_signet_block_bridge`, already running for all signet)
   — no rbitcoin seed support required.
 
+Gotcha (found in the first live Global run): the Global sidecar must
+NOT be passed `-signetchallenge`, not even with the default value
+spelled out. Core's `SigNetParams` only populates `vSeeds`/`vFixedSeeds`
+in the no-override branch (`if (!options.challenge)` in
+`src/kernel/chainparams.cpp`), so an explicit
+`-signetchallenge=<default>` boots a peerless node: the DNS-seed thread
+runs with an empty seed list ("0 addresses found from DNS seeds") and
+"Added 0 fixed seeds from reachable networks". Omitting the flag IS
+the global signet. `core_node_argv` therefore emits the flag only for
+custom signets, and the test asserts the omission.
+
 ## Mesh namespace
 
 Global keeps `gnostr-pool/*/signet`. Custom scopes by the challenge
