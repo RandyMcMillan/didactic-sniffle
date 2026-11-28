@@ -976,7 +976,7 @@ mod tests {
 
         // Only the entity's secret opens its payload; the opened
         // plaintext is the COMPLETE entity record (every leg).
-        for (i, s) in sealed.iter().enumerate() {
+        for s in &sealed {
             let bytes: Vec<u8> = (0..s.payload_hex.len() / 2)
                 .map(|j| {
                     u8::from_str_radix(&s.payload_hex[2 * j..2 * j + 2], 16)

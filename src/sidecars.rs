@@ -752,7 +752,6 @@ mod tests {
         assert_eq!(ops, vec!["6a026869".to_string()]);
         assert!(opreturn_hexes(&entry(1, &[1.0], None)).is_empty());
     }
-    use super::*;
 
     /// Every `--flag` the launchers pass must appear in the sidecar
     /// binary's `--help`. A flag the binary does not have kills the
