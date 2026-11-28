@@ -60,8 +60,9 @@ and a Core `bitcoind` wallet sidecar.
 - `ipfs/` — vendored Kubo source tree (Go). `ipfs/ffi/` is the C FFI layer
   this crate binds; `ipfs/test/rust-ffi-test/` is a separate harness crate
   covering the raw binding (run cargo inside that directory).
-- `rbitcoin/` — the in-tree Rust Bitcoin chain node. Its own cargo
-  workspace, its own AGENTS.md, its own release cadence.
+- `rbitcoin/` — the Rust Bitcoin chain node, a git submodule (v0.9.2+;
+  was in-tree before 2026-11-28). Its own cargo workspace, its own
+  AGENTS.md, its own release cadence.
 - `miner/`, `pleblottery/` — vendored stratum apps (git-pinned forks; see
   their Cargo.tomls for the pins and why they exist).
 - `testnet5/` — git submodule (bitcoincore-dev/testnet5), the BIP95 draft

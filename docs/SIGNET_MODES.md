@@ -131,3 +131,37 @@ official params — neither joined the public network nor (on the
 official challenge) could produce blocks. Designer decisions recorded
 above: fingerprint suffix on Custom, attempt-and-log at debug, faucet
 address + URL printed at boot.
+
+## rbitcoin v0.9.2 alignment (2026-11-28)
+
+rbitcoin became a submodule at v0.9.2 (the old in-tree fork state
+lives in rbitcoin's `stash@{0}`/`stash@{1}` — reference only; nothing
+needs re-applying: every flag the coordinator passes is accepted and
+every RPC the stack uses exists). Facts established against the
+running node and source:
+
+- Native networking landed: DNS seeds including Core's two signet
+  seeds, outbound IBD, peer persistence (`{datadir}/peers`),
+  `--seed-node`/`--no-seeds`/`--listen`. Observed live on the
+  designer's box: native header sync ~2000 headers/min; native body
+  IBD ~970 blocks/h with public-peer connect timeouts. The bridge
+  (~2.7 blocks/s from the local sidecar) and the header walk (2000
+  headers per batched round trip) remain the fast paths by one to two
+  orders of magnitude — both stay.
+- Templates still stamp the CONNECTED tip (`prepare_stamp` →
+  `mempool().template_prev()`, unchanged in v0.9.2) — the header-tip
+  stamping remains the open rbitcoin item that unlocks empty-block
+  mining at the real tip during IBD (see "Mining during IBD" above).
+- Operational: the RPC cookie file must be mode 0600
+  (`--rpc-cookie-perms`); `{datadir}/network` records the network on
+  first start — a pre-0.9.2 signet datadir must be started ONCE with
+  its original `--signet-challenge` or it keeps whatever it first
+  sees (rbitcoin CHANGELOG upgrade note); `rbitcoin-cli` still exists
+  (`make rbitcoin` builds it) but is not in the default build set.
+- JSON-RPC batching verified live against v0.9.2: id-echoed
+  envelopes, per-call error isolation — the header walk's transport.
+- The mining status line prints "B of H headers" while the connected
+  and header tips differ (19ec58aae — the "mining height isn't
+  correct" report: it printed the connected tip alone); the header
+  walk logs every failure point at debug (0e5c34f42 — it once sat
+  out a whole run silently).
