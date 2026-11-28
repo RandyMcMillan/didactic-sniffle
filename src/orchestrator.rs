@@ -658,8 +658,7 @@ pub fn run() {
     // The tx demos flood only disposable local chains: regtest, or a
     // CUSTOM signet (a --signetchallenge that is not Core's default).
     // The official signet is never spammed.
-    let custom_signet = net == chain::ChainNet::Signet
-        && args.signetchallenge != chain::SIGNET_CHALLENGE_DEFAULT;
+    let custom_signet = net.is_custom_signet(&args.signetchallenge);
     if net.bootstrap() || custom_signet {
         chain::start_tx_spam(args.tx_spam, &btc_node.chain);
         chain::start_tx_notes(args.tx_notes, &btc_node.chain);
@@ -675,18 +674,35 @@ pub fn run() {
         );
     }
     if net == chain::ChainNet::Signet {
-        if args.signet_block_time > 0
-            && args.signetchallenge != chain::SIGNET_CHALLENGE_OP_TRUE
-        {
-            eprintln!(
-                "note: --signet-block-time mints blocks the pool signs \
-                 itself; the official signet challenge needs the \
-                 signer's keys, so minted blocks will NOT validate. \
-                 Use --signetchallenge 51 (OP_TRUE) for the private \
-                 mintable signet."
-            );
+        if net.is_global_signet(&args.signetchallenge) {
+            // Global signet: the pool holds no official-signet signer
+            // keys, so it can never mint — block production stays with
+            // the public signers and the chain arrives over the
+            // reverse bridge (docs/SIGNET_MODES.md). Do not drive the
+            // minter into producing blocks that cannot validate.
+            if args.signet_block_time > 0 {
+                eprintln!(
+                    "note: --signet-block-time is ignored on the GLOBAL \
+                     signet — the pool holds no official-signet signer \
+                     keys, so it cannot mint; the chain syncs from the \
+                     public signers. Use --signetchallenge 51 (OP_TRUE) \
+                     for the private mintable signet."
+                );
+            }
+        } else {
+            if args.signet_block_time > 0
+                && args.signetchallenge != chain::SIGNET_CHALLENGE_OP_TRUE
+            {
+                eprintln!(
+                    "note: --signet-block-time mints blocks the pool \
+                     signs itself; a challenge the pool holds no keys \
+                     for (anything but OP_TRUE) makes minted blocks \
+                     FAIL validation. Use --signetchallenge 51 \
+                     (OP_TRUE) for the private mintable signet."
+                );
+            }
+            chain::start_signet_minter(args.signet_block_time, net);
         }
-        chain::start_signet_minter(args.signet_block_time, net);
     }
     if args.gui {
         chain::start_gui(net, &args.signetchallenge, args.mempool_size_mb);

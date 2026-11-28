@@ -72,9 +72,14 @@ only the mesh scope changes.
 
 ## Global-mode economics, stated honestly
 
-- No premine and no tx-spam: the tx-demo gate becomes mode-aware (the
+- No premine and no tx-spam: the tx-demo gate is mode-aware (the
   `tx_demo_chains` comment already promises "the official signet is
-  never spammed"; the code must check the mode, not the chain name).
+  never spammed"; the code checks the mode, not the chain name).
+- No minter: `--signet-block-time` is ignored on Global with a boot
+  note — the pool holds no official-signet signer keys, so driving
+  rbitcoin's RPC miner would only produce blocks that cannot
+  validate. Block production stays with the public signers; the chain
+  arrives over the reverse bridge.
 - Reward accounts are watch-only until faucet-funded; the boot prints
   the payout address and the public signet faucet URL
   (designer decision: print both).
