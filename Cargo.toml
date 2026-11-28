@@ -4,6 +4,7 @@ version = "0.5.19"
 edition = "2021"
 description = "Safe Rust bindings to the Kubo C FFI layer"
 license = "MIT OR Apache-2.0"
+default-run = "gnostr-pool-coordinator"
 
 [dependencies]
 # Orchestrator binary (src/main.rs): CLI parsing, JSON for RPC/payloads,
