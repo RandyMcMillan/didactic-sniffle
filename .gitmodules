@@ -1,3 +1,6 @@
 [submodule "testnet5"]
 	path = testnet5
 	url = https://github.com/bitcoincore-dev/testnet5.git
+[submodule "rbitcoin"]
+	path = rbitcoin
+	url = https://github.com/gnostr-org/rbitcoin.git
