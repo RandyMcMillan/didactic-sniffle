@@ -325,7 +325,6 @@ pub fn model_quorum_gate(
 mod tests {
     use super::*;
     use bitcoin::{Address, Network, ScriptBuf};
-    use std::str::FromStr;
 
     // Addresses derived from fixed keys, same policy as the coinbase
     // tests: a bad transcription would silently weaken nothing here, but
