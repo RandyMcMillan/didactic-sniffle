@@ -585,6 +585,18 @@ pub fn rpc_batch(
 /// repos (peer IDs change!), the TP side chains, leftover pool/miner
 /// processes and the logs. Refuses to touch a node running a non-regtest
 /// chain.
+/// The directories a regtest --clean wipes under the wallet/Qt roots:
+/// ONLY the regtest namespace (Core namespaces chain data per network
+/// below the root), never the roots themselves — a synced signet or
+/// testnet5 datadir shares the root and must survive a regtest reset.
+/// Pure for testing.
+fn regtest_wipe_dirs(wallet_root: &str, qt_root: &str) -> [PathBuf; 2] {
+    [
+        Path::new(wallet_root).join("regtest"),
+        Path::new(qt_root).join("regtest"),
+    ]
+}
+
 pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     println!("--clean: resetting chain, mesh state and logs...");
     // Stop sibling runs first — they own the miners, pool server and
@@ -722,10 +734,16 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     // regtest/blocks+chainstate split); the cookie and SV2 key inside are
     // regenerated at the next boot.
     let _ = std::fs::remove_dir_all(datadir);
-    let _ = std::fs::remove_dir_all(wallet_datadir());
-    // The Qt datadir too: its stale (longer) chain would otherwise reorg
-    // the fresh one the moment Qt peers back in.
-    let _ = std::fs::remove_dir_all(qt_datadir());
+    // The wallet/Qt roots hold EVERY network's datadir (Core namespaces
+    // chain data per network below the root): wipe ONLY the regtest
+    // namespaces. A regtest --clean must never destroy a synced signet
+    // or testnet5 datadir sharing the root — the roots themselves stay.
+    for d in regtest_wipe_dirs(&wallet_datadir(), &qt_datadir()) {
+        let _ = std::fs::remove_dir_all(d);
+    }
+    // The Qt datadir's stale (longer) regtest chain would otherwise
+    // reorg the fresh one the moment Qt peers back in — already wiped
+    // above, scoped to the regtest namespace like the wallet root.
     let _ = std::fs::remove_dir_all(ipfs_home);
     // TP side chains live in template-provider/.bitcoin-<port>.
     let tp_dir = root().join("pleblottery/template-provider");
@@ -3325,6 +3343,27 @@ mod tests {
         assert_eq!(chain_info_height(info, "headers"), Some(332898));
         assert_eq!(chain_info_height(info, "nope"), None);
         assert_eq!(chain_info_height("not json", "headers"), None);
+    }
+
+    /// A regtest --clean wipes ONLY the regtest namespace under the
+    /// wallet/Qt roots — never the roots themselves, which also hold
+    /// the signet and testnet5 datadirs (a synced signet wallet sat
+    /// one --clean away from deletion before this scoping).
+    #[test]
+    fn regtest_clean_never_wipes_the_shared_roots() {
+        let dirs = regtest_wipe_dirs("./data-wallet", "./data-qt");
+        assert_eq!(
+            dirs,
+            [
+                PathBuf::from("./data-wallet/regtest"),
+                PathBuf::from("./data-qt/regtest"),
+            ]
+        );
+        for d in &dirs {
+            assert_eq!(d.file_name().unwrap(), "regtest");
+            assert_ne!(d.as_path(), Path::new("./data-wallet"));
+            assert_ne!(d.as_path(), Path::new("./data-qt"));
+        }
     }
 
     /// submitblock result classification: accepted/duplicate/inconclusive
