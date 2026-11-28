@@ -1,3 +1,4 @@
+pub mod address_spec;
 pub mod bft_time;
 pub mod bft_time_spec;
 pub mod chain;
