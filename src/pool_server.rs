@@ -37,7 +37,26 @@ pub const SV2_LISTEN_PORT: u16 = 3333;
 pub fn start_mining_status(ipfs_home: PathBuf) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(10));
-        let height = btc(&["getblockcount"]).unwrap_or_default();
+        // getblockcount alone reads like a lie on a headers-first node:
+        // during IBD the connected tip trails the header tip by days
+        // (the designer's "mining height isn't correct" report — the
+        // number was the connected tip, the synced sidecar was at
+        // 333k). Show both whenever they differ.
+        let info = btc(&["getblockchaininfo"]);
+        let height_of = |key: &str| {
+            info.as_deref()
+                .and_then(|s| {
+                    serde_json::from_str::<serde_json::Value>(s).ok()
+                })
+                .and_then(|v| v[key].as_u64())
+        };
+        let blocks = height_of("blocks").unwrap_or_default();
+        let headers = height_of("headers").unwrap_or(blocks);
+        let height = if headers > blocks {
+            format!("{blocks} of {headers} headers")
+        } else {
+            format!("{blocks}")
+        };
         let tip = btc(&["getbestblockhash"]).unwrap_or_default();
         let split = std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home))
             .is_ok()
