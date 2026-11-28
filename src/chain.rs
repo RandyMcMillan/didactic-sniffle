@@ -1196,21 +1196,37 @@ fn chain_info_height(info: &str, key: &str) -> Option<u64> {
 /// docs/SIGNET_MODES.md.) Returns the chain node's header height after
 /// the pass, or None while either node is unreachable.
 fn header_walk_pass() -> Option<u64> {
-    let local = chain_info_height(&btc(&["getblockchaininfo"])?, "headers")?;
+    // Every early None logs at debug: the walk failing silently for a
+    // whole run (a batch-shape drift looks exactly like "nodes still
+    // booting" from the outside) is how the walk once sat out an
+    // entire Global run unnoticed.
+    let local = chain_info_height(&btc(&["getblockchaininfo"])?, "headers")
+        .or_else(|| {
+            log::debug!("header walk: chain node height unreadable");
+            None
+        })?;
     let net =
-        chain_info_height(&wbtc(None, &["getblockchaininfo"])?, "headers")?;
+        chain_info_height(&wbtc(None, &["getblockchaininfo"])?, "headers")
+            .or_else(|| {
+                log::debug!("header walk: sidecar height unreadable");
+                None
+            })?;
     let Some(gap) = bridge_target(local, net) else {
         return Some(local);
     };
     let first = *gap.start();
     let last = *gap.end();
+    log::debug!("header walk: carrying {first}..={last} to the chain node");
     let mut h = first;
     while h <= last {
         let end = (h + HEADER_WALK_BATCH - 1).min(last);
         let hash_calls: Vec<Vec<String>> = (h..=end)
             .map(|i| vec!["getblockhash".into(), i.to_string()])
             .collect();
-        let hashes = rpc_batch(WALLET_RPC_PORT, &hash_calls)?;
+        let hashes = rpc_batch(WALLET_RPC_PORT, &hash_calls).or_else(|| {
+            log::debug!("header walk: getblockhash batch failed @{h}");
+            None
+        })?;
         let header_calls: Vec<Vec<String>> = hashes
             .iter()
             .map(|hash| {
@@ -1219,7 +1235,11 @@ fn header_walk_pass() -> Option<u64> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let headers = rpc_batch(WALLET_RPC_PORT, &header_calls)?;
+        let headers = rpc_batch(WALLET_RPC_PORT, &header_calls)
+            .or_else(|| {
+                log::debug!("header walk: getblockheader batch failed @{h}");
+                None
+            })?;
         let submit_calls: Vec<Vec<String>> = headers
             .iter()
             .map(|hex| {
@@ -1227,7 +1247,10 @@ fn header_walk_pass() -> Option<u64> {
                     .map(|hex| vec!["submitheader".into(), hex.clone()])
             })
             .collect::<Option<Vec<_>>>()?;
-        let results = rpc_batch(RPC_PORT, &submit_calls)?;
+        let results = rpc_batch(RPC_PORT, &submit_calls).or_else(|| {
+            log::debug!("header walk: submitheader batch failed @{h}");
+            None
+        })?;
         if let Some(i) = results.iter().position(|r| r.is_none()) {
             eprintln!(
                 "signet bridge: chain node rejected header {} — the walk \
