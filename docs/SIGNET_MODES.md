@@ -1,0 +1,90 @@
+# Signet modes: global and custom
+
+`--chain signet` supports two first-class modes, selected by the
+challenge — no new flag:
+
+- **Global** — the official `SigNetParams` challenge (the default): the
+  demo joins the real public signet. The Core sidecar and the Qt node
+  peer with the public signet seeds, the chain syncs and advances on
+  the public signers' blocks, and the pool runs the full economy —
+  shares, quorum, split, audit — against real templates at real network
+  rhythm. The pool cannot sign official-challenge blocks, so it never
+  produces them; when a share meets the network target the block is
+  submitted anyway and the expected rejection is logged at **debug**
+  (designer decision: attempt-and-log, debug level — the event is
+  expected and recurring, diagnostic rather than operational).
+- **Custom** — any other challenge (`--signetchallenge 51` = OP_TRUE is
+  the mintable preset): the private signet as it exists today.
+  Isolated by design (`-connect=` peering only — the public chain would
+  out-work the private chain and strand wallets on wrong blocks), and
+  the pool's `--signet-block-time` minter produces the blocks itself,
+  so the full payout economy realizes on-chain.
+
+## Mode derivation
+
+One derivation point: the challenge fingerprint
+(`chain::signet_challenge_fingerprint`) equal to the official
+challenge's fingerprint ⇒ Global, anything else ⇒ Custom. Everything
+below keys off the mode, never off the chain name alone.
+
+## Peering (per mode)
+
+`chain::core_node_argv` (shared by the wallet sidecar and the Qt node)
+becomes mode-aware:
+
+- Custom: `-connect=127.0.0.1:<rbitcoin-p2p>` — restricted peering,
+  exactly today's behavior and rationale.
+- Global: no `-connect=`; Core's built-in signet DNS seeds peer
+  publicly; `-addnode=127.0.0.1:<rbitcoin-p2p>` keeps the local link.
+  rbitcoin-node syncs from the sidecar over the existing RPC block
+  bridge (`start_signet_block_bridge`, already running for all signet)
+  — no rbitcoin seed support required.
+
+## Mesh namespace
+
+Global keeps `gnostr-pool/*/signet`. Custom scopes by the challenge
+fingerprint: `gnostr-pool/*/signet-<fp8>` — a global and a custom demo
+on one LAN can never cross-talk. (Designer decision: the suffix goes on
+Custom; Global keeps the clean name.) The scoped string flows through
+the existing chain-scoping machinery (`MeshTopics::derive`,
+`ipfs_node::agent_suffix`); the *chain* the nodes run stays `signet` —
+only the mesh scope changes.
+
+## Global-mode economics, stated honestly
+
+- No premine and no tx-spam: the tx-demo gate becomes mode-aware (the
+  `tx_demo_chains` comment already promises "the official signet is
+  never spammed"; the code must check the mode, not the chain name).
+- Reward accounts are watch-only until faucet-funded; the boot prints
+  the payout address and the public signet faucet URL
+  (designer decision: print both).
+- Share accounting, the quorum, the split file, and the audit trail all
+  run unchanged — shares are pool-internal work at the pool's own
+  target, far below network difficulty.
+
+## Custom-mode economics
+
+Unchanged from today: OP_TRUE preset, pool-minter blocks on
+`--signet-block-time`, full payout loop on-chain.
+
+## Testing
+
+- Unit: mode derivation; per-mode `core_node_argv` shapes (the
+  existing `-connect=` test extends to assert both modes); the
+  fingerprint-scoped topic derivation; the mode-aware tx-demo gate.
+- Regression: the custom-signet live run must behave bit-identically
+  to today.
+- Acceptance (Global): a live run against the real public signet —
+  headers syncing from public peers, the tip advancing, templates
+  rotating, a submitted block's rejection visible at `--logging debug`,
+  zero panics. Evidence goes in the commit's git note.
+
+## History
+
+Planned 2026-11-28 after the public-signet debug session (the
+wallet-ownership chain-hardcoding fix and the `--chain` help-text fix)
+surfaced that the demo's "signet" was an isolated instance of the
+official params — neither joined the public network nor (on the
+official challenge) could produce blocks. Designer decisions recorded
+above: fingerprint suffix on Custom, attempt-and-log at debug, faucet
+address + URL printed at boot.
