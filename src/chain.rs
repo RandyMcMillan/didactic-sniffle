@@ -2467,8 +2467,18 @@ fn submit_join(
     built: (String, Vec<String>, u64),
 ) {
     let (hex_tx, names, _amount) = built;
+    // Submit through the SIDECAR — the node whose wallets fund the
+    // join — not the chain node: the sidecar's mempool then marks the
+    // inputs spent IMMEDIATELY, so the next tick's payments and joins
+    // (which pick utxos from these same wallets) can never re-select
+    // them. Submitting to rbitcoin instead left a relay-lag window,
+    // and on the 1s cadence the next tick routinely double-spent the
+    // join's inputs with a fee-paying tx — the zero-fee, RBF-signaling
+    // join got replaced and the wallets showed it CONFLICTED (the
+    // designer's alice-wallet report). The sidecar relays to rbitcoin
+    // for mining; both accept zero fee.
     let out = crate::jobs::submit::submit_with_retry(
-        &[crate::jobs::submit::Endpoint::Rpc { port: RPC_PORT }],
+        &[crate::jobs::submit::Endpoint::Rpc { port: WALLET_RPC_PORT }],
         &hex_tx,
         2,
         Duration::from_secs(3),
