@@ -107,6 +107,153 @@ fn derive_key(
     out
 }
 
+/// DETERMINISTIC seal for the coinjoin memo anchors (docs/COINJOIN.md):
+/// every coordinator rebuilds the identical join transaction per
+/// height, so the ciphertext must reproduce byte-for-byte — `seal`'s
+/// OsRng ephemeral would fork the economy into one transaction per
+/// coordinator. The ephemeral secret and IV are HKDF-derived over the
+/// pool memo key, the tip, the recipient, and the PLAINTEXT HASH:
+/// identical inputs reproduce identical ciphertext (same
+/// key+nonce+plaintext — safe), and a distinct plaintext yields a
+/// distinct nonce via its hash (no GCM nonce reuse under one key).
+///
+/// Confidentiality: recomputing the ephemeral needs the pool memo key
+/// AND the plaintext hash, so the envelope alone opens only for the
+/// recipient. With a SECRET pool memo key that is real secrecy (the
+/// pool authored the memo, so pool-side knowledge is no loss); the
+/// demo key is public (same status as the `pleb` RPC credentials),
+/// which makes low-entropy memos dictionary-attackable — demo
+/// networks only. The key is a parameter exactly so deployments
+/// inject a secret.
+pub fn seal_deterministic(
+    pool_memo_key: &[u8; 32],
+    recipient: &PublicKey,
+    window: u64,
+    tip: &[u8; 32],
+    plaintext: &[u8],
+) -> Result<SealedEnvelope, String> {
+    let secp = Secp256k1::new();
+    let pt_hash = super::crypto::sha256(plaintext);
+    let ikm = memo_ikm(recipient, window, tip, &pt_hash);
+    let ephemeral = derive_ephemeral(pool_memo_key, &ikm)?;
+    let ephemeral_pub = PublicKey::from_secret_key(&secp, &ephemeral);
+    let shared = SharedSecret::new(recipient, &ephemeral).secret_bytes();
+    let key = derive_memo_key(&shared, recipient, window, tip);
+    let iv = derive_memo_iv(pool_memo_key, &ikm);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let mut aad = Vec::with_capacity(8 + 32);
+    aad.extend_from_slice(&window.to_be_bytes());
+    aad.extend_from_slice(tip);
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&iv),
+            Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
+        .map_err(|e| format!("seal_deterministic: {e}"))?;
+    Ok(SealedEnvelope {
+        window,
+        ephemeral_pubkey: ephemeral_pub.serialize(),
+        iv,
+        ciphertext,
+    })
+}
+
+/// Open a deterministic memo envelope. The tip is required: it rides
+/// the key salt and the AAD, so a memo lifted under a different
+/// parent block fails authentication. The pool memo key is NOT
+/// needed — the recipient's secret is the whole authority.
+pub fn open_memo(
+    recipient_secret: &SecretKey,
+    recipient: &PublicKey,
+    env: &SealedEnvelope,
+    tip: &[u8; 32],
+) -> Result<Vec<u8>, String> {
+    let ephemeral_pub = PublicKey::from_slice(&env.ephemeral_pubkey)
+        .map_err(|e| format!("bad ephemeral pubkey: {e}"))?;
+    let shared =
+        SharedSecret::new(&ephemeral_pub, recipient_secret).secret_bytes();
+    let key = derive_memo_key(&shared, recipient, env.window, tip);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key));
+    let mut aad = Vec::with_capacity(8 + 32);
+    aad.extend_from_slice(&env.window.to_be_bytes());
+    aad.extend_from_slice(tip);
+    cipher
+        .decrypt(
+            Nonce::from_slice(&env.iv),
+            Payload {
+                msg: env.ciphertext.as_slice(),
+                aad: &aad,
+            },
+        )
+        .map_err(|e| format!("open_memo: {e}"))
+}
+
+/// The shared input to the ephemeral/IV derivations: tip, recipient,
+/// plaintext hash, window — everything the ciphertext commits to.
+fn memo_ikm(
+    recipient: &PublicKey,
+    window: u64,
+    tip: &[u8; 32],
+    pt_hash: &[u8; 32],
+) -> Vec<u8> {
+    let mut ikm = Vec::with_capacity(32 + 33 + 32 + 8);
+    ikm.extend_from_slice(tip);
+    ikm.extend_from_slice(&recipient.serialize());
+    ikm.extend_from_slice(pt_hash);
+    ikm.extend_from_slice(&window.to_be_bytes());
+    ikm
+}
+
+/// HKDF(pool memo key, ikm) -> a valid secp256k1 secret. The counter
+/// loop is total: an out-of-range draw (probability ~2^-128) re-derives
+/// with the next counter, deterministically.
+fn derive_ephemeral(
+    pool_memo_key: &[u8; 32],
+    ikm: &[u8],
+) -> Result<SecretKey, String> {
+    let hk = Hkdf::<Sha256>::new(Some(pool_memo_key), ikm);
+    for counter in 0u8..=u8::MAX {
+        let mut info = b"gnostr-pool memo ephemeral v1".to_vec();
+        info.push(counter);
+        let mut out = [0u8; 32];
+        let _ = hk.expand(&info, &mut out);
+        if let Ok(sk) = SecretKey::from_slice(&out) {
+            return Ok(sk);
+        }
+    }
+    Err("memo ephemeral derivation failed".into())
+}
+
+/// The IV half of the deterministic derivation — same ikm, distinct
+/// domain, so key material and nonce never share an HKDF output.
+fn derive_memo_iv(pool_memo_key: &[u8; 32], ikm: &[u8]) -> [u8; 12] {
+    let hk = Hkdf::<Sha256>::new(Some(pool_memo_key), ikm);
+    let mut out = [0u8; 12];
+    let _ = hk.expand(b"gnostr-pool memo iv v1", &mut out);
+    out
+}
+
+/// HKDF over the memo ECDH shared point, salted with window,
+/// recipient, and tip — domain-separated from the audit envelopes.
+fn derive_memo_key(
+    shared: &[u8; 32],
+    recipient: &PublicKey,
+    window: u64,
+    tip: &[u8; 32],
+) -> [u8; 32] {
+    let mut salt = Vec::with_capacity(8 + 33 + 32);
+    salt.extend_from_slice(&window.to_be_bytes());
+    salt.extend_from_slice(&recipient.serialize());
+    salt.extend_from_slice(tip);
+    let hk = Hkdf::<Sha256>::new(Some(&salt), shared);
+    let mut out = [0u8; 32];
+    let _ = hk.expand(b"gnostr-pool coinjoin memo v1", &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +350,84 @@ mod tests {
             open(&other_sk, &other_pk, &env).is_err(),
             "a non-owner key must NOT open the envelope"
         );
+    }
+
+    const MEMO_KEY: [u8; 32] = [7u8; 32];
+    const TIP: [u8; 32] = [42u8; 32];
+
+    #[test]
+    fn deterministic_seal_reproduces_byte_identical_envelopes() {
+        let (_, pk) = keypair();
+        let a = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"memo").unwrap();
+        let b = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"memo").unwrap();
+        assert_eq!(a, b, "every coordinator must rebuild the same bytes");
+    }
+
+    #[test]
+    fn memo_roundtrip_opens_with_recipient_secret_only() {
+        let (sk, pk) = keypair();
+        let env =
+            seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"for you").unwrap();
+        let plain = open_memo(&sk, &pk, &env, &TIP).unwrap();
+        assert_eq!(plain, b"for you");
+    }
+
+    #[test]
+    fn memo_wrong_key_fails() {
+        let (_, pk) = keypair();
+        let (other_sk, other_pk) = keypair();
+        let env =
+            seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"for you").unwrap();
+        assert!(open_memo(&other_sk, &other_pk, &env, &TIP).is_err());
+    }
+
+    #[test]
+    fn memo_wrong_tip_fails() {
+        let (sk, pk) = keypair();
+        let env =
+            seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"for you").unwrap();
+        let other_tip = [43u8; 32];
+        assert!(
+            open_memo(&sk, &pk, &env, &other_tip).is_err(),
+            "a memo replayed under another parent block must fail"
+        );
+    }
+
+    #[test]
+    fn memo_wrong_window_fails() {
+        let (sk, pk) = keypair();
+        let mut env =
+            seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"for you").unwrap();
+        env.window = 10;
+        assert!(open_memo(&sk, &pk, &env, &TIP).is_err());
+    }
+
+    #[test]
+    fn memo_tampered_ciphertext_fails() {
+        let (sk, pk) = keypair();
+        let mut env =
+            seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"for you").unwrap();
+        let mid = env.ciphertext.len() / 2;
+        env.ciphertext[mid] ^= 0x01;
+        assert!(open_memo(&sk, &pk, &env, &TIP).is_err());
+    }
+
+    #[test]
+    fn distinct_plaintext_distinct_nonce_and_ciphertext() {
+        let (_, pk) = keypair();
+        let a = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"one").unwrap();
+        let b = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"two").unwrap();
+        assert_ne!(a.iv, b.iv, "no GCM nonce reuse under one derived key");
+        assert_ne!(a.ciphertext, b.ciphertext);
+    }
+
+    #[test]
+    fn distinct_recipient_distinct_ciphertext() {
+        let (_, pk1) = keypair();
+        let (_, pk2) = keypair();
+        let a = seal_deterministic(&MEMO_KEY, &pk1, 9, &TIP, b"same").unwrap();
+        let b = seal_deterministic(&MEMO_KEY, &pk2, 9, &TIP, b"same").unwrap();
+        assert_ne!(a.ephemeral_pubkey, b.ephemeral_pubkey);
+        assert_ne!(a.ciphertext, b.ciphertext);
     }
 }
