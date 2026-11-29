@@ -828,6 +828,29 @@ fn random_hex_32() -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Whether a `--flag` appears in an rbitcoin-node `--help` text.
+/// Substring is safe for our full flag names (no flag is a prefix of
+/// another we pass). Pure for testing — the private-pool preflight
+/// and the flag-contract test share it.
+fn rbitcoin_help_has_flag(help: &str, flag: &str) -> bool {
+    help.contains(flag)
+}
+
+/// A binary's `--help` text, stdout AND stderr merged — rbitcoin
+/// prints help to stderr (clap convention), so a stdout-only read
+/// sees nothing and every flag looks missing.
+fn help_text(bin: &Path) -> String {
+    let Ok(out) = std::process::Command::new(bin).arg("--help").output()
+    else {
+        return String::new();
+    };
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
 /// The chain datadir, canonicalized so pgrep patterns and rbitcoin's argv
 /// agree on one absolute spelling of the path.
 fn chain_datadir(datadir: &Path) -> PathBuf {
@@ -848,6 +871,23 @@ pub fn ensure_chain_node(
             eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
             std::process::exit(1);
         };
+        if private_pool {
+            // --mempool-local-only is a FORK patch: upstream v0.9.2
+            // refuses it as an unknown argument and the node dies at
+            // boot with one cryptic log line. Fail here instead,
+            // loudly, naming the fix. (The implementation sits in
+            // rbitcoin's stash@{0} pending the port.)
+            let help = help_text(&bin);
+            if !rbitcoin_help_has_flag(&help, "--mempool-local-only") {
+                eprintln!(
+                    "error: this rbitcoin-node build lacks \
+                     --mempool-local-only (a fork patch pending port to \
+                     v0.9.2 — see rbitcoin's stash@{{0}}); --protocol \
+                     private pools need it. Refusing to boot."
+                );
+                std::process::exit(1);
+            }
+        }
         let data = chain_datadir(datadir);
         crate::util::log_sidecar_version("sidecar rbitcoin-node", &bin, "-V");
         // RPC auth (Core-format cookie; rbitcoin accepts Basic against it)
@@ -3374,6 +3414,63 @@ mod tests {
         assert_eq!(chain_info_height(info, "headers"), Some(332898));
         assert_eq!(chain_info_height(info, "nope"), None);
         assert_eq!(chain_info_height("not json", "headers"), None);
+    }
+
+    /// The private-pool preflight matches flags out of --help text.
+    #[test]
+    fn rbitcoin_help_flag_matching() {
+        let help = "usage: rbitcoin-node [--network NET] \
+                    [--mempool-size-mb MB] [--mempool-local-only[=0|1]]";
+        assert!(rbitcoin_help_has_flag(help, "--mempool-local-only"));
+        assert!(rbitcoin_help_has_flag(help, "--network"));
+        // A missing flag is missing even when a sibling shares the stem.
+        let without = "usage: [--mempool-size-mb MB] [--mempool-expiry N]";
+        assert!(!rbitcoin_help_has_flag(without, "--mempool-local-only"));
+        assert!(rbitcoin_help_has_flag(without, "--mempool-size-mb"));
+    }
+
+    /// Flag contract with the BUILT rbitcoin-node (mirrors the sidecar
+    /// contract in sidecars.rs): every flag the launcher passes must
+    /// appear in its --help — v0.9.2's strict parser refuses unknown
+    /// arguments, so a renamed flag is a boot death, and this test is
+    /// where that gets caught instead. --mempool-local-only is
+    /// deliberately NOT in the common set: it is a fork patch pending
+    /// port (the private-pool preflight guards it at boot). Skipped
+    /// when the binary is not built (CI).
+    #[test]
+    fn rbitcoin_node_flags_match_the_built_binary() {
+        let bin =
+            crate::util::target_dir(&crate::paths::root().join("rbitcoin"))
+                .join("debug/rbitcoin-node");
+        if !bin.exists() {
+            eprintln!("skip: rbitcoin-node not built at {}", bin.display());
+            return;
+        }
+        let help = help_text(&bin);
+        assert!(
+            rbitcoin_help_has_flag(&help, "--network"),
+            "the --help probe itself works (help goes to stderr)"
+        );
+        for flag in [
+            "--network",
+            "--signet-challenge",
+            "--signet-block-time",
+            "--datadir",
+            "--rpc-listen",
+            "--rpc-cookie-file",
+            "--sv2-tp-listen",
+            "--sv2-tp-authority-sec-file",
+            "--mempool-size-mb",
+            "--ua-comment",
+            "--min-relay-tx-fee",
+            "--connect",
+        ] {
+            assert!(
+                rbitcoin_help_has_flag(&help, flag),
+                "rbitcoin-node --help no longer lists {flag} — the \
+                 launcher's argv needs updating"
+            );
+        }
     }
 
     /// A regtest --clean wipes ONLY the regtest namespace under the
