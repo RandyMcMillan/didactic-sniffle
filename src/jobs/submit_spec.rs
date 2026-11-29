@@ -24,12 +24,17 @@
 //!     theorems compose from: a refusal sweep visited only refusals, an
 //!     acceptance ends its sweep, and a sweep visits at most n indices.
 //!
-//! The model's `accepts` is per-index: within one submit call the
-//! endpoint verdicts are treated as deterministic, which is exactly the
-//! policy's "never broadcast the same tx twice on the same endpoint
-//! back-to-back" abstraction (a refusal moves on; the next sweep
-//! re-tries in the same order). Production's `rounds.max(1)` is applied
-//! at the call site and reproduced in the Rust model.
+//! The model carries two per-index verdicts: `accepts` (this endpoint
+//! takes the tx) and `transport` (the failure was transport-class, so
+//! another identical attempt is worthwhile). A sweep repeats only when
+//! it saw a transport failure — a DETERMINISTIC refusal (the node read
+//! the transaction and said no: "insufficient fee", "nonstandard",
+//! "txn-mempool-conflict") stops the policy, because identical bytes
+//! can never succeed; the next block's rebuild is the retry. The
+//! per-index verdicts are the policy's "never broadcast the same tx
+//! twice on the same endpoint back-to-back" abstraction. Production's
+//! `rounds.max(1)` is applied at the call site and reproduced in the
+//! Rust model.
 //!
 //! Model vs production: `submit_with_retry_with` is injectable, so the
 //! trace-parity tests script `send` to record the ACTUAL visit sequence
@@ -64,16 +69,23 @@ def sweepFrom (i n : Nat) (accepts : Nat → Bool) : List Nat × Bool :=
   sweepAux (n - i) i n accepts
 
 /-- The retry policy's visit trace (`jobs::submit::submit_with_retry`):
-`rounds` sweeps from index 0, each running only if the previous sweep
-saw no acceptance. (Production applies `rounds.max(1)` at the call
-site; the model takes the effective round count.) -/
-def policyTrace (rounds n : Nat) (accepts : Nat → Bool) : List Nat :=
+`rounds` sweeps from index 0. A sweep stops the policy on acceptance;
+otherwise the policy continues ONLY when the sweep saw at least one
+transport-class failure — a deterministic refusal (the node read the
+transaction and said no) never earns an identical re-send: the next
+block's rebuild is the retry, not another sweep. (Production applies
+`rounds.max(1)` at the call site; the model takes the effective round
+count.) -/
+def policyTrace (rounds n : Nat) (accepts transport : Nat → Bool) :
+    List Nat :=
   match rounds with
   | 0 => []
   | r + 1 =>
     if (sweepFrom 0 n accepts).2 then
       (sweepFrom 0 n accepts).1
-    else (sweepFrom 0 n accepts).1 ++ policyTrace r n accepts
+    else if (sweepFrom 0 n accepts).1.any transport then
+      (sweepFrom 0 n accepts).1 ++ policyTrace r n accepts transport
+    else (sweepFrom 0 n accepts).1
 
 /-- A sweep visits at most `fuel` indices. -/
 theorem sweepAux_length_le (fuel i n : Nat) (accepts : Nat → Bool) :
@@ -141,9 +153,9 @@ theorem sweepAux_accept_last (fuel i n : Nat) (accepts : Nat → Bool)
 
 /-- The privacy headline: when the first (private) endpoint accepts,
 the trace is exactly [0] — no other endpoint is ever contacted. -/
-theorem head_accept_only_head (r n : Nat) (accepts : Nat → Bool)
+theorem head_accept_only_head (r n : Nat) (accepts transport : Nat → Bool)
     (hn : 0 < n) (h : accepts 0 = true) :
-    policyTrace (r + 1) n accepts = [0] := by
+    policyTrace (r + 1) n accepts transport = [0] := by
   cases n with
   | zero => exact absurd hn (Nat.lt_irrefl 0)
   | succ m =>
@@ -151,9 +163,10 @@ theorem head_accept_only_head (r n : Nat) (accepts : Nat → Bool)
 
 /-- Stop on accept, generally: an accepting index in the trace is the
 trace's last visit — nothing is contacted after an acceptance. -/
-theorem accept_is_last (r n : Nat) (accepts : Nat → Bool) (j : Nat)
-    (hj : j ∈ policyTrace r n accepts) (ha : accepts j = true) :
-    (policyTrace r n accepts).getLast? = some j := by
+theorem accept_is_last (r n : Nat) (accepts transport : Nat → Bool)
+    (j : Nat)
+    (hj : j ∈ policyTrace r n accepts transport) (ha : accepts j = true) :
+    (policyTrace r n accepts transport).getLast? = some j := by
   induction r with
   | zero => simp [policyTrace] at hj
   | succ r ih =>
@@ -161,22 +174,32 @@ theorem accept_is_last (r n : Nat) (accepts : Nat → Bool) (j : Nat)
     · simp only [policyTrace, hacc, ite_true] at hj ⊢
       exact sweepAux_accept_last (n - 0) 0 n accepts j hj ha
     · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false] at hj ⊢
-      cases List.mem_append.mp hj with
-      | inl hvis =>
+      by_cases htrans : (sweepFrom 0 n accepts).1.any transport = true
+      · simp only [htrans, ite_true] at hj ⊢
+        cases List.mem_append.mp hj with
+        | inl hvis =>
+          have hacc' : (sweepFrom 0 n accepts).2 = false := by
+            cases hb : (sweepFrom 0 n accepts).2
+            · rfl
+            · exact absurd hb hacc
+          have href :=
+            sweepAux_refused_all (n - 0) 0 n accepts hacc' j hvis
+          exact absurd ha (by simp [href])
+        | inr hrest =>
+          have hlast := ih hrest
+          rw [List.getLast?_append, hlast]
+          rfl
+      · simp only [htrans, Bool.false_eq_true, ite_false] at hj
         have hacc' : (sweepFrom 0 n accepts).2 = false := by
           cases hb : (sweepFrom 0 n accepts).2
           · rfl
           · exact absurd hb hacc
-        have href := sweepAux_refused_all (n - 0) 0 n accepts hacc' j hvis
+        have href := sweepAux_refused_all (n - 0) 0 n accepts hacc' j hj
         exact absurd ha (by simp [href])
-      | inr hrest =>
-        have hlast := ih hrest
-        rw [List.getLast?_append, hlast]
-        rfl
 
 /-- Bounded work: the trace never exceeds rounds × endpoints visits. -/
-theorem trace_length_le (r n : Nat) (accepts : Nat → Bool) :
-    (policyTrace r n accepts).length ≤ r * n := by
+theorem trace_length_le (r n : Nat) (accepts transport : Nat → Bool) :
+    (policyTrace r n accepts transport).length ≤ r * n := by
   induction r with
   | zero => simp [policyTrace]
   | succ r ih =>
@@ -187,9 +210,15 @@ theorem trace_length_le (r n : Nat) (accepts : Nat → Bool) :
     by_cases hacc : (sweepFrom 0 n accepts).2 = true
     · simp only [policyTrace, hacc, ite_true, Nat.add_mul, Nat.one_mul]
       omega
-    · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
-        List.length_append, Nat.add_mul, Nat.one_mul]
-      omega
+    · by_cases htrans :
+          (sweepFrom 0 n accepts).1.any transport = true
+      · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
+          htrans, ite_true, List.length_append, Nat.add_mul,
+          Nat.one_mul]
+        omega
+      · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
+          htrans, List.length_append, Nat.add_mul, Nat.one_mul]
+        omega
 "#;
 }
 
@@ -200,19 +229,27 @@ pub fn model_policy_trace(
     n: usize,
     rounds: u32,
     accepts: &dyn Fn(usize) -> bool,
+    transport: &dyn Fn(usize) -> bool,
 ) -> Vec<usize> {
     let mut out = Vec::new();
     for _ in 0..rounds.max(1) {
         let mut accepted = false;
+        let mut any_transport = false;
         for i in 0..n {
             out.push(i);
             if accepts(i) {
                 accepted = true;
                 break;
             }
+            any_transport |= transport(i);
         }
         if accepted {
             return out;
+        }
+        if !any_transport {
+            // Deterministic refusals everywhere: identical bytes
+            // cannot succeed — the policy stops.
+            break;
         }
     }
     out
@@ -226,11 +263,14 @@ mod tests {
     use std::time::Duration;
 
     /// Drive the real retry policy with a scripted `send`, recording the
-    /// actual visit sequence for comparison against the model.
+    /// actual visit sequence for comparison against the model. Refusals
+    /// carry a transport-class detail when `transport(i)` (another
+    /// round is worthwhile) and a deterministic one otherwise.
     fn scripted_trace(
         n: usize,
         rounds: u32,
         accepts: impl Fn(usize) -> bool,
+        transport: impl Fn(usize) -> bool,
     ) -> (Vec<usize>, bool) {
         let eps: Vec<Endpoint> = (0..n)
             .map(|i| Endpoint::Http {
@@ -245,7 +285,11 @@ mod tests {
             Submission {
                 accepted: accepts(i),
                 txid: None,
-                detail: String::new(),
+                detail: if transport(i) {
+                    "curl to :9 failed (transport)".to_string()
+                } else {
+                    "nonstandard".to_string()
+                },
             }
         };
         let out =
@@ -257,34 +301,63 @@ mod tests {
     fn trace_parity_with_production() {
         // head_accept_only_head: the private endpoint accepts, nothing
         // else is ever contacted.
-        let (visits, accepted) = scripted_trace(3, 2, &|i| i == 0);
+        let (visits, accepted) =
+            scripted_trace(3, 2, &|i| i == 0, &|_| false);
         assert!(accepted);
-        assert_eq!(visits, model_policy_trace(3, 2, &|i| i == 0));
+        assert_eq!(
+            visits,
+            model_policy_trace(3, 2, &|i| i == 0, &|_| false)
+        );
         assert_eq!(visits, vec![0], "private accept contacts only [0]");
 
         // accept_is_last at a middle endpoint.
-        let (visits, accepted) = scripted_trace(3, 2, &|i| i == 1);
+        let (visits, accepted) =
+            scripted_trace(3, 2, &|i| i == 1, &|_| false);
         assert!(accepted);
-        assert_eq!(visits, model_policy_trace(3, 2, &|i| i == 1));
+        assert_eq!(
+            visits,
+            model_policy_trace(3, 2, &|i| i == 1, &|_| false)
+        );
         assert_eq!(visits, vec![0, 1]);
 
-        // All refuse: full sweeps, every endpoint once per round, in
-        // priority order — never the same endpoint back-to-back (n ≥ 2).
-        let (visits, accepted) = scripted_trace(3, 3, &|_| false);
+        // All refuse with TRANSPORT failures: full sweeps, every
+        // endpoint once per round, in priority order — never the same
+        // endpoint back-to-back (n ≥ 2).
+        let (visits, accepted) =
+            scripted_trace(3, 3, &|_| false, &|_| true);
         assert!(!accepted);
-        assert_eq!(visits, model_policy_trace(3, 3, &|_| false));
+        assert_eq!(
+            visits,
+            model_policy_trace(3, 3, &|_| false, &|_| true)
+        );
         assert_eq!(visits.len(), 9);
         assert!(visits.windows(2).all(|w| w[0] != w[1]));
 
-        // rounds = 0 still sweeps once (production's rounds.max(1)).
-        let (visits, accepted) = scripted_trace(2, 0, &|_| false);
+        // All refuse DETERMINISTICALLY (the block-803 class): exactly
+        // one sweep — identical bytes are never re-sent.
+        let (visits, accepted) =
+            scripted_trace(3, 3, &|_| false, &|_| false);
         assert!(!accepted);
-        assert_eq!(visits, model_policy_trace(2, 0, &|_| false));
+        assert_eq!(
+            visits,
+            model_policy_trace(3, 3, &|_| false, &|_| false)
+        );
+        assert_eq!(visits, vec![0, 1, 2], "no futile rounds");
+
+        // rounds = 0 still sweeps once (production's rounds.max(1)).
+        let (visits, accepted) =
+            scripted_trace(2, 0, &|_| false, &|_| false);
+        assert!(!accepted);
+        assert_eq!(
+            visits,
+            model_policy_trace(2, 0, &|_| false, &|_| false)
+        );
         assert_eq!(visits, vec![0, 1]);
 
         // trace_length_le across the battery.
         for rounds in [0u32, 1, 2, 5] {
-            let (visits, _) = scripted_trace(3, rounds, &|_| false);
+            let (visits, _) =
+                scripted_trace(3, rounds, &|_| false, &|_| true);
             assert!(
                 visits.len() <= rounds.max(1) as usize * 3,
                 "bounded work (rounds {rounds})"
@@ -295,9 +368,10 @@ mod tests {
     #[test]
     fn stateful_second_sweep_acceptance_keeps_the_theorem_shape() {
         // Endpoints can change their verdict between rounds (an endpoint
-        // recovers); the model's per-index abstraction does not cover
-        // that, but the theorems' SHAPE still holds: the acceptance is
-        // the last visit and nothing follows it.
+        // recovers — a TRANSPORT-class failure, exactly the class that
+        // earns another round); the model's per-index abstraction does
+        // not cover that, but the theorems' SHAPE still holds: the
+        // acceptance is the last visit and nothing follows it.
         let calls = RefCell::new(0usize);
         let eps = vec![
             Endpoint::Rpc { port: 18443 },
@@ -315,7 +389,7 @@ mod tests {
             Submission {
                 accepted: *c == 4, // refuse 3, accept the 4th call
                 txid: None,
-                detail: String::new(),
+                detail: "curl to :9 failed (transport)".to_string(),
             }
         };
         let out =
@@ -324,7 +398,8 @@ mod tests {
         assert_eq!(
             visits.into_inner(),
             vec![0, 1, 0, 1],
-            "one full sweep, then the private endpoint again, accepted              last — nothing after"
+            "one full sweep, then the private endpoint again, accepted \
+             last — nothing after"
         );
     }
 }

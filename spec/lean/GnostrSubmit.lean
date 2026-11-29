@@ -22,16 +22,23 @@ def sweepFrom (i n : Nat) (accepts : Nat → Bool) : List Nat × Bool :=
   sweepAux (n - i) i n accepts
 
 /-- The retry policy's visit trace (`jobs::submit::submit_with_retry`):
-`rounds` sweeps from index 0, each running only if the previous sweep
-saw no acceptance. (Production applies `rounds.max(1)` at the call
-site; the model takes the effective round count.) -/
-def policyTrace (rounds n : Nat) (accepts : Nat → Bool) : List Nat :=
+`rounds` sweeps from index 0. A sweep stops the policy on acceptance;
+otherwise the policy continues ONLY when the sweep saw at least one
+transport-class failure — a deterministic refusal (the node read the
+transaction and said no) never earns an identical re-send: the next
+block's rebuild is the retry, not another sweep. (Production applies
+`rounds.max(1)` at the call site; the model takes the effective round
+count.) -/
+def policyTrace (rounds n : Nat) (accepts transport : Nat → Bool) :
+    List Nat :=
   match rounds with
   | 0 => []
   | r + 1 =>
     if (sweepFrom 0 n accepts).2 then
       (sweepFrom 0 n accepts).1
-    else (sweepFrom 0 n accepts).1 ++ policyTrace r n accepts
+    else if (sweepFrom 0 n accepts).1.any transport then
+      (sweepFrom 0 n accepts).1 ++ policyTrace r n accepts transport
+    else (sweepFrom 0 n accepts).1
 
 /-- A sweep visits at most `fuel` indices. -/
 theorem sweepAux_length_le (fuel i n : Nat) (accepts : Nat → Bool) :
@@ -99,9 +106,9 @@ theorem sweepAux_accept_last (fuel i n : Nat) (accepts : Nat → Bool)
 
 /-- The privacy headline: when the first (private) endpoint accepts,
 the trace is exactly [0] — no other endpoint is ever contacted. -/
-theorem head_accept_only_head (r n : Nat) (accepts : Nat → Bool)
+theorem head_accept_only_head (r n : Nat) (accepts transport : Nat → Bool)
     (hn : 0 < n) (h : accepts 0 = true) :
-    policyTrace (r + 1) n accepts = [0] := by
+    policyTrace (r + 1) n accepts transport = [0] := by
   cases n with
   | zero => exact absurd hn (Nat.lt_irrefl 0)
   | succ m =>
@@ -109,9 +116,10 @@ theorem head_accept_only_head (r n : Nat) (accepts : Nat → Bool)
 
 /-- Stop on accept, generally: an accepting index in the trace is the
 trace's last visit — nothing is contacted after an acceptance. -/
-theorem accept_is_last (r n : Nat) (accepts : Nat → Bool) (j : Nat)
-    (hj : j ∈ policyTrace r n accepts) (ha : accepts j = true) :
-    (policyTrace r n accepts).getLast? = some j := by
+theorem accept_is_last (r n : Nat) (accepts transport : Nat → Bool)
+    (j : Nat)
+    (hj : j ∈ policyTrace r n accepts transport) (ha : accepts j = true) :
+    (policyTrace r n accepts transport).getLast? = some j := by
   induction r with
   | zero => simp [policyTrace] at hj
   | succ r ih =>
@@ -119,22 +127,32 @@ theorem accept_is_last (r n : Nat) (accepts : Nat → Bool) (j : Nat)
     · simp only [policyTrace, hacc, ite_true] at hj ⊢
       exact sweepAux_accept_last (n - 0) 0 n accepts j hj ha
     · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false] at hj ⊢
-      cases List.mem_append.mp hj with
-      | inl hvis =>
+      by_cases htrans : (sweepFrom 0 n accepts).1.any transport = true
+      · simp only [htrans, ite_true] at hj ⊢
+        cases List.mem_append.mp hj with
+        | inl hvis =>
+          have hacc' : (sweepFrom 0 n accepts).2 = false := by
+            cases hb : (sweepFrom 0 n accepts).2
+            · rfl
+            · exact absurd hb hacc
+          have href :=
+            sweepAux_refused_all (n - 0) 0 n accepts hacc' j hvis
+          exact absurd ha (by simp [href])
+        | inr hrest =>
+          have hlast := ih hrest
+          rw [List.getLast?_append, hlast]
+          rfl
+      · simp only [htrans, Bool.false_eq_true, ite_false] at hj
         have hacc' : (sweepFrom 0 n accepts).2 = false := by
           cases hb : (sweepFrom 0 n accepts).2
           · rfl
           · exact absurd hb hacc
-        have href := sweepAux_refused_all (n - 0) 0 n accepts hacc' j hvis
+        have href := sweepAux_refused_all (n - 0) 0 n accepts hacc' j hj
         exact absurd ha (by simp [href])
-      | inr hrest =>
-        have hlast := ih hrest
-        rw [List.getLast?_append, hlast]
-        rfl
 
 /-- Bounded work: the trace never exceeds rounds × endpoints visits. -/
-theorem trace_length_le (r n : Nat) (accepts : Nat → Bool) :
-    (policyTrace r n accepts).length ≤ r * n := by
+theorem trace_length_le (r n : Nat) (accepts transport : Nat → Bool) :
+    (policyTrace r n accepts transport).length ≤ r * n := by
   induction r with
   | zero => simp [policyTrace]
   | succ r ih =>
@@ -145,7 +163,13 @@ theorem trace_length_le (r n : Nat) (accepts : Nat → Bool) :
     by_cases hacc : (sweepFrom 0 n accepts).2 = true
     · simp only [policyTrace, hacc, ite_true, Nat.add_mul, Nat.one_mul]
       omega
-    · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
-        List.length_append, Nat.add_mul, Nat.one_mul]
-      omega
+    · by_cases htrans :
+          (sweepFrom 0 n accepts).1.any transport = true
+      · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
+          htrans, ite_true, List.length_append, Nat.add_mul,
+          Nat.one_mul]
+        omega
+      · simp only [policyTrace, hacc, Bool.false_eq_true, ite_false,
+          htrans, List.length_append, Nat.add_mul, Nat.one_mul]
+        omega
 

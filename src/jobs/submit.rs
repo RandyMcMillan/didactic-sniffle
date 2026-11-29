@@ -151,15 +151,35 @@ pub fn submit_with_retry_with(
         detail: String::new(),
     };
     for _ in 0..rounds.max(1) {
+        let mut transport_failure = false;
         for ep in endpoints {
             last = send(ep, raw_hex);
             if last.accepted {
                 return last;
             }
+            transport_failure |= should_retry(&last.detail);
+        }
+        if !transport_failure {
+            // Every refusal was deterministic: identical bytes cannot
+            // succeed at any endpoint — stop instead of re-sending.
+            break;
         }
         std::thread::sleep(backoff);
     }
     last
+}
+
+/// Is another identical attempt worthwhile? Only transport-class
+/// failures are: a deterministic refusal means the node READ the
+/// transaction and said no — the same bytes can never succeed, and
+/// the next block's rebuild (not a re-send) is the retry. The block
+/// 803 lesson: "insufficient fee, rejecting replacement …" was
+/// re-sent pointlessly before this classification existed.
+fn should_retry(detail: &str) -> bool {
+    let d = detail.to_ascii_lowercase();
+    const TRANSPORT: [&str; 4] =
+        ["transport", "curl", "timed out", "non-json"];
+    TRANSPORT.iter().any(|t| d.contains(t))
 }
 
 /// Drain a queue of raw transactions through the retry policy,
@@ -262,7 +282,7 @@ mod tests {
         let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
             calls.borrow_mut().push(format!("{ep:?}"));
-            Submission::refused(ep, "nope")
+            Submission::refused(ep, "curl to :18443 failed (transport)")
         };
         let out = submit_with_retry_with(
             &endpoints(),
@@ -273,6 +293,64 @@ mod tests {
         );
         assert!(!out.accepted);
         assert_eq!(calls.borrow().len(), 4, "2 endpoints x 2 rounds");
+    }
+
+    /// The block-803 regression: a deterministic refusal — the node
+    /// read the transaction and said no — must NOT burn the remaining
+    /// rounds re-sending identical bytes. The next block's rebuild is
+    /// the retry.
+    #[test]
+    fn deterministic_refusals_never_retry_identical_bytes() {
+        let calls: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
+            calls.borrow_mut().push(format!("{ep:?}"));
+            Submission::refused(
+                ep,
+                "insufficient fee, rejecting replacement 686383c4, not \
+                 enough additional fees to relay; 0.00 < 0.00000063",
+            )
+        };
+        let out = submit_with_retry_with(
+            &endpoints(),
+            "deadbeef",
+            5,
+            Duration::ZERO,
+            send,
+        );
+        assert!(!out.accepted);
+        assert_eq!(
+            calls.borrow().len(),
+            2,
+            "one pass over the endpoints, no futile rounds"
+        );
+        assert!(
+            out.detail.contains("insufficient fee"),
+            "the node's real reason survives: {}",
+            out.detail
+        );
+    }
+
+    /// A deterministic refusal at one endpoint still falls through to
+    /// the next — policy differs per endpoint (the sidecar's
+    /// standardness is not rbitcoin's).
+    #[test]
+    fn deterministic_refusal_falls_through_to_the_next_endpoint() {
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
+            match ep {
+                Endpoint::Http { .. } => {
+                    Submission::ok(ep, Some("cd".repeat(32)))
+                }
+                _ => Submission::refused(ep, "nonstandard"),
+            }
+        };
+        let out = submit_with_retry_with(
+            &endpoints(),
+            "deadbeef",
+            3,
+            Duration::ZERO,
+            send,
+        );
+        assert!(out.accepted);
     }
 
     #[test]
