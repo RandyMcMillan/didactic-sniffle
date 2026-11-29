@@ -435,13 +435,13 @@ function renderMiners() {
             (vs
                 ? "<td class='mono' title='" + vs.detail + "'>" + fmtHashrate(vs.median) + " H/s " +
                   "<span class='gaps'>" + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></td>"
-                // Consensus-critical column: an em-dash reads as broken
-                // while the first measurement window is still open. Say
-                // what is happening — pools attest one full BFT-timed
-                // window (15s + 3s lead + 2s grace) after the miner
-                // starts grinding; the number is worth the wait because
-                // it is VERIFIED, never self-reported.
-                : "<td class='mono gaps' title='pools attest after each full measurement window (15s + 3s lead + 2s grace); the first verified rate lands one window after this miner starts grinding'>verifying&hellip;</td>") +
+                // Consensus-critical column: a miner without a pool
+                // attestation is UNVERIFIED — say exactly that (designer
+                // call: no euphemisms on the trust metric). The tooltip
+                // states when a verified number can exist: pools attest
+                // after each full BFT-timed window (15s + 3s lead + 2s
+                // grace).
+                : "<td class='mono gaps' title='no pool attestation yet — pools attest after each full measurement window (15s + 3s lead + 2s grace)'>unverified</td>") +
             "<td class='mono'>" + clockBadge(m.peer) + "</td>" +
             "<td>" + ago + "s ago</td>";
         tb.appendChild(tr);
