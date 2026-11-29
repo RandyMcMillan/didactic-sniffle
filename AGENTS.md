@@ -267,6 +267,12 @@ gaps and win on conflicts.
   `git tag -l <value>` is empty before tagging (observed collision
   2026-11-27: two calls ~1s apart produced identical values).
 
+- **Commit summaries are MANDATORY.** After EVERY commit, print a
+  summary of what was committed in the reply: the commit hash, the
+  one-line topic, the files touched, and the evidence behind it (gate
+  results, live checks, spec runs). The designer must never have to
+  ask "what did you just commit?" (Owner directive 2026-11-29.)
+
 - **Continuity lives in `git notes`.** Attach dev/debug notes to
   commits whose backstory outgrows the message: probe recipes, root-
   cause trails, wire-format facts discovered by experiment, pending
