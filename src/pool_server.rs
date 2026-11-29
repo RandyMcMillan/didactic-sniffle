@@ -31,8 +31,10 @@ pub const SV2_LISTEN_PORT: u16 = 3333;
 
 /// User-facing heartbeat: the run goes quiet after the boot logs while the
 /// pool holds for the quorum and then mines. Print one line every 10s so
-/// the terminal shows what is happening: awaiting verification, or mining
-/// at some height with the verified split live. The tip hash is included
+/// the terminal shows what is happening: a SYNC line while the chain node
+/// is in IBD or trailing its header tip (both nodes' blocks/headers and
+/// the sidecar's peer count), then awaiting-verification, then mining at
+/// some height with the verified split live. The tip hash is included
 /// IN FULL so the height is provably live (a new block changes both).
 pub fn start_mining_status(ipfs_home: PathBuf) {
     std::thread::spawn(move || loop {
@@ -52,12 +54,43 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
         };
         let blocks = height_of("blocks").unwrap_or_default();
         let headers = height_of("headers").unwrap_or(blocks);
-        let height = if headers > blocks {
-            format!("{blocks} of {headers} headers")
-        } else {
-            format!("{blocks}")
-        };
+        let ibd = info
+            .as_deref()
+            .and_then(|s| {
+                serde_json::from_str::<serde_json::Value>(s).ok()
+            })
+            .and_then(|v| v["initialblockdownload"].as_bool())
+            .unwrap_or(false);
         let tip = btc(&["getbestblockhash"]).unwrap_or_default();
+        // While the chain node syncs, the heartbeat is a SYNC line:
+        // both nodes' blocks/headers and the sidecar's peer count, so
+        // the climb is visible from the coordinator terminal instead
+        // of tailing two debug.logs (the designer's ask). Core's own
+        // per-block UpdateTip lines stay in data-wallet/<chain>/
+        // debug.log; rbitcoin's chunk lines follow --logging via
+        // --log-level in rbitcoin-node.log.
+        if ibd || headers > blocks {
+            let side = chain::wbtc(None, &["getblockchaininfo"]);
+            let side_of = |key: &str| {
+                side.as_deref()
+                    .and_then(|s| {
+                        serde_json::from_str::<serde_json::Value>(s).ok()
+                    })
+                    .and_then(|v| v[key].as_u64())
+            };
+            let side_blocks = side_of("blocks").unwrap_or_default();
+            let side_headers = side_of("headers").unwrap_or(side_blocks);
+            let peers = chain::wbtc(None, &["getconnectioncount"])
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            println!(
+                "syncing: chain node {blocks} blocks / {headers} headers \
+                 (tip {tip}) ← sidecar {side_blocks} blocks / \
+                 {side_headers} headers ({peers} peers)"
+            );
+            continue;
+        }
+        let height = format!("{blocks}");
         let split = std::fs::metadata(chain::coinbase_outputs_path(&ipfs_home))
             .is_ok()
             .then(|| {

@@ -159,8 +159,16 @@ fn rbitcoin_node_argv(
     addnode: Option<String>,
     challenge: &str,
     mempool_mb: u32,
+    log_level: Option<&str>,
 ) -> Vec<String> {
     let mut argv: Vec<String> = network_argv(net, signet_block_time, challenge);
+    // The node's own sync detail (headers chunks, ibd accepted counts,
+    // per-peer lines) lands in rbitcoin-node.log; follow the
+    // coordinator's verbosity so --logging debug/trace shows it there.
+    if let Some(level) = log_level {
+        argv.push("--log-level".into());
+        argv.push(level.into());
+    }
     argv.extend([
         "--datadir".into(),
         data.to_string_lossy().into_owned(),
@@ -917,6 +925,13 @@ pub fn ensure_chain_node(
         let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
             .expect("create rbitcoin-node.log");
         let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok();
+        // Follow the coordinator's verbosity (a parameter, not a
+        // global read, inside the argv builder).
+        let node_log = match log::max_level() {
+            log::LevelFilter::Trace => Some("trace"),
+            log::LevelFilter::Debug => Some("debug"),
+            _ => None,
+        };
         let argv = rbitcoin_node_argv(
             net,
             &data,
@@ -925,6 +940,7 @@ pub fn ensure_chain_node(
             addnode,
             challenge,
             mempool_mb,
+            node_log,
         );
         let child = Command::new(&bin)
             .args(&argv)
@@ -3166,6 +3182,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
+            None,
         );
         assert!(
             global.iter().any(|a| a
@@ -3185,6 +3202,7 @@ mod tests {
                 None,
                 ch,
                 1024,
+                None,
             );
             assert!(
                 !rb.iter()
@@ -3210,6 +3228,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
         );
         let pos = rb
             .windows(2)
@@ -3730,6 +3749,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
         );
         assert!(
             rb.iter().any(|a| a == "--ua-comment=gnostr-pool"),
