@@ -280,13 +280,26 @@ impl log::Log for StderrLogger {
     fn log(&self, rec: &log::Record) {
         // Stamp every line with the short build hash so a debug capture is
         // self-describing: any log line identifies the commit that built it.
-        eprintln!(
-            "{:5} {} {}: {}",
-            rec.level(),
-            env!("BUILD_GIT_HASH"),
-            rec.target(),
-            rec.args()
-        );
+        // Once the coordinator knows its network, the mesh scope rides
+        // along (designer ask): regtest / testnet5 / signet /
+        // signet-<fp8> — a captured line names its network too.
+        match crate::paths::network_label() {
+            Some(net) => eprintln!(
+                "{:5} {} [{}] {}: {}",
+                rec.level(),
+                env!("BUILD_GIT_HASH"),
+                net,
+                rec.target(),
+                rec.args()
+            ),
+            None => eprintln!(
+                "{:5} {} {}: {}",
+                rec.level(),
+                env!("BUILD_GIT_HASH"),
+                rec.target(),
+                rec.args()
+            ),
+        }
     }
     fn flush(&self) {}
 }

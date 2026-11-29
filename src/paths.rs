@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 static DATADIR: OnceLock<PathBuf> = OnceLock::new();
+static NETWORK_LABEL: OnceLock<String> = OnceLock::new();
 static DEBUG_QUORUM: AtomicBool = AtomicBool::new(false);
 
 /// Crate root (CARGO_MANIFEST_DIR): every demo path resolves relative to the
@@ -26,6 +27,19 @@ pub fn root() -> &'static Path {
 }
 
 /// Set once from `--datadir` in main (default ./data).
+/// The network label stamped on every log line (designer ask): the
+/// MESH SCOPE — "regtest", "testnet5", "signet" (global), or
+/// "signet-<fp8>" (custom signet, fingerprint of its challenge) — so
+/// any captured line names the network it came from. Set once at boot.
+pub fn set_network_label(label: String) {
+    let _ = NETWORK_LABEL.set(label);
+}
+
+/// The boot-time network label, or None before it is set.
+pub fn network_label() -> Option<&'static str> {
+    NETWORK_LABEL.get().map(String::as_str)
+}
+
 pub fn set_datadir(d: PathBuf) {
     let _ = DATADIR.set(d);
 }

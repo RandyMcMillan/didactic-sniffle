@@ -602,6 +602,9 @@ pub fn run() {
     // (docs/SIGNET_MODES.md): global and custom signet demos never share
     // a mesh.
     let mesh_scope = net.mesh_scope(&args.signetchallenge);
+    // Every log line names its network from here on (the mesh scope IS
+    // the label: signet-<fp8> for a custom signet).
+    paths::set_network_label(mesh_scope.clone());
     let topics = crate::topics::MeshTopics::derive(
         args.protocol.as_deref(),
         &mesh_scope,
