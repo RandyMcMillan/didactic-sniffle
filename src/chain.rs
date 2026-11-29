@@ -923,10 +923,11 @@ pub fn ensure_chain_node(
             {
                 eprintln!(
                     "error: this rbitcoin-node build does not know \
-                     --network testnet5 (the BIP95 support is a fork \
-                     patch pending port to v0.9.2 — see rbitcoin's \
-                     stash@{{0}}); --chain testnet5 needs it. Refusing \
-                     to boot."
+                     --network testnet5. BIP-95 support landed upstream \
+                     on rbitcoin master (the 0.10.0 line, full params + \
+                     BIP-54) — bump the rbitcoin submodule past v0.9.2, \
+                     or port the fork patch (stash@{{0}}). Refusing to \
+                     boot."
                 );
                 std::process::exit(1);
             }
