@@ -250,6 +250,51 @@ pub fn opreturn_hexes(e: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// The pushed payload of a canonical OP_RETURN script (`6a <push>`),
+/// covering the direct-push (≤75 bytes) and PUSHDATA1 forms Core's
+/// createrawtransaction emits. Anything else is not ours.
+fn opreturn_payload(script_hex: &str) -> Option<Vec<u8>> {
+    let script = unhex(script_hex)?;
+    if script.first() != Some(&0x6a) {
+        return None;
+    }
+    match script.get(1)? {
+        &n @ 0x01..=0x4b => {
+            let n = n as usize;
+            (script.len() == 2 + n).then(|| script[2..].to_vec())
+        }
+        0x4c => {
+            let n = *script.get(2)? as usize;
+            (script.len() == 3 + n).then(|| script[3..].to_vec())
+        }
+        _ => None,
+    }
+}
+
+/// The sealed-memo count of one verbose entry: the coinjoin anchor's
+/// OP_RETURN parses as a jobs::memo section; anything else (the audit
+/// anchor, a bare tip, foreign OP_RETURNs) yields None. The dashboard
+/// shows the count — never the content, which is sealed to the
+/// parties (jobs::sealed).
+fn sealed_memo_count(e: &serde_json::Value) -> Option<u64> {
+    opreturn_hexes(e).iter().find_map(|h| {
+        let payload = opreturn_payload(h)?;
+        let section = crate::jobs::memo::parse_section(&payload).ok()?;
+        (!section.entries.is_empty())
+            .then_some(section.entries.len() as u64)
+    })
+}
+
 /// Publish getmempoolinfo + the 40 newest txs on the mempool topic every 2s
 /// for the dashboard's mempool tab. `btc` is the caller's chain-RPC getter
 /// (moved here with the sidecars; the chain module lands in move 5e).
@@ -304,6 +349,7 @@ pub fn start_mempool_feed(
                             "vin": decoded["vin"].as_array().map(|a| a.len()).unwrap_or(0),
                             "vout": decoded["vout"].as_array().map(|a| a.len()).unwrap_or(0),
                             "ops": opreturn_hexes(&decoded),
+                            "memos": sealed_memo_count(&decoded),
                             "out": decoded["vout"].as_array().map(|a| {
                                 a.iter().take(12).map(|v| serde_json::json!({
                                     "value": v["value"].as_f64().unwrap_or(0.0),
@@ -774,6 +820,78 @@ mod tests {
         let ops = opreturn_hexes(&e);
         assert_eq!(ops, vec!["6a026869".to_string()]);
         assert!(opreturn_hexes(&entry(1, &[1.0], None)).is_empty());
+    }
+
+    /// The feed's sealed-memo count: a coinjoin anchor carrying a
+    /// jobs::memo section reports its sealed entries; the audit
+    /// anchor, a plaintext-only section, a bare tip, and no OP_RETURN
+    /// at all report none.
+    #[test]
+    fn sealed_memo_count_reads_only_real_memo_sections() {
+        use secp256k1::{PublicKey, Secp256k1, SecretKey};
+        let secp = Secp256k1::new();
+        let sk = SecretKey::new(&mut secp256k1::rand::rngs::OsRng);
+        let pk = PublicKey::from_secret_key(&secp, &sk);
+        let tip = [7u8; 32];
+        let script_of = |payload: &[u8]| -> String {
+            let hex: String =
+                payload.iter().map(|b| format!("{b:02x}")).collect();
+            if payload.len() > 75 {
+                format!("6a4c{:02x}{}", payload.len(), hex)
+            } else {
+                format!("6a{:02x}{}", payload.len(), hex)
+            }
+        };
+        let section = crate::jobs::memo::build_section(
+            &crate::jobs::memo::demo_pool_memo_key(),
+            &tip,
+            9,
+            None,
+            &[(pk, b"hello party".to_vec())],
+        )
+        .unwrap();
+        let script = script_of(&section);
+        assert!(script.starts_with("6a4c"), "past 75 bytes: PUSHDATA1");
+        assert_eq!(
+            sealed_memo_count(&entry(2, &[0.001, 0.001, 0.0], Some(&script))),
+            Some(1)
+        );
+        let pt_only =
+            crate::jobs::memo::build_section(
+                &crate::jobs::memo::demo_pool_memo_key(),
+                &tip,
+                9,
+                Some(b"hi"),
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            sealed_memo_count(&entry(
+                2,
+                &[0.001, 0.001, 0.0],
+                Some(&script_of(&pt_only))
+            )),
+            None,
+            "a plaintext-only section has no sealed entries"
+        );
+        let anchor_hex = format!(
+            "6a08{}20{}20{}",
+            "00".repeat(8),
+            "ab".repeat(32),
+            "cd".repeat(32)
+        );
+        assert_eq!(
+            sealed_memo_count(&entry(1, &[50.0], Some(&anchor_hex))),
+            None,
+            "the audit anchor is not a memo section"
+        );
+        let tip_hex = format!("6a20{}", "ab".repeat(32));
+        assert_eq!(
+            sealed_memo_count(&entry(2, &[0.001, 0.001, 0.0], Some(&tip_hex))),
+            None,
+            "a bare tip is not a memo section"
+        );
+        assert_eq!(sealed_memo_count(&entry(1, &[1.0], None)), None);
     }
 
     /// Every `--flag` the launchers pass must appear in the sidecar

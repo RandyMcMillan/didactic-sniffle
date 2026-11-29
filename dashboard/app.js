@@ -2138,7 +2138,14 @@ function txDetailHtml(t) {
         (t.vsize ?? "—") + " vB &middot; fee " +
         (t.fee === 0 ? "0 BTC (pool-mined — zero-fee privilege)" : fmtBtc(t.fee)) +
         " &middot; " + (t.vin ?? "—") + " inputs &rarr; " + (t.vout ?? "—") +
-        " outputs</div>" +
+        " outputs" +
+        (t.memos != null
+            ? " &middot; " + t.memos + " sealed memo" +
+              (t.memos === 1 ? "" : "s") +
+              " <span class='dim'>(jobs::memo — count only; content" +
+              " sealed to the parties)</span>"
+            : "") +
+        "</div>" +
         (ops ? "<div class='tx-detail-ops'>" + ops + "</div>" : "") +
         "<ul class='tx-detail-outs mono'>" + outs + more + "</ul>";
 }
