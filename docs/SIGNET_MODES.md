@@ -36,6 +36,17 @@ becomes mode-aware:
   exactly today's behavior and rationale.
 - Global: no `-connect=`; Core's built-in signet DNS seeds peer
   publicly; `-addnode=127.0.0.1:<rbitcoin-p2p>` keeps the local link.
+- Chain node ← sidecar, the fast path (added 2026-11-29): rbitcoin
+  only syncs from OUTBOUND peers, and the sidecar's `-addnode` dials
+  IN — so rbitcoin's IBD crawled public seeds at ~970 blocks/hour
+  while a fully-synced Core sat peered beside it. The Global
+  rbitcoin argv now carries `--connect=127.0.0.1:<sidecar-p2p>`:
+  measured on a scratch pair, 500 blocks in ~5s (~100 blk/s,
+  validation-bound) — the full signet lands in under an hour. The
+  RPC bridge and header walk below predate this and stay as the
+  fallback/observability path until the retirement call is made on
+  live evidence; on Custom nothing changes (rbitcoin is the source
+  there, so no reverse connect).
   rbitcoin-node syncs from the sidecar over the RPC block bridge
   running in its Global direction (`BridgeWay::ToChainNode`:
   `start_signet_block_bridge` polls the sidecar for new tips and

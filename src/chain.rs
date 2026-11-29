@@ -194,6 +194,19 @@ fn rbitcoin_node_argv(
             argv.push(format!("--connect={peer}"));
         }
     }
+    if net.is_global_signet(challenge) {
+        // Pull the public chain from the LOCAL sidecar: rbitcoin only
+        // syncs from OUTBOUND peers, and the sidecar's -addnode dials
+        // IN — so without this its IBD crawled public seeds at ~970
+        // blocks/hour while a fully-synced Core sat peered next to it.
+        // Measured on a scratch pair: --connect to the local Core
+        // synced 500 blocks in ~5s (~100 blk/s, validation-bound) —
+        // the full signet lands in under an hour instead of days.
+        // Global only: on a custom signet rbitcoin is the SOURCE and
+        // the sidecar peers to it, so a reverse connect would be
+        // circular.
+        argv.push(format!("--connect=127.0.0.1:{WALLET_P2P_PORT}"));
+    }
     if private_pool {
         // Private protocol pool: the mempool admits ONLY transactions
         // the tx bridge feeds in (the protocol channel); p2p tx relay
@@ -3131,6 +3144,52 @@ mod tests {
             assert_eq!(
                 network_argv(net, 30, SIGNET_CHALLENGE_OP_TRUE),
                 vec!["--network", net.as_str()]
+            );
+        }
+    }
+
+    /// The Global chain node pulls the public chain from the LOCAL
+    /// sidecar: rbitcoin only syncs from OUTBOUND peers and the
+    /// sidecar's -addnode dials IN, so the Global argv carries
+    /// --connect to the sidecar's p2p port (measured on a scratch
+    /// pair: 500 blocks in ~5s, vs ~970 blocks/hour crawling public
+    /// seeds). Custom signet and the other chains must NOT carry it —
+    /// there rbitcoin is the block SOURCE and a reverse connect would
+    /// be circular.
+    #[test]
+    fn global_rbitcoin_connects_out_to_the_sidecar() {
+        let global = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-global"),
+            0,
+            false,
+            None,
+            SIGNET_CHALLENGE_DEFAULT,
+            1024,
+        );
+        assert!(
+            global.iter().any(|a| a
+                == &format!("--connect=127.0.0.1:{WALLET_P2P_PORT}")),
+            "global rbitcoin argv must dial the sidecar: {global:?}"
+        );
+        for (net, ch) in [
+            (ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE),
+            (ChainNet::Regtest, SIGNET_CHALLENGE_DEFAULT),
+            (ChainNet::Testnet5, SIGNET_CHALLENGE_DEFAULT),
+        ] {
+            let rb = rbitcoin_node_argv(
+                net,
+                Path::new("/tmp/pool-test-other"),
+                0,
+                false,
+                None,
+                ch,
+                1024,
+            );
+            assert!(
+                !rb.iter()
+                    .any(|a| a == &format!("--connect=127.0.0.1:{WALLET_P2P_PORT}")),
+                "{net:?} must not dial the sidecar"
             );
         }
     }
