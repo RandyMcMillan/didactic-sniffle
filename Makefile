@@ -85,6 +85,12 @@ gui: core-checkout
 install-gui: gui
 	@mkdir -p $(CURDIR)/bin
 	ditto $(CORE_GUI_BUILD)/bin/bitcoin-qt $(CURDIR)/bin/bitcoin-qt
+	# The build tree's bitcoin-qt is ad-hoc linker-signed; the copied
+	# binary's stale cdhash gets it SIGKILLed at exec ("Taskgated
+	# Invalid Signature" — the --gui-not-starting bug of 2026-11-29).
+	# Re-sign ad-hoc after the copy so the installed binary always
+	# launches.
+	codesign --force --sign - $(CURDIR)/bin/bitcoin-qt
 	@echo "installed: $(CURDIR)/bin/bitcoin-qt"
 
 rbitcoin:
