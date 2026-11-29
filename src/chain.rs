@@ -3036,6 +3036,7 @@ fn aggregate_rates(
     accounts: &std::collections::HashMap<String, String>,
     now: f64,
     stale_after: f64,
+    run_start: f64,
 ) -> Vec<(String, String, f64)> {
     // Verified rates per miner, one entry per pool's attestation.
     let mut by_miner: std::collections::HashMap<String, Vec<f64>> =
@@ -3054,6 +3055,16 @@ fn aggregate_rates(
                 continue;
             };
             if now - ts > stale_after {
+                continue;
+            }
+            // Verification must be THIS run's (designer: percentages on
+            // the terminal mean verified hashrate — a restarted run
+            // showing instant splits from the PREVIOUS run's .scores
+            // files, up to stale_after old, put miners in the quorum
+            // with no current-run verification). The .scores files
+            // persist in .gnostr across restarts; only attestations
+            // stamped after this run started count.
+            if ts < run_start {
                 continue;
             }
             by_miner.entry(miner.clone()).or_default().push(hr);
@@ -3097,6 +3108,12 @@ pub fn start_reward_split(
     std::thread::spawn(move || {
         let mut last_summary = String::new();
         let mut first_score_at: Option<f64> = None;
+        // The run's birth: only attestations at or after this instant
+        // may put a miner in the split (see aggregate_rates).
+        let run_start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64();
         loop {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3121,7 +3138,13 @@ pub fn start_reward_split(
                     .unwrap_or_default();
 
             let rates =
-                aggregate_rates(&pool_scores, &accounts, now, stale_after);
+                aggregate_rates(
+                    &pool_scores,
+                    &accounts,
+                    now,
+                    stale_after,
+                    run_start,
+                );
             // Miners with at least one fresh, payable score — the quorum-hold
             // view: every miner with a reward account must be in this set.
             let scored: std::collections::HashSet<String> =
@@ -3148,7 +3171,13 @@ pub fn start_reward_split(
             }
 
             let rates =
-                aggregate_rates(&pool_scores, &accounts, now, stale_after);
+                aggregate_rates(
+                    &pool_scores,
+                    &accounts,
+                    now,
+                    stale_after,
+                    run_start,
+                );
             let total: f64 = rates.iter().map(|(_, _, r)| r).sum();
 
             let path = coinbase_outputs_path(&ipfs_home);
@@ -4276,7 +4305,7 @@ mod tests {
             ("miner-2@b", "addr2"),
             ("miner-3@c", "addr3"),
         ]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
         assert_eq!(rates.len(), 3);
         // sorted by miner name
         assert_eq!(rates[0].0, "miner-1@a");
@@ -4284,6 +4313,37 @@ mod tests {
         assert!((rates[1].2 - 202.0).abs() < f64::EPSILON); // median of [200,202,208]
         assert!((rates[2].2 - 330.0).abs() < f64::EPSILON); // median of [300,360] = 330
         assert_eq!(rates[0].1, "addr1");
+    }
+
+    /// The restart hole (designer: terminal percentages mean VERIFIED
+    /// hashrate): .scores files persist across runs, so a restarted
+    /// run used to show instant splits from the PREVIOUS run's
+    /// attestations — up to stale_after old — putting miners in the
+    /// quorum with no verification in the current run. Scores stamped
+    /// before the run started must not count, however fresh they are.
+    #[test]
+    fn aggregate_scores_from_a_previous_run_never_enter_the_split() {
+        let run_start = NOW - 10.0; // this run booted 10s ago
+        let pool_scores = vec![
+            (
+                "pool-1".into(),
+                scores(&[
+                    // Previous run's attestation: 30s old — fresh by
+                    // stale_after (180s), but from BEFORE this run.
+                    ("miner-old@a", 500.0, NOW - 30.0),
+                    // This run's attestation: counts.
+                    ("miner-new@b", 100.0, NOW - 1.0),
+                ]),
+            ),
+        ];
+        let accts = accounts(&[("miner-old@a", "addrA"), ("miner-new@b", "addrB")]);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, run_start);
+        assert_eq!(rates.len(), 1, "only the current run's attestation");
+        assert_eq!(rates[0].0, "miner-new@b");
+        // Without the floor the old score would have entered — pin the
+        // contrast so a regression to 4-arg semantics is loud.
+        let unfloored = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
+        assert_eq!(unfloored.len(), 2);
     }
 
     #[test]
@@ -4301,7 +4361,7 @@ mod tests {
             ("miner-2@b", "addr2"),
             ("miner-3@c", "addr3"),
         ]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
         assert_eq!(rates.len(), 2);
         assert!(rates.iter().all(|(m, _, _)| m != "miner-3@c"));
     }
@@ -4315,7 +4375,7 @@ mod tests {
             scores(&[("miner-1@a", 100.0, NOW), ("miner-2@b", 200.0, NOW)]),
         )];
         let accts = accounts(&[("miner-1@a", "addr1")]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
         assert_eq!(rates.len(), 1);
         assert_eq!(rates[0].0, "miner-1@a");
     }
@@ -4334,7 +4394,7 @@ mod tests {
             ),
         ];
         let accts = accounts(&[("miner-1@a", "addr1")]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
         assert_eq!(rates.len(), 1);
         assert!((rates[0].2 - 100.0).abs() < f64::EPSILON);
     }
@@ -4352,7 +4412,7 @@ mod tests {
             ),
         ];
         let accts = accounts(&[("miner-1@a", "addr1"), ("miner-2@b", "addr2")]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0);
+        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, 0.0);
         assert!(rates.is_empty());
     }
 
