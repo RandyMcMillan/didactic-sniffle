@@ -2230,6 +2230,34 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 /// bounds the whole transaction's fee by n × cap.
 const LEG_EXCESS_CAP_SATS: u64 = 50_000;
 
+/// The join's minimum leg margin from the network's own fee estimate
+/// (designer): estimatesmartfee on the sidecar (Core's estimator;
+/// rbitcoin implements the same RPC), priced over a ~1 kvB join,
+/// floored at 1_000 sats and clamped at half the leg-excess cap so
+/// the pick window never inverts. A private 1s-block chain has no
+/// fee market — Core answers "Insufficient data or no feerate
+/// found" — so the fallback is the flat 5_000-sat margin the
+/// economy always used.
+fn suggested_min_fee_sats() -> u64 {
+    const FALLBACK: u64 = 5_000;
+    wbtc(None, &["estimatesmartfee", "6"])
+        .or_else(|| qbtc(None, &["estimatesmartfee", "6"]))
+        .and_then(|t| parse_fee_estimate(&t))
+        .unwrap_or(FALLBACK)
+}
+
+/// feerate (BTC/kvB) → sats for a ~1 kvB join. None on "insufficient
+/// data", a missing or zero rate, or malformed JSON. Pure, tested.
+fn parse_fee_estimate(text: &str) -> Option<u64> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let rate = v["feerate"].as_f64()?;
+    if rate <= 0.0 {
+        return None;
+    }
+    let sats = (rate * 1e8).round() as u64;
+    Some(sats.clamp(1_000, LEG_EXCESS_CAP_SATS / 2))
+}
+
 /// The smallest coin in [min_sats, max_sats] — the join leg pick.
 /// Pure and tested; the RPC half is party_utxo.
 fn pick_utxo(
@@ -2469,6 +2497,7 @@ fn build_join(
         })
         .collect();
     let amount = join_amount_sats(height);
+    let min_fee = suggested_min_fee_sats();
     let mut parties: Vec<(String, (String, u32, u64), bool)> = Vec::new();
     let mut total_in = 0u64;
     for (name, weight, sidecar) in candidates {
@@ -2477,7 +2506,7 @@ fn build_join(
         }
         match party_utxo(
             name,
-            amount + 5_000,
+            amount + min_fee,
             amount + LEG_EXCESS_CAP_SATS,
             *sidecar,
         ) {
@@ -3923,6 +3952,36 @@ mod tests {
             pick_utxo(&edge, 105_000, 150_000),
             Some(("edge".to_string(), 0, 150_000))
         );
+    }
+
+    /// The fee estimate drives the join's minimum margin when the
+    /// network has one; "insufficient data" (a private chain with no
+    /// fee market), a zero rate, and garbage all fall back.
+    #[test]
+    fn parse_fee_estimate_reads_core_and_rbitcoin_shapes() {
+        assert_eq!(
+            parse_fee_estimate(r#"{"feerate":0.00001000,"blocks":6}"#),
+            Some(1_000),
+            "1 sat/vB over ~1 kvB = 1000 sats"
+        );
+        assert_eq!(
+            parse_fee_estimate(r#"{"feerate":0.00020000,"blocks":3}"#),
+            Some(20_000)
+        );
+        // Clamped at half the leg-excess cap so the pick window
+        // never inverts.
+        assert_eq!(
+            parse_fee_estimate(r#"{"feerate":0.01000000,"blocks":2}"#),
+            Some(LEG_EXCESS_CAP_SATS / 2)
+        );
+        assert_eq!(
+            parse_fee_estimate(
+                r#"{"errors":["Insufficient data or no feerate found"],"blocks":6}"#
+            ),
+            None
+        );
+        assert_eq!(parse_fee_estimate("not json"), None);
+        assert_eq!(parse_fee_estimate(r#"{"feerate":0.0}"#), None);
     }
 
     /// The signet bridge carries exactly the blocks the sidecar is
