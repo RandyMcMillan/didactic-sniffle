@@ -62,16 +62,19 @@ pub fn submit_once(endpoint: &Endpoint, raw_hex: &str) -> Submission {
     match endpoint {
         Endpoint::Rpc { port } => {
             // Core-shaped JSON-RPC, same path the FFI sidecars use.
-            match crate::chain::rpc(
+            // rpc_verbose keeps the node's refusal reason — a rejected
+            // join must be diagnosable from the log.
+            match crate::chain::rpc_verbose(
                 *port,
                 None,
                 &["sendrawtransaction", raw_hex.trim()],
+                5,
             ) {
-                Some(out) => {
+                Ok(out) => {
                     let txid = out.trim().trim_matches('"').to_string();
                     Submission::ok(endpoint, Some(txid))
                 }
-                None => Submission::refused(endpoint, "RPC error or rejected"),
+                Err(e) => Submission::refused(endpoint, &e),
             }
         }
         Endpoint::Http { url, auth } => {

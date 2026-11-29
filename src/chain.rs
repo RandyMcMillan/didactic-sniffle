@@ -602,6 +602,68 @@ pub fn rpc_t(
     }
 }
 
+/// [`rpc_t`] that keeps the node's error message: Err carries the
+/// JSON-RPC error text (Core's refusal reason — "txn-mempool-
+/// conflict", "nonstandard", …) or the transport failure. The `-f`
+/// curl flag is dropped on purpose: Core answers RPC errors with
+/// HTTP 500 plus a JSON body, and `-f` throws the body away — that
+/// is how a rejected submission used to become the opaque "RPC
+/// error or rejected".
+pub fn rpc_verbose(
+    port: u16,
+    wallet: Option<&str>,
+    args: &[&str],
+    max_secs: u32,
+) -> Result<String, String> {
+    let params: Vec<serde_json::Value> = args[1..]
+        .iter()
+        .map(|a| {
+            serde_json::from_str(a)
+                .unwrap_or_else(|_| serde_json::Value::String(a.to_string()))
+        })
+        .collect();
+    let body = serde_json::json!({
+        "jsonrpc": "1.0",
+        "id": "gnostr-pool",
+        "method": args[0],
+        "params": params,
+    });
+    let userpass = format!("{RPC_USER}:{RPC_PASSWORD}");
+    let path = match wallet {
+        Some(w) => format!("/wallet/{w}"),
+        None => "/".to_string(),
+    };
+    let url = format!("http://127.0.0.1:{port}{path}");
+    let out = util::run(
+        "curl",
+        &[
+            "-s",
+            "-m",
+            &max_secs.to_string(),
+            "-u",
+            &userpass,
+            "--data-binary",
+            &body.to_string(),
+            "-H",
+            "content-type: application/json",
+            &url,
+        ],
+    )
+    .ok_or_else(|| format!("curl to :{port} failed (transport)"))?;
+    let v: serde_json::Value = serde_json::from_str(&out)
+        .map_err(|e| format!("non-JSON from :{port}: {e}"))?;
+    if !v["error"].is_null() {
+        return Err(v["error"]["message"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| v["error"].to_string()));
+    }
+    match &v["result"] {
+        serde_json::Value::String(s) => Ok(s.clone()),
+        other => Ok(other.to_string()),
+    }
+}
+
 /// Map a JSON-RPC batch response body onto per-call results in REQUEST
 /// order, matched by id (the spec does not promise response order). A
 /// call that answered an error maps to None; a malformed body maps the
