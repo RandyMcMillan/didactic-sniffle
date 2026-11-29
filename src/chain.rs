@@ -901,19 +901,32 @@ pub fn ensure_chain_node(
             eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
             std::process::exit(1);
         };
-        if private_pool {
-            // --mempool-local-only is a FORK patch: upstream v0.9.2
-            // refuses it as an unknown argument and the node dies at
-            // boot with one cryptic log line. Fail here instead,
-            // loudly, naming the fix. (The implementation sits in
-            // rbitcoin's stash@{0} pending the port.)
+        if private_pool || net == ChainNet::Testnet5 {
+            // Both guards cover FORK patches that upstream v0.9.2
+            // lacks (their implementations sit in rbitcoin's
+            // stash@{0}): its strict parser/config refuses them and
+            // the node dies at boot with one cryptic line. Fail here
+            // instead, loudly, naming the fix.
             let help = help_text(&bin);
-            if !rbitcoin_help_has_flag(&help, "--mempool-local-only") {
+            if private_pool && !rbitcoin_help_has_flag(&help, "--mempool-local-only")
+            {
                 eprintln!(
                     "error: this rbitcoin-node build lacks \
                      --mempool-local-only (a fork patch pending port to \
                      v0.9.2 — see rbitcoin's stash@{{0}}); --protocol \
                      private pools need it. Refusing to boot."
+                );
+                std::process::exit(1);
+            }
+            if net == ChainNet::Testnet5
+                && !rbitcoin_help_has_flag(&help, "testnet5")
+            {
+                eprintln!(
+                    "error: this rbitcoin-node build does not know \
+                     --network testnet5 (the BIP95 support is a fork \
+                     patch pending port to v0.9.2 — see rbitcoin's \
+                     stash@{{0}}); --chain testnet5 needs it. Refusing \
+                     to boot."
                 );
                 std::process::exit(1);
             }
@@ -3571,6 +3584,55 @@ mod tests {
                 rbitcoin_help_has_flag(&help, flag),
                 "rbitcoin-node --help no longer lists {flag} — the \
                  launcher's argv needs updating"
+            );
+        }
+        // The --network VALUES we pass are part of the surface too.
+        // testnet5 is deliberately absent from this list: it is a
+        // fork patch pending port (the boot preflight guards it).
+        for value in ["regtest", "signet"] {
+            assert!(
+                rbitcoin_help_has_flag(&help, value),
+                "rbitcoin-node --help no longer lists --network \
+                 {value}"
+            );
+        }
+    }
+
+    /// RPC method contract with the rbitcoin source: every method the
+    /// coordinator sends to the chain node must appear in rbitcoin's
+    /// dispatch (methods/mod.rs). A rename upstream is a SILENT
+    /// feature death here — rpc() maps method-not-found to None and
+    /// callers just see "node not answering" — so the strings are
+    /// locked to the source. Skipped when the submodule is absent
+    /// (CI checks out without submodules).
+    #[test]
+    fn rbitcoin_rpc_methods_match_the_dispatch() {
+        let path = crate::paths::root()
+            .join("rbitcoin/crates/rbitcoin-rpc/src/methods/mod.rs");
+        let Ok(src) = std::fs::read_to_string(&path) else {
+            eprintln!("skip: {} not present", path.display());
+            return;
+        };
+        for m in [
+            "generatetoaddress",
+            "getbestblockhash",
+            "getblock",
+            "getblockchaininfo",
+            "getblockcount",
+            "getblockhash",
+            "getblocktemplate",
+            "getmempoolinfo",
+            "getnetworkhashps",
+            "getrawmempool",
+            "sendrawtransaction",
+            "stop",
+            "submitblock",
+            "submitheader",
+        ] {
+            assert!(
+                src.contains(&format!("\"{m}\"")),
+                "rbitcoin's dispatch no longer names {m} — the \
+                 coordinator calls it"
             );
         }
     }
