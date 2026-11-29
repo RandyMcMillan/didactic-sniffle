@@ -1472,7 +1472,7 @@ fn header_walk_pass() -> Option<u64> {
             None
         })?;
         if let Some(i) = results.iter().position(|r| r.is_none()) {
-            eprintln!(
+            log::warn!(
                 "signet bridge: chain node rejected header {} — the walk \
                  resumes from what stuck next pass",
                 h + i as u64
@@ -1484,13 +1484,13 @@ fn header_walk_pass() -> Option<u64> {
         // 15-25s (rbitcoin's per-header MTP check dominates), so a
         // 300k+ walk runs ~an hour — the operator must SEE it climb
         // (a silent hour read as "the walk is dead" once already).
-        println!(
+        log::info!(
             "signet bridge: header walk carried ..={end} ({}/{last})",
             end
         );
         h = end + 1;
     }
-    println!(
+    log::info!(
         "signet bridge: carried headers {first}..={last} to the chain \
          node (header walk)"
     );
@@ -1538,11 +1538,11 @@ fn start_signet_block_bridge(way: BridgeWay) {
     // lines in the log" was indistinguishable from "the bridge never
     // started" — a whole debugging session turned on that ambiguity.
     match way {
-        BridgeWay::ToSidecar => println!(
+        BridgeWay::ToSidecar => log::info!(
             "signet bridge: up (custom — pool-minted blocks down to \
              the sidecar)"
         ),
-        BridgeWay::ToChainNode => println!(
+        BridgeWay::ToChainNode => log::info!(
             "signet bridge: up (global — public headers+blocks up to \
              the chain node)"
         ),
@@ -1610,7 +1610,7 @@ fn start_signet_block_bridge(way: BridgeWay) {
                     if way == BridgeWay::ToChainNode && h % 10000 == 0 {
                         // The global catch-up walks ~10^5 blocks; say
                         // so while it grinds.
-                        println!(
+                        log::info!(
                             "signet bridge: catching the chain node up \
                              ({h}/{last})"
                         );
@@ -1620,15 +1620,15 @@ fn start_signet_block_bridge(way: BridgeWay) {
                 let now: u64 =
                     sink_tip().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
                 match first_rejection {
-                    Some(reason) => eprintln!(
+                    Some(reason) => log::warn!(
                         "signet bridge: {sink_name} rejected block \
                          {first}..: {reason}"
                     ),
-                    None if now >= last => println!(
+                    None if now >= last => log::info!(
                         "signet bridge: carried blocks {first}..={last} to \
                          {sink_name}"
                     ),
-                    None => eprintln!(
+                    None => log::warn!(
                         "signet bridge: {sink_name} at {now}, expected \
                          {last} (blocks not sticking)"
                     ),
@@ -1658,7 +1658,7 @@ fn start_signet_block_bridge(way: BridgeWay) {
                         &["rescanblockchain", "0"],
                     );
                 }
-                println!(
+                log::info!(
                     "signet bridge: wallets rescanned over the bridged chain"
                 );
                 rescanned = true;
@@ -1891,13 +1891,36 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
         return;
     }
     let addr = net.payout_addr().to_string();
-    println!("signet minter: one block every {secs}s to {addr}");
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(u64::from(secs)));
-        match btc(&["generatetoaddress", "1", &addr]) {
-            Some(h) => log::debug!("signet minter: block at height {h}"),
-            None => {
-                eprintln!("signet minter: generatetoaddress failed (chain up?)")
+    log::info!("signet minter: one block every {secs}s to {addr}");
+    std::thread::spawn(move || {
+        // Failure-transition logging: a dead chain node used to spam
+        // this line EVERY interval (a 1s cadence buried the terminal);
+        // warn once on the transition, note recovery, and let the
+        // chain-node supervisor's relaunch be the loud event.
+        let mut failing = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(u64::from(secs)));
+            match btc(&["generatetoaddress", "1", &addr]) {
+                Some(h) => {
+                    if failing {
+                        log::info!(
+                            "signet minter: chain node back — mining \
+                             resumed at {h}"
+                        );
+                        failing = false;
+                    }
+                    log::debug!("signet minter: block at height {h}");
+                }
+                None => {
+                    if !failing {
+                        log::warn!(
+                            "signet minter: generatetoaddress failed \
+                             (chain node down — the supervisor relaunches \
+                             it; further failures quiet until recovery)"
+                        );
+                        failing = true;
+                    }
+                }
             }
         }
     });
