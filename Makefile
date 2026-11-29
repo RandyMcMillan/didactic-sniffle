@@ -1,7 +1,7 @@
 # Makefile — build helpers for the gnostr-pool demo stack.
 #
 # core:        build bitcoind + bitcoin-cli from the pinned Bitcoin Core
-#              submodule (rbitcoin/third_party/bitcoin @ v32.1) — the wallet
+#              submodule (rbitcoin/third_party/bitcoin @ v31.3) — the wallet
 #              sidecar for fill_mempool/--tx-spam and the script-oracle
 #              corpus.
 # gui:         same source, BUILD_GUI=ON in a separate build dir — the
@@ -29,9 +29,11 @@
 CORE_DIR      := rbitcoin/third_party/bitcoin
 CORE_BUILD    := $(CORE_DIR)/build
 CORE_GUI_BUILD:= $(CORE_DIR)/build-gui
-# script-oracle pin (v32.1); keep in sync with
-# rbitcoin/scripts/core-functional/init-submodule.sh
-CORE_PIN      := f0de87f040621468b956f01f526a43a010310501
+# Core submodule pin (v31.3) — keep in sync with the rbitcoin
+# third_party/bitcoin gitlink. (rbitcoin's script-oracle CORPUS pin in
+# rbitcoin/scripts/core-functional/init-submodule.sh is a separate pin
+# for a separate purpose and does not follow this one.)
+CORE_PIN      := 107ecee166a4ddf7acb8d9cc9b8627888becea91
 # Homebrew Qt6 is keg-only; hand cmake its prefix explicitly.
 QT_PREFIX     := $(shell brew --prefix qt 2>/dev/null)
 # BIP95 draft build: the testnet5 submodule (gnostr-org/testnet5 @ the
@@ -81,7 +83,7 @@ all: rbitcoin core
 core-checkout:
 	@test -e $(CORE_DIR)/.git || git submodule update --init $(CORE_DIR)
 	@git -C $(CORE_DIR) cat-file -e $(CORE_PIN) 2>/dev/null \
-		|| git -C $(CORE_DIR) fetch --depth 1 origin tag v32.1
+		|| git -C $(CORE_DIR) fetch --depth 1 origin tag v31.3
 	@git -C $(CORE_DIR) checkout -q $(CORE_PIN)
 	@git -C $(CORE_DIR) sparse-checkout add src cmake 2>/dev/null \
 		|| git -C $(CORE_DIR) sparse-checkout disable
