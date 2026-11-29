@@ -521,6 +521,28 @@ pub fn qbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
 /// ("101", "true"), otherwise passed as a string. Returns the unwrapped
 /// `result` (strings unquoted), like bitcoin-cli's stdout.
 pub fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
+    // The long pole is importdescriptors on a fresh sidecar wallet —
+    // timestamp 0 rescans the whole chain (signet: ~300k blocks) while
+    // bitcoind holds the wallet lock and answers no other wallet RPC.
+    // 10 minutes is generous for that rescan; on timeout curl exits 28,
+    // the call returns None, and the caller's warning path keeps boot
+    // going.
+    rpc_t(port, wallet, args, 600)
+}
+
+/// [`rpc`] with an explicit curl timeout: probe-style callers (the
+/// coinjoin party-wallet setup against the Qt node) must NOT inherit
+/// the 10-minute import budget — a Qt whose wallet lock is wedged (an
+/// interrupted import rescanning) otherwise stalls the whole boot: the
+/// stack sample showed orchestrator::run parked in
+/// start_coinjoin_spam → qbtc → curl for minutes while the mesh never
+/// came up.
+pub fn rpc_t(
+    port: u16,
+    wallet: Option<&str>,
+    args: &[&str],
+    max_secs: u32,
+) -> Option<String> {
     let params: Vec<serde_json::Value> = args[1..]
         .iter()
         .map(|a| {
@@ -544,15 +566,8 @@ pub fn rpc(port: u16, wallet: Option<&str>, args: &[&str]) -> Option<String> {
         "curl",
         &[
             "-sf",
-            // Bounded: an unresponsive node must fail this call, not the
-            // whole startup. The long pole is importdescriptors on a fresh
-            // sidecar wallet — timestamp 0 rescans the whole chain
-            // (signet: ~300k blocks) while bitcoind holds the wallet lock
-            // and answers no other wallet RPC. 10 minutes is generous for
-            // that rescan; on timeout curl exits 28, the call returns
-            // None, and the caller's warning path keeps boot going.
             "-m",
-            "600",
+            &max_secs.to_string(),
             "-u",
             &userpass,
             "--data-binary",
@@ -1969,8 +1984,12 @@ fn ensure_note_wallets() -> bool {
             branch,
         );
         if qbtc(None, &["getblockchaininfo"]).is_some() {
+            // Short-timeout calls: a Qt whose wallet lock is wedged (an
+            // interrupted import rescanning) must degrade the GUI copies
+            // of the party wallets, not stall the whole boot — the
+            // coinjoin economy runs on the sidecar wallets regardless.
             let _ = ensure_party_wallet_on(
-                &|wallet, args| qbtc(wallet, args),
+                &|wallet, args| rpc_t(QT_RPC_PORT, wallet, args, 20),
                 "Qt GUI node",
                 name,
                 branch,
