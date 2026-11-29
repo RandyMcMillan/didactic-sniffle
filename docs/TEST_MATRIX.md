@@ -129,7 +129,7 @@ access; **private** = verifiable only by the pool/entities.
 
 | # | Scenario | Public proof | Private proof |
 |---|----------|--------------|---------------|
-| S1 | User CoinJoin — 2–5 of alice..erin, varying amounts | A tx in the block: N inputs, N equal outputs in input order (input *i*'s SIGHASH_SINGLE signature binds output *i*), OP_RETURN (the tip hash) last; the excess over the equal outputs is the fee, paid to the block producer | GnostrCoinjoin Lean theorems + `coinjoin_spec` real-crypto parity; each party's sealed entity record opens with its own key (jobs::entity tests); the entities root is in the window commitment |
+| S1 | User CoinJoin — 2–5 of alice..erin, varying amounts | A tx in the block: N inputs, N equal outputs in input order (input *i*'s SIGHASH_SINGLE signature binds output *i*), OP_RETURN (the memo section: tip hash + one sealed memo per party) last; the excess over the equal outputs is the fee, paid to the block producer | GnostrCoinjoin Lean theorems + `coinjoin_spec` real-crypto parity; each party's sealed memo opens with its own key (jobs::memo tests); each party's sealed entity record opens with its own key (jobs::entity tests); the entities root is in the window commitment |
 | S2 | Miner↔miner CoinJoin — `miner-N@…` wallets join each other | Same shape, inputs spend reward-wallet utxos; labels name the miners | The split that funded them: `reward-accounts.json` + the pools' `.scores` files; payout legs' SIGHASH_SINGLE signatures (jobs::payout tests) |
 | S3 | Mixed join — users and miners in one CoinJoin | Both input classes in one tx | Both private columns above, one tx |
 | S4 | Ordinary peer payments | Small 1-in/2-out spends between named wallets, labeled | — (fully public by design) |
