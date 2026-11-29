@@ -44,8 +44,34 @@ T5_BUILD      := $(T5_DIR)/build
 # (verify-spec.sh skips the proof check cleanly).
 ELAN_BIN      := $(HOME)/.elan/bin
 
-.PHONY: all core core-checkout gui install-gui rbitcoin clean-core clean-gui \
-        testnet5 testnet5-checkout clean-testnet5 spec spec-verbose
+.PHONY: all help core core-checkout gui install-gui rbitcoin clean-core \
+        clean-gui testnet5 testnet5-checkout clean-testnet5 spec \
+        spec-verbose
+
+# Bare `make` prints the target list (designer ask); building stays an
+# explicit choice.
+.DEFAULT_GOAL := help
+
+help:
+	@echo "gnostr-pool make targets:"
+	@echo ""
+	@echo "  core           bitcoind + bitcoin-cli from the pinned Core"
+	@echo "                 submodule (wallet sidecar, script oracle)"
+	@echo "  gui            bitcoin-qt (separate build dir; needs Qt6)"
+	@echo "  install-gui    copy bitcoin-qt into ./bin (ad-hoc re-signed)"
+	@echo "  rbitcoin       the chain node (rbitcoin-node + rbitcoin-cli)"
+	@echo "  testnet5       the BIP95 draft build (testnet5/ submodule) —"
+	@echo "                 required for --chain testnet5 --gui"
+	@echo "  spec           regenerate + machine-check the Lean 4 specs"
+	@echo "  spec-verbose   same, watching the checker (per-tactic timings)"
+	@echo "  all            rbitcoin + core"
+	@echo "  clean-core     remove the Core build trees"
+	@echo "  clean-gui      remove the GUI build tree"
+	@echo "  clean-testnet5 remove the testnet5 build tree"
+	@echo ""
+	@echo "  Bare 'make' prints this help; builds are explicit."
+	@echo "  Live test (standing order): see AGENTS.md, Testing — the"
+	@echo "  canonical custom-signet command."
 
 all: rbitcoin core
 
