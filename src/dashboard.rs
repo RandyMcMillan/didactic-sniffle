@@ -226,16 +226,31 @@ pub fn start(
     // dashboard from a killed run can hold the port for a moment while it
     // dies (the already-running probe races the death), and an orphaned
     // pre-chain-scope dashboard would keep gossiping the unscoped topics.
-    // Accept an existing dashboard only when its agent string carries the
-    // current chain suffix; anything else is stale — kill it via the pid
-    // file and spawn fresh below.
-    if let Some(id) = kubo_api::post(port, "/id") {
-        let ours = format!("gnostr/pool/v1/{chain}");
-        let agent = serde_json::from_str::<serde_json::Value>(&id)
-            .ok()
-            .and_then(|v| v["AgentVersion"].as_str().map(String::from))
+    // Accept an existing dashboard only when it is subscribed to OUR
+    // chain-scoped control topic. Identity comes from the dashboard's own
+    // SUBSCRIPTIONS, never the agent string: the vendored kubo fork
+    // overrides AgentVersion with its own version ('gnostr-pool/0.43.1'),
+    // so an agent-based check mismatches EVERY dashboard — the AGENTS.md
+    // wire-identity gotcha ("nothing may parse the agent string for the
+    // chain"). The agent check made every boot kill-or-warn on a healthy
+    // dashboard, and the kill/respawn race is how --dashboard ended up
+    // dead with the URL already printed.
+    if kubo_api::post(port, "/id").is_some() {
+        let subs: Vec<String> = kubo_api::post(port, "/pubsub/ls")
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| {
+                v["Strings"].as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|t| {
+                            t.as_str()
+                                .and_then(crate::topics::decode_base64url)
+                                .and_then(|b| String::from_utf8(b).ok())
+                        })
+                        .collect()
+                })
+            })
             .unwrap_or_default();
-        if !agent.is_empty() && agent.contains(&ours) {
+        if subs.iter().any(|t| t == &topics.control) {
             println!(
                 "Pool dashboard already running: http://127.0.0.1:{port}/dashboard/"
             );
@@ -249,7 +264,11 @@ pub fn start(
             }
             return;
         }
-        eprintln!("dashboard on {port} is stale (agent '{agent}'), respawning");
+        eprintln!(
+            "dashboard on {port} is stale (not subscribed to {}) — \
+             respawning",
+            topics.control
+        );
         // Kill only a dashboard whose owner is dead — the same rule as
         // ipfs_node::reap_orphans: a live owner is never touched.
         // Otherwise we would murder a healthy dashboard owned by another
@@ -274,10 +293,11 @@ pub fn start(
         }
         if owned_alive {
             eprintln!(
-                "dashboard on {port} is owned by a live process but its \
-                 agent ('{agent}') does not match this run — NOT killing \
-                 it; joining this cluster to it. Check that both runs use \
-                 the same --chain/--protocol."
+                "dashboard on {port} is owned by a live process but is not \
+                 subscribed to {} — NOT killing it; joining this cluster \
+                 to it. Check that both runs use the same \
+                 --chain/--protocol.",
+                topics.control
             );
             for n in cluster {
                 swarm::connect_node(

@@ -639,7 +639,14 @@ pub fn run() {
             &paths::ipfs_home(),
             DASHBOARD_PORT,
             &topics,
-            net.as_str(),
+            // The mesh SCOPE, not the bare chain name: a custom signet's
+            // dashboard must join the fingerprinted topics
+            // (signet-<fp8>) the pool actually gossips on — with
+            // net.as_str() it subscribed to plain `signet` and rendered
+            // an empty mesh (the "--dashboard is broken" report; Global
+            // and regtest were unaffected because their scope IS the
+            // bare name).
+            &args.net().mesh_scope(&args.signetchallenge),
         );
     }
     let btc_node = chain::ensure_chain_node(
