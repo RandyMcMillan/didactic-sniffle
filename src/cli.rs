@@ -283,23 +283,32 @@ impl log::Log for StderrLogger {
         // Once the coordinator knows its network, the mesh scope rides
         // along (designer ask): regtest / testnet5 / signet /
         // signet-<fp8> — a captured line names its network too.
-        match crate::paths::network_label() {
-            Some(net) => eprintln!(
-                "{:5} {} [{}] {}: {}",
+        // Wrap at the terminal width, capped at the repo's 80-column
+        // rule (designer ask): continuation lines indent under the
+        // message start, and identifiers are never split (util's
+        // wrap_log_line — a broken hash breaks copy-paste).
+        let prefix = match crate::paths::network_label() {
+            Some(net) => format!(
+                "{:5} {} [{}] {}: ",
                 rec.level(),
                 env!("BUILD_GIT_HASH"),
                 net,
-                rec.target(),
-                rec.args()
+                rec.target()
             ),
-            None => eprintln!(
-                "{:5} {} {}: {}",
+            None => format!(
+                "{:5} {} {}: ",
                 rec.level(),
                 env!("BUILD_GIT_HASH"),
-                rec.target(),
-                rec.args()
+                rec.target()
             ),
-        }
+        };
+        let width = crate::util::log_wrap_width();
+        let msg = crate::util::wrap_log_line(
+            &rec.args().to_string(),
+            prefix.chars().count(),
+            width,
+        );
+        eprintln!("{prefix}{msg}")
     }
     fn flush(&self) {}
 }

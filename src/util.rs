@@ -64,6 +64,62 @@ pub fn log_sidecar_version(name: &str, bin: &Path, version_flag: &str) {
 }
 
 /// Human-readable hashrate: 950 H/s, 12.4 KH/s, 1.1 MH/s, …
+/// The width log lines wrap at: the terminal's, capped at the repo's
+/// 80-column rule, floored at 40 so a pathologically narrow terminal
+/// does not shred messages. Detected via TIOCGWINSZ on stderr (the
+/// logger writes there); COLUMNS and then 80 when detection fails.
+pub fn log_wrap_width() -> usize {
+    let detected = {
+        #[repr(C)]
+        struct Winsize {
+            row: u16,
+            col: u16,
+            xpixel: u16,
+            ypixel: u16,
+        }
+        let mut ws = Winsize { row: 0, col: 0, xpixel: 0, ypixel: 0 };
+        // SAFETY: TIOCGWINSZ writes a winsize into the provided pointer;
+        // fd 2 is always valid to query (failure leaves ws untouched).
+        let rc = unsafe {
+            libc::ioctl(2, libc::TIOCGWINSZ, &mut ws as *mut Winsize)
+        };
+        if rc == 0 && ws.col > 0 {
+            Some(usize::from(ws.col))
+        } else {
+            std::env::var("COLUMNS").ok().and_then(|c| c.parse().ok())
+        }
+    };
+    detected.unwrap_or(80).clamp(40, 80)
+}
+
+/// Greedy word-wrap for log lines: breaks at spaces, indents
+/// continuation lines `indent` spaces (aligning under the message
+/// start), and NEVER splits a token — an identifier longer than the
+/// available width stays whole on its own line (a hash broken across
+/// lines breaks copy-paste; overflow beats elision). Pure for testing.
+pub fn wrap_log_line(text: &str, indent: usize, width: usize) -> String {
+    let avail = width.saturating_sub(indent).max(16);
+    let mut out = String::new();
+    let mut col = 0usize;
+    for word in text.split(' ') {
+        let wlen = word.chars().count();
+        if col > 0 && col + 1 + wlen > avail {
+            out.push('\n');
+            out.push_str(&" ".repeat(indent));
+            out.push_str(word);
+            col = wlen;
+        } else {
+            if col > 0 {
+                out.push(' ');
+                col += 1;
+            }
+            out.push_str(word);
+            col += wlen;
+        }
+    }
+    out
+}
+
 pub fn human_hashrate(hps: f64) -> String {
     if hps >= 1e12 {
         format!("{:.2} TH/s", hps / 1e12)
@@ -243,4 +299,58 @@ pub fn short_peer(peer: &str) -> String {
 /// logs, and the dashboard with zero coordination.
 pub fn node_ident(name: &str, peer: &str) -> String {
     format!("{name}@{}", short_peer(peer))
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::wrap_log_line;
+
+    /// The wrap contract: breaks at spaces under the width, indents
+    /// continuations to the message column, never splits a token.
+    #[test]
+    fn wraps_at_word_boundaries_with_aligned_indent() {
+        let out = wrap_log_line(
+            "signet bridge: carried headers 1..=333000 to the chain \
+             node (header walk)",
+            10,
+            40,
+        );
+        for (i, line) in out.lines().enumerate() {
+            if i > 0 {
+                assert!(line.starts_with("          "), "{line}");
+            }
+            assert!(
+                line.chars().count() <= 40
+                    || !line.trim_start().contains(' '),
+                "overlong lines only when one token overflows: {line}"
+            );
+        }
+        assert!(out.contains("1..=333000"), "tokens stay whole");
+        // Round-trips: removing the indent yields the original words.
+        let joined: Vec<&str> = out
+            .lines()
+            .map(|l| l.trim())
+            .collect();
+        assert_eq!(
+            joined.join(" "),
+            "signet bridge: carried headers 1..=333000 to the chain \
+             node (header walk)"
+        );
+    }
+
+    #[test]
+    fn long_identifiers_overflow_instead_of_splitting() {
+        let hash = "a".repeat(64);
+        let out = wrap_log_line(&format!("tip {hash} ok"), 8, 40);
+        assert!(
+            out.lines().any(|l| l.trim() == hash),
+            "the hash stays whole on its own line: {out}"
+        );
+        assert!(!out.contains(&"a".repeat(65)), "no duplication");
+    }
+
+    #[test]
+    fn short_lines_pass_through_untouched() {
+        assert_eq!(wrap_log_line("hello world", 8, 80), "hello world");
+    }
 }
