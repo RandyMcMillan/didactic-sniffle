@@ -2699,6 +2699,12 @@ pub fn start_gui(
             format!("-rpcuser={RPC_USER}"),
             format!("-rpcpassword={RPC_PASSWORD}"),
             format!("-rpcport={QT_RPC_PORT}"),
+            // bitcoin-cli's default client timeout is 900s: a Qt that
+            // accepts the connection but stalls (wallet lock convoy,
+            // early init) parked start_gui — and with it the whole
+            // mesh boot — for minutes (sampled live in the
+            // one-verified-miner session). Bound every call.
+            "-rpcclienttimeout=30".to_string(),
         ];
         a.extend(args.iter().map(|s| s.to_string()));
         let aref: Vec<&str> = a.iter().map(String::as_str).collect();
