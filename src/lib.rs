@@ -7,6 +7,7 @@ pub mod child_reaper;
 pub mod classify_spec;
 pub mod cli;
 pub mod coinjoin_api;
+pub mod coinjoin_spec;
 pub mod cpu_miner;
 pub mod dashboard;
 pub mod hashrate;

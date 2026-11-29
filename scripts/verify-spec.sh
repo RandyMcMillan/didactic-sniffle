@@ -22,7 +22,8 @@ GnostrAnchor:gnostr-pool-ffi:gnostr-anchor-spec-emit
 GnostrTopics:gnostr-pool-ffi:gnostr-topics-spec-emit
 GnostrSubmit:gnostr-pool-ffi:gnostr-submit-spec-emit
 GnostrClassify:gnostr-pool-ffi:gnostr-classify-spec-emit
-GnostrAddress:gnostr-pool-ffi:gnostr-address-spec-emit"
+GnostrAddress:gnostr-pool-ffi:gnostr-address-spec-emit
+GnostrCoinjoin:gnostr-pool-ffi:gnostr-coinjoin-spec-emit"
 
 STATUS=0
 
