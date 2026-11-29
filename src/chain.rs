@@ -306,6 +306,12 @@ fn core_node_argv(
         // wallet/Qt nodes take the pool's zero-fee anchors through
         // sendrawtransaction.
         "-minrelaytxfee=0".into(),
+        // The coinjoin memo section (jobs::memo) pushes the anchor's
+        // OP_RETURN well past the 83-byte default datacarrier — the
+        // sidecar's mempool would refuse the join as nonstandard at
+        // submit time. Headroom for a full mixed round; admissible
+        // because the pool mines its own blocks.
+        "-datacarriersize=4096".into(),
         // BIP14 identity, same marker as rbitcoin-node's --ua-comment.
         "-uacomment=gnostr-pool".into(),
         format!("-port={p2p_port}"),
@@ -3581,6 +3587,10 @@ mod tests {
             assert!(
                 core.iter().any(|a| a == "-minrelaytxfee=0"),
                 "core argv (listen={listen}) must admit zero fee"
+            );
+            assert!(
+                core.iter().any(|a| a == "-datacarriersize=4096"),
+                "core argv (listen={listen}) must admit the memo anchors"
             );
             assert!(
                 core.iter().any(|a| a == "-maxmempool=1024"),
