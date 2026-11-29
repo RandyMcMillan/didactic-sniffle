@@ -371,5 +371,17 @@ mod tests {
             println!("  signature: {}", leg.signature_single);
         }
         println!("both machines must reproduce this set byte-for-byte");
+        assert!(!set.legs.is_empty(), "the fixture builds legs");
+        let again =
+            build_payout_set(&fixture_accounts(), &key_for, script("pool-input"))
+                .unwrap();
+        assert_eq!(set.legs.len(), again.legs.len());
+        for (a, b) in set.legs.iter().zip(&again.legs) {
+            assert_eq!(
+                a.signature_single, b.signature_single,
+                "leg {} ({}) is reproducible byte-for-byte",
+                a.miner, a.address
+            );
+        }
     }
 }

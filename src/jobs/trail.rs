@@ -231,5 +231,14 @@ mod tests {
         for leg in &out.set.legs {
             println!("gossip     : {}", leg_json(leg));
         }
+        assert!(!out.set.legs.is_empty(), "the fixture audits into legs");
+        let again =
+            run_audit_once(&fixture(), &key_for, script("pool-input")).unwrap();
+        assert_eq!(
+            out.commitment, again.commitment,
+            "the whole trail is deterministic — any machine reproduces \
+             the commitment"
+        );
+        assert_eq!(out.record, again.record);
     }
 }

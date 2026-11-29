@@ -197,5 +197,11 @@ mod tests {
         );
         let round = open(&sk, &pk, &env).unwrap();
         println!("open OK       : {}", String::from_utf8_lossy(&round));
+        assert_eq!(round, fixture_leg().as_bytes(), "the envelope round-trips");
+        let (other_sk, other_pk) = keypair();
+        assert!(
+            open(&other_sk, &other_pk, &env).is_err(),
+            "a non-owner key must NOT open the envelope"
+        );
     }
 }

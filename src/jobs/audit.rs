@@ -202,5 +202,15 @@ mod tests {
             "commitment   : {}",
             hex(&anchor_commitment(&f, "signet", "00".repeat(32).as_str()))
         );
+        assert_eq!(script.as_bytes()[0], 0x6a, "the anchor is an OP_RETURN");
+        assert!(
+            record.contains(&format!("\"window\":{}", f.window)),
+            "the record names its window: {record}"
+        );
+        assert_ne!(
+            anchor_commitment(&f, "signet", "00".repeat(32).as_str()),
+            anchor_commitment(&f, "regtest", "00".repeat(32).as_str()),
+            "the chain is committed — a cross-chain replay must differ"
+        );
     }
 }

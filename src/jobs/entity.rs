@@ -309,5 +309,18 @@ mod tests {
             opened.entity,
             opened.legs.len()
         );
+        assert!(!records.is_empty(), "the fixture groups into records");
+        assert_eq!(
+            opened.entity, records[0].entity,
+            "the sealed record round-trips to its owner"
+        );
+        let mut reversed = fixture_legs();
+        reversed.reverse();
+        let regrouped = group_legs(&reversed, 1794952461, &by_miner);
+        assert_eq!(
+            entities_root(&records),
+            entities_root(&regrouped),
+            "the root is canonical regardless of input order"
+        );
     }
 }
