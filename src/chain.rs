@@ -512,7 +512,16 @@ pub fn wbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
 /// JSON-RPC against the --gui Qt node (only up with --gui, on its own
 /// datadir/ports). Wallet calls with Some(name) map to /wallet/<name>.
 pub fn qbtc(wallet: Option<&str>, args: &[&str]) -> Option<String> {
-    rpc(QT_RPC_PORT, wallet, args)
+    // The Qt node is a GUI convenience — NO boot path may block long on
+    // it. Its wallet lock wedges easily (an interrupted import rescan
+    // convoys every later wallet call), and the 10-minute sidecar
+    // import budget turned that into whole-boot stalls TWICE in one
+    // session (start_coinjoin_spam's party wallets, then
+    // cluster_mesh's ensure_reward_accounts — sampled parked in
+    // qbtc→curl both times while the mesh never came up). 30s is
+    // generous for any healthy Qt wallet call; on timeout the callers'
+    // existing warning paths degrade the GUI copies and boot goes on.
+    rpc_t(QT_RPC_PORT, wallet, args, 30)
 }
 
 /// JSON-RPC against a Core-shaped node on `port`. Speaks Core's HTTP Basic
@@ -1984,12 +1993,12 @@ fn ensure_note_wallets() -> bool {
             branch,
         );
         if qbtc(None, &["getblockchaininfo"]).is_some() {
-            // Short-timeout calls: a Qt whose wallet lock is wedged (an
-            // interrupted import rescanning) must degrade the GUI copies
-            // of the party wallets, not stall the whole boot — the
-            // coinjoin economy runs on the sidecar wallets regardless.
+            // qbtc's short timeout applies: a wedged Qt wallet lock
+            // degrades the GUI copies of the party wallets, never the
+            // boot — the coinjoin economy runs on the sidecar wallets
+            // regardless.
             let _ = ensure_party_wallet_on(
-                &|wallet, args| rpc_t(QT_RPC_PORT, wallet, args, 20),
+                &|wallet, args| qbtc(wallet, args),
                 "Qt GUI node",
                 name,
                 branch,
