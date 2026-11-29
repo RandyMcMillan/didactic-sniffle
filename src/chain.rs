@@ -215,11 +215,19 @@ fn rbitcoin_node_argv(
         // circular.
         argv.push(format!("--connect=127.0.0.1:{WALLET_P2P_PORT}"));
     }
-    if private_pool {
-        // Private protocol pool: the mempool admits ONLY transactions
-        // the tx bridge feeds in (the protocol channel); p2p tx relay
-        // is refused and local txs are not announced to peers.
-        argv.push("--mempool-local-only=1".into());
+    if net.is_custom_signet(challenge) || private_pool {
+        // Isolation is TOPOLOGY, not a node patch (the fork's
+        // --mempool-local-only is dead): rbitcoin's dns_seeds() keys
+        // on the network enum alone, so a custom-challenge node would
+        // dial the OFFICIAL signet seeds — same message start, the
+        // handshake succeeds, and official headers/txs leak into the
+        // private chain (Core's own custom-challenge branch ships no
+        // seeds for the same reason). With no outbound dialing, the
+        // only peers are our isolated sidecar/Qt: nothing foreign
+        // relays in, and local txs are announced only to our own
+        // nodes. That is the private pool's whole mempool-isolation
+        // story — zero rbitcoin modification.
+        argv.push("--no-seeds".into());
     }
     // Zero-fee admission: the pool MINES its own anchors, and a miner
     // may include zero-fee transactions (they never relay, so only the
@@ -901,26 +909,14 @@ pub fn ensure_chain_node(
             eprintln!("error: rbitcoin-node unavailable; cannot boot a chain");
             std::process::exit(1);
         };
-        if private_pool || net == ChainNet::Testnet5 {
-            // Both guards cover FORK patches that upstream v0.9.2
-            // lacks (their implementations sit in rbitcoin's
-            // stash@{0}): its strict parser/config refuses them and
-            // the node dies at boot with one cryptic line. Fail here
-            // instead, loudly, naming the fix.
+        if net == ChainNet::Testnet5 {
+            // testnet5 was a fork patch at the old pin; upstream
+            // master (0.9.99+) carries BIP-95 natively. Its strict
+            // config refuses unknown networks and the node dies at
+            // boot with one cryptic line — fail here instead, loudly,
+            // naming the fix.
             let help = help_text(&bin);
-            if private_pool && !rbitcoin_help_has_flag(&help, "--mempool-local-only")
-            {
-                eprintln!(
-                    "error: this rbitcoin-node build lacks \
-                     --mempool-local-only (a fork patch pending port to \
-                     v0.9.2 — see rbitcoin's stash@{{0}}); --protocol \
-                     private pools need it. Refusing to boot."
-                );
-                std::process::exit(1);
-            }
-            if net == ChainNet::Testnet5
-                && !rbitcoin_help_has_flag(&help, "testnet5")
-            {
+            if !rbitcoin_help_has_flag(&help, "testnet5") {
                 eprintln!(
                     "error: this rbitcoin-node build does not know \
                      --network testnet5. BIP-95 support landed upstream \
@@ -3224,6 +3220,42 @@ mod tests {
                 == &format!("--connect=127.0.0.1:{WALLET_P2P_PORT}")),
             "global rbitcoin argv must dial the sidecar: {global:?}"
         );
+        assert!(
+            !global.iter().any(|a| a == "--no-seeds"),
+            "global keeps the public seeds as fallback"
+        );
+        // Isolation is topology: a custom signet (and any private
+        // pool) must never dial the OFFICIAL signet seeds — rbitcoin's
+        // dns_seeds() keys on the network enum alone, so without
+        // --no-seeds a private chain leaks official headers/txs.
+        let custom = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-custom"),
+            30,
+            false,
+            None,
+            SIGNET_CHALLENGE_OP_TRUE,
+            1024,
+            None,
+        );
+        assert!(
+            custom.iter().any(|a| a == "--no-seeds"),
+            "custom signet must not dial official seeds: {custom:?}"
+        );
+        let private = rbitcoin_node_argv(
+            ChainNet::Regtest,
+            Path::new("/tmp/pool-test-private"),
+            0,
+            true,
+            None,
+            SIGNET_CHALLENGE_DEFAULT,
+            1024,
+            None,
+        );
+        assert!(
+            private.iter().any(|a| a == "--no-seeds"),
+            "a private pool is isolated by topology (--no-seeds)"
+        );
         for (net, ch) in [
             (ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE),
             (ChainNet::Regtest, SIGNET_CHALLENGE_DEFAULT),
@@ -3536,12 +3568,12 @@ mod tests {
     #[test]
     fn rbitcoin_help_flag_matching() {
         let help = "usage: rbitcoin-node [--network NET] \
-                    [--mempool-size-mb MB] [--mempool-local-only[=0|1]]";
-        assert!(rbitcoin_help_has_flag(help, "--mempool-local-only"));
+                    [--mempool-size-mb MB] [--no-seeds]";
+        assert!(rbitcoin_help_has_flag(help, "--no-seeds"));
         assert!(rbitcoin_help_has_flag(help, "--network"));
         // A missing flag is missing even when a sibling shares the stem.
         let without = "usage: [--mempool-size-mb MB] [--mempool-expiry N]";
-        assert!(!rbitcoin_help_has_flag(without, "--mempool-local-only"));
+        assert!(!rbitcoin_help_has_flag(without, "--no-seeds"));
         assert!(rbitcoin_help_has_flag(without, "--mempool-size-mb"));
     }
 
@@ -3580,6 +3612,7 @@ mod tests {
             "--ua-comment",
             "--min-relay-tx-fee",
             "--connect",
+            "--no-seeds",
         ] {
             assert!(
                 rbitcoin_help_has_flag(&help, flag),
