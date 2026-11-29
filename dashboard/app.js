@@ -1894,6 +1894,7 @@ async function streamTopic(topic) {
 
 const mp = {
     bubbles: new Map(),   // txid -> {vsize, fee, time, state, stateAt, x, y, s}
+    txFull: {},           // txid -> the full feed object (detail pages)
     history: [],          // mempool tx-count samples for the sparkline
     lastTs: 0,
     animStarted: false,
@@ -1997,21 +1998,25 @@ function decodeOpReturn(hex) {
 }
 
 function handleMempool(m) {
-    if (VIEW !== "mempool") return;
+    // The tx detail page consumes the same feed (full objects + live
+    // status); the stats/bubbles/table DOM below is mempool-view only.
+    if (VIEW !== "mempool" && VIEW !== "tx") return;
     if (isForeignChain(m)) return;
     if (m.ts && m.ts <= mp.lastTs) return; // duplicate/stale feed message
     mp.lastTs = m.ts || 0;
     state.lastMempool = m; // kept for the persisted snapshot
 
-    el("mp-txs").textContent = m.size ?? "—";
-    el("mp-bytes").textContent = humanBytes(m.bytes);
-    el("mp-fees").textContent = fmtBtc(m.total_fee);
-    el("mp-minfee").textContent = fmtBtc(m.min_fee) + "/kvB";
-    el("mp-height").textContent = m.height ?? "—";
+    if (VIEW === "mempool") {
+        el("mp-txs").textContent = m.size ?? "—";
+        el("mp-bytes").textContent = humanBytes(m.bytes);
+        el("mp-fees").textContent = fmtBtc(m.total_fee);
+        el("mp-minfee").textContent = fmtBtc(m.min_fee) + "/kvB";
+        el("mp-height").textContent = m.height ?? "—";
 
-    mp.history.push(m.size || 0);
-    if (mp.history.length > MP_MAX_HISTORY) mp.history.shift();
-    drawMpSparkline();
+        mp.history.push(m.size || 0);
+        if (mp.history.length > MP_MAX_HISTORY) mp.history.shift();
+        drawMpSparkline();
+    }
 
     // Diff the tx set: new txids enter the block, vanished txids were mined.
     // Any membership change invalidates the packing layout.
@@ -2019,6 +2024,7 @@ function handleMempool(m) {
     const seen = new Set();
     for (const t of m.txs || []) {
         seen.add(t.txid);
+        mp.txFull[t.txid] = t; // the detail page renders the full object
         if (!mp.bubbles.has(t.txid)) {
             mp.bubbles.set(t.txid, {
                 vsize: t.vsize || 0,
@@ -2031,6 +2037,7 @@ function handleMempool(m) {
             mp.layoutDirty = true;
         }
     }
+    if (VIEW === "tx") renderTxPage();
     for (const [txid, b] of mp.bubbles) {
         if (!seen.has(txid) && b.state !== "mined") {
             b.state = "mined";
@@ -2068,7 +2075,9 @@ function renderTxTable(txs) {
             "<td>" + age + (age === "—" ? "" : "s") + "</td>";
         tr.addEventListener("click", (ev) => {
             if (ev.target.classList.contains("copyable")) return;
-            showTxDetail(t);
+            // Each transaction opens its own PAGE (designer ask) —
+            // shareable URL, survives feed churn, room to breathe.
+            window.location.href = "tx.html?txid=" + t.txid;
         });
         tb.appendChild(tr);
     }
@@ -2080,6 +2089,13 @@ function renderTxTable(txs) {
 function showTxDetail(t) {
     const d = el("mp-tx-detail");
     if (!d) return;
+    d.innerHTML = txDetailHtml(t);
+    d.classList.add("open");
+    el("mp-detail-close").addEventListener("click", () => d.classList.remove("open"));
+}
+
+// The detail markup, shared by the inline panel and the tx.html page.
+function txDetailHtml(t) {
     const outs = (t.out || []).map((o) => {
         const who = o.addr || o.type || "output";
         return "<li><span class='mono'>" + who + "</span> " +
@@ -2107,11 +2123,10 @@ function showTxDetail(t) {
         return "<div class='op'><span class='tx-kind'>OP_RETURN</span> " +
             (dec.text || "") + "</div>";
     }).join("");
-    d.innerHTML =
-        "<div class='tx-detail-head'>" +
+    return "<div class='tx-detail-head'>" +
         kindBadge(t.kind) +
         "<span class='mono copyable' title='click to copy'>" + t.txid + "</span>" +
-        "<button id='mp-detail-close' class='badge'>&times;</button></div>" +
+        "</div>" +
         "<div class='tx-detail-meta'>" +
         (t.vsize ?? "—") + " vB &middot; fee " +
         (t.fee === 0 ? "0 BTC (pool-mined — zero-fee privilege)" : fmtBtc(t.fee)) +
@@ -2119,8 +2134,33 @@ function showTxDetail(t) {
         " outputs</div>" +
         (ops ? "<div class='tx-detail-ops'>" + ops + "</div>" : "") +
         "<ul class='tx-detail-outs mono'>" + outs + more + "</ul>";
-    d.classList.add("open");
-    el("mp-detail-close").addEventListener("click", () => d.classList.remove("open"));
+}
+
+// The dedicated transaction page (tx.html?txid=...): renders from the
+// feed cache (restored from the persisted snapshot on a fresh load)
+// and live-updates on every feed message; a tx that left the mempool
+// says so instead of going blank.
+function renderTxPage() {
+    const d = el("tx-page");
+    if (!d) return;
+    const txid = new URLSearchParams(window.location.search).get("txid") || "";
+    const t = mp.txFull[txid];
+    if (!t) {
+        d.innerHTML =
+            "<div class='tx-detail-head'><span class='mono'>" +
+            (txid || "(no txid)") + "</span></div>" +
+            "<div class='tx-detail-meta'>not in the current mempool " +
+            "snapshot — mined, evicted, or never seen by this feed. " +
+            "<a href='mempool.html'>back to the mempool</a></div>";
+        return;
+    }
+    const b = mp.bubbles.get(txid);
+    const status = b && b.state === "mined"
+        ? "mined — no longer in the mempool"
+        : "in the mempool";
+    d.innerHTML = txDetailHtml(t) +
+        "<div class='tx-detail-meta'>" + status +
+        " &middot; <a href='mempool.html'>back to the mempool</a></div>";
 }
 
 function drawMpSparkline() {
@@ -2373,6 +2413,7 @@ function startStreams() {
     const byKind = {
         local: ["control", "templates"],
         mempool: ["mempool"],
+        tx: ["mempool", "control"],
         messages: null,
         peers: ["control"],
         network: null,
@@ -2395,5 +2436,6 @@ function startStreams() {
         }
     }
     await fetchSelf().catch(() => {});
+    if (VIEW === "tx") renderTxPage(); // empty state until the feed lands
     startStreams();
 })();

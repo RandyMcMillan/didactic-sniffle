@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transaction — gnostr-pool</title>
+    <link rel="preload" href="style.css?v=49" as="style">
+    <link rel="stylesheet" href="style.css?v=49">
+    <link rel="icon" type="image/svg+xml" href="gnostr.svg">
+</head>
+<body data-view="tx">
+    <header>
+        <h1><a class="brand" href="network.html"><img class="logo" src="gnostr.svg" alt=""> gnostr-pool</a></h1>
+        <nav>
+            <a class="tab" href="local.html">Local Miner</a>
+            <a class="tab" href="network.html">Network</a>
+            <a class="tab" href="peers.html">Peers</a>
+            <a class="tab active" href="mempool.html">Mempool</a>
+            <a class="tab" href="topics.html">Topics</a>
+            <a class="tab" href="messages.html">Messages</a>
+        </nav>
+        <div id="conn-status" class="status connecting">connecting&hellip;</div>
+    </header>
+
+    <main>
+        <div id="tx-page" class="card wide tx-detail open">
+            <div class="tx-detail-meta">Loading the mempool feed&hellip;</div>
+        </div>
+    </main>
+
+    <script src="app.js?v=62"></script>
+</body>
+</html>
