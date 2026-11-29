@@ -180,6 +180,24 @@ every RPC probe lie, and the scripts refuse to start in that state.
   snapshot, log tail, stop leftover demo processes (does NOT wipe state;
   full reset is `--clean`).
 
+### The canonical live test command (designer standing order, 2026-11-29)
+
+When live-testing, run exactly:
+
+```
+cargo run -- --logging debug --pools 2 --miners 10 --chain signet --signetchallenge 51 --signet-block-time 1 --tx-spam 1 --gui --coinjoin-spam --dashboard
+```
+
+One command exercises the whole stack on a custom signet: 1-second
+pool-minted blocks, the tx-spam and coinjoin economies (payments,
+consolidations, and `kind:"coinjoin"` joins visible in the coinjoin
+API's `/v1/mempool` on :8200), 10 miners against the verified quorum,
+the Qt GUI, and the dashboard on http://127.0.0.1:8199/dashboard/
+(a mesh peer — check `/api/v0/pubsub/ls` on 8199 shows the
+fingerprint-scoped topics `signet-4ae81572` and `/api/v0/swarm/peers`
+shows the cluster dialed in). Pass signals and per-layer probes are in
+the git notes on 24021a7f1.
+
 ### Gates before every commit
 
 - `cargo build --bins --examples` — zero warnings.
