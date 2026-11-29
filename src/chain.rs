@@ -2310,9 +2310,12 @@ fn economy_tick(height: u64, tip: &str) {
 /// the parties whose join draw lands under their weight (some blocks
 /// have none — that is fine, the ordinary activity still runs).
 /// Each party contributes one utxo of at least the round amount plus
-/// margin and receives an equal output; miner-hd takes the
-/// coordinator remainder. Parties without a qualifying utxo get a
-/// top-up so the economy keeps turning.
+/// margin and receives an equal output at the same index (SIGHASH_SINGLE:
+/// each signature commits to the input set and the signer's own output
+/// only); the excess is the transaction fee, collected by the block
+/// producer through the coinbase — no coordinator output exists.
+/// Parties without a qualifying utxo get a top-up so the economy keeps
+/// turning.
 fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     let scenario = join_scenario(height);
     let label = match scenario {
@@ -2411,30 +2414,51 @@ fn build_join(
     } else {
         tip.to_string()
     };
-    let mut outputs = serde_json::json!({ "data": data });
+    // SIGHASH_SINGLE construction (designer): input i pairs with
+    // output i. Outputs are an ORDERED array — each party's equal
+    // output at the SAME index as their input, the zero-value
+    // OP_RETURN last (committed by no signature, carrying nothing).
+    // No coordinator output exists: the excess over the equal outputs
+    // is the transaction FEE, collected by whoever mines the block
+    // through the coinbase — value flows by consensus, never to a
+    // beneficiary named in the transaction.
+    let mut out_arr: Vec<serde_json::Value> = Vec::new();
     for (name, _, sidecar) in &parties {
-        if let Some(a) = ncall(*sidecar, Some(name), &["getnewaddress"]) {
-            label_addr_both(name, &a, "coinjoin join");
-            outputs[a] = serde_json::json!(amount as f64 / 1e8);
-        }
+        let a = ncall(*sidecar, Some(name), &["getnewaddress"])
+            .ok_or_else(|| {
+                format!("{} getnewaddress failed", short_name(name))
+            })?;
+        label_addr_both(name, &a, "coinjoin join");
+        let mut m = serde_json::Map::new();
+        m.insert(a, serde_json::json!(amount as f64 / 1e8));
+        out_arr.push(serde_json::Value::Object(m));
     }
-    let coord_sats = total_in - amount * parties.len() as u64;
-    let coord_addr = pcall(Some("miner-hd"), &["getnewaddress"])
-        .ok_or("miner-hd getnewaddress failed")?;
-    outputs[coord_addr] = serde_json::json!(coord_sats as f64 / 1e8);
+    out_arr.push(serde_json::json!({ "data": data }));
+    let fee_sats = total_in - amount * parties.len() as u64;
+    let outputs_json = serde_json::Value::Array(out_arr).to_string();
     let raw = pcall(
         Some("miner-hd"),
-        &["createrawtransaction", &inputs, &outputs.to_string()],
+        &["createrawtransaction", &inputs, &outputs_json],
     )
     .ok_or("createrawtransaction failed")?;
-    // Each party signs its own input(s); Core preserves the sigs
-    // already present, so sequential signing composes.
+    log::debug!(
+        "coinjoin: {} parties, {} sats each, fee {fee_sats} sats to the \
+         block producer",
+        parties.len(),
+        amount
+    );
+    // Each party signs ONLY its own input, SIGHASH_SINGLE: the
+    // signature commits to the shared input set and to that party's
+    // own equal output at the same index — nothing else. No
+    // whole-transaction consent, nothing a builder can redirect
+    // (GnostrCoinjoin). Sequential composition still holds: Core
+    // preserves signatures already present.
     let mut hex_tx = raw;
     for (name, _, sidecar) in &parties {
         let resp = ncall(
             *sidecar,
             Some(name),
-            &["signrawtransactionwithwallet", &hex_tx],
+            &["signrawtransactionwithwallet", &hex_tx, "[]", "SINGLE"],
         );
         hex_tx = match resp {
             Some(r) => {
