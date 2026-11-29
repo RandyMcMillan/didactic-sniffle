@@ -567,8 +567,11 @@ function renderChainBadge() {
     const chain = poolChain();
     document.title = document.title.replace(/ · bitcoin [^·]*$/, "") +
         (chain ? " · bitcoin " + chain : "");
-    const brand = document.querySelector("h1 .brand");
-    if (!brand) return;
+    // The network label sits next to the connection status (designer
+    // ask): "node online · signet-<fp8>" — the mesh scope, fingerprint
+    // included, beside the liveness it qualifies.
+    const status = document.getElementById("conn-status");
+    if (!status) return;
     let badge = document.getElementById("chain-badge");
     if (!chain) {
         if (badge) badge.remove();
@@ -579,7 +582,7 @@ function renderChainBadge() {
         badge.id = "chain-badge";
         badge.className = "chain-badge";
         badge.title = "bitcoin network this mesh mines on (from heartbeats)";
-        brand.parentNode.insertBefore(badge, brand.nextSibling);
+        status.parentNode.insertBefore(badge, status.nextSibling);
     }
     badge.textContent = chain;
 }
