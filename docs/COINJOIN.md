@@ -187,6 +187,13 @@ only by that party:
   and outside the balance. `GnostrCoinjoin.zero_tail_irrelevant`
   proves appending it preserves validity; a nonzero append breaks
   the balance (`coinjoin_spec` parity test).
+- **Spare nonce space**: the same theorem makes the anchor grindable
+  — mutating its bytes changes the txid and therefore the merkle
+  root, WITHOUT invalidating a single leg signature. If the coinbase
+  is ever frozen end-to-end by the split commitment, the anchor is
+  the block's fallback search space (a SIGHASH_ALL join could never
+  serve: every signature covers its anchor). Not currently needed —
+  the coinbase scriptSig extranonce is ample — but proven available.
 - **Policy**: the section exceeds Core's 83-byte default datacarrier,
   so the Core-shaped nodes launch with `-datacarriersize=4096`;
   admissible because the pool mines its own blocks.
