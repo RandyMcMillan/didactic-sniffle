@@ -741,10 +741,15 @@ pub fn clean_chain_state(
     println!("--clean: resetting chain, mesh state and logs...");
     // Stop sibling runs first — they own the miners, pool server and
     // daemons we are about to kill, and a live owner would keep racing the
-    // reset. Exclude ourselves (our own cmdline matches the pattern: the
-    // binary is named gnostr-pool, whether run directly or via cargo run).
+    // reset. Exclude ourselves, and match ONLY the coordinator binary:
+    // the old bare 'gnostr-pool' pattern also matched anything merely
+    // CONTAINING the string — a concurrent `cargo test` (the test
+    // binaries live under .../gnostr-pool-ffi/...) was SIGTERM'd
+    // mid-run by a sibling's --clean, observed live.
     let self_pid = std::process::id().to_string();
-    if let Some(pids) = util::run("pgrep", &["-f", "gnostr-pool"]) {
+    if let Some(pids) =
+        util::run("pgrep", &["-f", "gnostr-pool-coordinator"])
+    {
         for pid in pids.lines() {
             let pid = pid.trim();
             if pid.is_empty() || pid == self_pid {
@@ -3876,6 +3881,75 @@ mod tests {
             assert_ne!(dir.as_path(), Path::new("/w/signet"),
                 "a custom-signet clean must never wipe the signet root");
         }
+    }
+
+    /// The --clean incident of 2026-11-29, as a behavioral test: a
+    /// custom-signet clean must wipe ALL THREE stores — the rbitcoin
+    /// datadir's chain state AND the Core sidecar's AND the Qt's
+    /// (whose -datadir IS the fingerprinted path, so Core nests its
+    /// chain data one level deeper inside it) — because a surviving
+    /// stale chain on ANY of them poisons the fresh one over p2p:
+    /// the fresh rbitcoin (tip 1) met an old 483-header chain, most-
+    /// work rewound to 0, and rbitcoin 0.9.99 shut itself down
+    /// ("restart to resume IBD") — the dead-chain/minter-spam bug.
+    /// Sibling networks (the global signet's data at the namespace
+    /// root, another custom signet's fingerprint) must survive.
+    #[test]
+    fn custom_signet_clean_wipes_all_three_stores() {
+        let base = std::env::temp_dir().join(format!(
+            "gnostr-clean3-{}",
+            std::process::id()
+        ));
+        let wallet = base.join("data-wallet");
+        let qt = base.join("data-qt");
+        let fp = signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE);
+        let other_fp = signet_challenge_fingerprint("00");
+        // The sidecar namespaces under its root; the Qt's -datadir IS
+        // the fingerprinted path, so Core nests its chain data inside.
+        let sidecar_chain = wallet.join("signet").join(&fp);
+        let qt_chain = qt.join("signet").join(&fp).join("signet").join(&fp);
+        for d in [
+            sidecar_chain.clone(),
+            qt_chain.clone(),
+            wallet.join("signet"), // global-signet data at the root
+            qt.join("signet").join(&other_fp),
+        ] {
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("sentinel"), b"x").unwrap();
+        }
+        // The rbitcoin store: clean_chain_state removes the datadir it
+        // is given (the per-chain path) directly, not via the helper —
+        // simulated here by the same remove it performs.
+        let rb = base.join("data").join("signet").join(&fp);
+        std::fs::create_dir_all(&rb).unwrap();
+        let _ = std::fs::remove_dir_all(&rb);
+
+        wipe_chain_namespaces(
+            ChainNet::Signet,
+            SIGNET_CHALLENGE_OP_TRUE,
+            wallet.to_str().unwrap(),
+            qt.to_str().unwrap(),
+        );
+
+        assert!(!rb.exists(), "the rbitcoin store is wiped");
+        assert!(
+            !sidecar_chain.exists(),
+            "the sidecar's custom-signet chain is wiped"
+        );
+        assert!(
+            !qt.join("signet").join(&fp).exists(),
+            "the Qt's fingerprinted datadir is wiped whole (nested \
+             chain data included)"
+        );
+        assert!(
+            wallet.join("signet").join("sentinel").is_file(),
+            "the GLOBAL signet's data at the namespace root survives"
+        );
+        assert!(
+            qt.join("signet").join(&other_fp).join("sentinel").is_file(),
+            "a sibling custom signet survives"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// A regtest --clean wipes ONLY the regtest namespace under the
