@@ -16,7 +16,9 @@ consensus-driven coinbase split, and a BFT clock-sync protocol keeps the
 mesh on one logical time. There is no README; the design specs live in
 `docs/BFT_TIME.md` (clock consensus), `docs/COINJOIN.md` (the
 SIGHASH_SINGLE join construction — each party signs its own leg, the
-pool only assembles and mines), and
+pool only assembles and mines), `docs/ANCHOR_NONCE.md` (the coinjoin
+anchor as the block's delegated grind field — mechanism proven
+on-chain), and
 `docs/DECENTRALIZED_MINING_STRATEGY.md` (the hash-rate trust model — read
 its "one rule" before touching `src/hashrate.rs`), and `RBITCOIN_PLAN.md`
 is the roadmap for the in-tree chain node.
