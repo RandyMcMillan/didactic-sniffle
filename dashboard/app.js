@@ -406,11 +406,17 @@ function renderMiners() {
         // changes every peer ID, so anything older than STALE_MS is a ghost
         // from a previous run.
         .filter((m) => Date.now() - m.lastSeen.getTime() <= STALE_MS)
+        // And only VERIFIED miners (designer call): a miner without a
+        // pool attestation does not appear in this table at all — the
+        // POOL MINERS list is the quorum's roster, not an announcement
+        // feed. Existence-before-verification stays visible on the
+        // peers/network views, where peers are peers.
+        .filter((m) => verifiedScore(m.peer))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     el("miner-count").textContent = rows.length;
     tb.innerHTML = "";
     if (!rows.length) {
-        tb.innerHTML = "<tr><td colspan='7' class='empty'>Waiting for miner heartbeats&hellip;</td></tr>";
+        tb.innerHTML = "<tr><td colspan='7' class='empty'>Waiting for verified miners&hellip; (pools attest after each full measurement window)</td></tr>";
         return;
     }
     for (const m of rows) {
@@ -432,16 +438,10 @@ function renderMiners() {
             "<td class='mono copyable' title='click to copy'>" + m.peer + "</td>" +
             "<td class='mono'>" + window_ + "</td>" +
             "<td class='mono'>" + m.shares + "</td>" +
-            (vs
-                ? "<td class='mono' title='" + vs.detail + "'>" + fmtHashrate(vs.median) + " H/s " +
-                  "<span class='gaps'>" + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></td>"
-                // Consensus-critical column: a miner without a pool
-                // attestation is UNVERIFIED — say exactly that (designer
-                // call: no euphemisms on the trust metric). The tooltip
-                // states when a verified number can exist: pools attest
-                // after each full BFT-timed window (15s + 3s lead + 2s
-                // grace).
-                : "<td class='mono gaps' title='no pool attestation yet — pools attest after each full measurement window (15s + 3s lead + 2s grace)'>unverified</td>") +
+            // Every row passed the verified-only filter above, so the
+            // number here is always a pool-verified median.
+            "<td class='mono' title='" + vs.detail + "'>" + fmtHashrate(vs.median) + " H/s " +
+              "<span class='gaps'>" + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></td>" +
             "<td class='mono'>" + clockBadge(m.peer) + "</td>" +
             "<td>" + ago + "s ago</td>";
         tb.appendChild(tr);
