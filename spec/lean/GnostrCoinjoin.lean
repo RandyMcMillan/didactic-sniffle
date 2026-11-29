@@ -134,3 +134,55 @@ theorem two_party_join {Pk Sig Addr Digest : Type}
   · simp [inSum, outSum]
     omega
 
+/-- THE ANCHOR IS FREE: appending zero-value outputs past the legs —
+the memo anchor's home — preserves validity. The zip truncates at
+the shorter list, so no leg ever pairs with the tail; the tail's
+values are zero, so the balance is untouched. The memo bytes can
+therefore carry anything without touching a single signature. -/
+theorem zero_tail_irrelevant {Pk Sig Addr Digest : Type}
+    (verify : Pk → Digest → Sig → Bool)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (tx : Tx Pk Sig Addr)
+    (extra : List (Addr × Nat))
+    (hzero : ∀ o ∈ extra, o.2 = 0)
+    (h : Valid verify sighash tx) :
+    Valid verify sighash ⟨tx.ins, tx.outs ++ extra, tx.fee⟩ := by
+  obtain ⟨hlen, hsig, hbal⟩ := h
+  have hzip : ∀ (ins : List (TxIn Pk Sig))
+      (outs extra : List (Addr × Nat)),
+      ins.length ≤ outs.length →
+      ins.zip (outs ++ extra) = ins.zip outs := by
+    intro ins
+    induction ins with
+    | nil => intro outs extra _; rfl
+    | cons i is ih =>
+      intro outs extra hle
+      cases outs with
+      | nil => exact absurd hle (Nat.not_succ_le_zero _)
+      | cons o os =>
+        have hle' : is.length ≤ os.length :=
+          Nat.le_of_succ_le_succ hle
+        show (i, o) :: is.zip (os ++ extra) = (i, o) :: is.zip os
+        rw [ih os extra hle']
+  have hsum : ∀ (xs : List (Addr × Nat)) (acc : Nat),
+      (∀ o ∈ xs, o.2 = 0) →
+      xs.foldl (fun a o => a + o.2) acc = acc := by
+    intro xs
+    induction xs with
+    | nil => intro acc _; rfl
+    | cons x xs ih =>
+      intro acc hxs
+      show xs.foldl (fun a o => a + o.2) (acc + x.2) = acc
+      rw [hxs x List.mem_cons_self, Nat.add_zero]
+      exact ih acc fun o ho => hxs o (List.mem_cons_of_mem x ho)
+  refine ⟨?_, ?_, ?_⟩
+  · rw [List.length_append]
+    exact Nat.le_trans hlen (Nat.le_add_right _ _)
+  · intro p hp
+    rw [hzip tx.ins tx.outs extra hlen] at hp
+    exact hsig p hp
+  · show tx.ins.foldl (fun a i => a + i.value) 0
+        = (tx.outs ++ extra).foldl (fun a o => a + o.2) 0 + tx.fee
+    rw [List.foldl_append, hsum extra _ hzero]
+    exact hbal
+

@@ -37,6 +37,10 @@
 //!     constructively: any two funded owners can form a valid
 //!     equal-output join among themselves; no third party's key
 //!     appears anywhere.
+//!   - `zero_tail_irrelevant` — the anchor is free: appending
+//!     zero-value outputs past the legs (the memo anchor's home)
+//!     preserves validity, so memo bytes can carry anything without
+//!     touching a single signature.
 //!
 //! The Rust parity tests below run the SAME properties on real
 //! cryptography: deterministic test keys (`jobs::crypto::JobKey`),
@@ -184,6 +188,58 @@ theorem two_party_join {Pk Sig Addr Digest : Type}
     · exact h2
   · simp [inSum, outSum]
     omega
+
+/-- THE ANCHOR IS FREE: appending zero-value outputs past the legs —
+the memo anchor's home — preserves validity. The zip truncates at
+the shorter list, so no leg ever pairs with the tail; the tail's
+values are zero, so the balance is untouched. The memo bytes can
+therefore carry anything without touching a single signature. -/
+theorem zero_tail_irrelevant {Pk Sig Addr Digest : Type}
+    (verify : Pk → Digest → Sig → Bool)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (tx : Tx Pk Sig Addr)
+    (extra : List (Addr × Nat))
+    (hzero : ∀ o ∈ extra, o.2 = 0)
+    (h : Valid verify sighash tx) :
+    Valid verify sighash ⟨tx.ins, tx.outs ++ extra, tx.fee⟩ := by
+  obtain ⟨hlen, hsig, hbal⟩ := h
+  have hzip : ∀ (ins : List (TxIn Pk Sig))
+      (outs extra : List (Addr × Nat)),
+      ins.length ≤ outs.length →
+      ins.zip (outs ++ extra) = ins.zip outs := by
+    intro ins
+    induction ins with
+    | nil => intro outs extra _; rfl
+    | cons i is ih =>
+      intro outs extra hle
+      cases outs with
+      | nil => exact absurd hle (Nat.not_succ_le_zero _)
+      | cons o os =>
+        have hle' : is.length ≤ os.length :=
+          Nat.le_of_succ_le_succ hle
+        show (i, o) :: is.zip (os ++ extra) = (i, o) :: is.zip os
+        rw [ih os extra hle']
+  have hsum : ∀ (xs : List (Addr × Nat)) (acc : Nat),
+      (∀ o ∈ xs, o.2 = 0) →
+      xs.foldl (fun a o => a + o.2) acc = acc := by
+    intro xs
+    induction xs with
+    | nil => intro acc _; rfl
+    | cons x xs ih =>
+      intro acc hxs
+      show xs.foldl (fun a o => a + o.2) (acc + x.2) = acc
+      rw [hxs x List.mem_cons_self, Nat.add_zero]
+      exact ih acc fun o ho => hxs o (List.mem_cons_of_mem x ho)
+  refine ⟨?_, ?_, ?_⟩
+  · rw [List.length_append]
+    exact Nat.le_trans hlen (Nat.le_add_right _ _)
+  · intro p hp
+    rw [hzip tx.ins tx.outs extra hlen] at hp
+    exact hsig p hp
+  · show tx.ins.foldl (fun a i => a + i.value) 0
+        = (tx.outs ++ extra).foldl (fun a o => a + o.2) 0 + tx.fee
+    rw [List.foldl_append, hsum extra _ hzero]
+    exact hbal
 "#;
 }
 
@@ -405,6 +461,39 @@ mod tests {
         assert!(
             !f.k1.verify_der(&d0, &f.sig1),
             "the redirected leg's signature must NOT verify"
+        );
+    }
+
+    /// `zero_tail_irrelevant` on real cryptography: append the
+    /// zero-value OP_RETURN memo anchor past the legs and every leg
+    /// signature still verifies — SIGHASH_SINGLE commits to the
+    /// leg's own output only — and the balance is untouched. A
+    /// NONZERO append breaks the balance: value cannot ride the
+    /// tail.
+    #[test]
+    fn appending_the_zero_value_anchor_preserves_every_signature() {
+        let f = build_join();
+        let mut anchored = f.tx.clone();
+        let mut spk = vec![0x6a, 0x14];
+        spk.extend_from_slice(&[0x42; 20]);
+        anchored.output.push(TxOut {
+            value: Amount::from_sat(0),
+            script_pubkey: ScriptBuf::from(spk),
+        });
+        let d0 = digest_of(&anchored, 0, &f.spk1, f.v1);
+        let d1 = digest_of(&anchored, 1, &f.spk2, f.v2);
+        assert!(
+            f.k1.verify_der(&d0, &f.sig1),
+            "the anchor sits outside leg 0's signature"
+        );
+        assert!(
+            f.k2.verify_der(&d1, &f.sig2),
+            "the anchor sits outside leg 1's signature"
+        );
+        assert!(model_balanced(&[f.v1, f.v2], &[60_000, 60_000, 0], 3_000));
+        assert!(
+            !model_balanced(&[f.v1, f.v2], &[60_000, 60_000, 1], 3_000),
+            "a nonzero tail breaks the balance — value cannot hide"
         );
     }
 
