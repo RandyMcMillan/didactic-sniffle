@@ -18,6 +18,7 @@ pub mod anchor_spec;
 pub mod audit;
 pub mod crypto;
 pub mod entity;
+pub mod memo;
 pub mod payout;
 pub mod sealed;
 pub mod submit;
