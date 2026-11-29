@@ -1,14 +1,28 @@
 # Network support: the full matrix and the plan
 
-rbitcoin v0.9.2 validates five networks (`--network
-mainnet|testnet|testnet4|signet|regtest`). The pool stack today boots
-three of them (`ChainNet::{Regtest, Testnet5, Signet}`). This is the
-plan for the rest — with one permanent exclusion:
+rbitcoin v0.9.2+ validates six networks (`--network
+mainnet|testnet|testnet4|testnet5|signet|regtest`). The pool stack
+today boots three of them (`ChainNet::{Regtest, Testnet5, Signet}`).
+This is the plan for the rest — and the direction has changed
+(designer note, 2026-11-29): **the stack is working toward MAINNET
+MINING.** Mainnet is the destination, not a forbidden case. What
+stands from the old rule is the safety, not the prohibition:
 
-**Mainnet is a hard stop.** The repo's security rule stands
-(AGENTS.md; rbitcoin/AGENTS.md): never point this stack at mainnet,
-never open a mainnet datadir here. `ChainNet` gains no mainnet
-variant; `--chain mainnet` stays unparseable. This is not a phase.
+- The dev/demo box never points at mainnet by accident: no mainnet
+  default anywhere, and a mainnet boot requires explicit operator
+  opt-in (a `--chain mainnet` plus an operator-supplied payout
+  address — never a committed key: the test-vector key is PUBLIC, so
+  real coins to it are spendable by anyone).
+- Helpers are written chain-generic so mainnet is configuration, not
+  a rewrite. The address layer is already machine-checked for it:
+  the GnostrAddress spec models `Chain.mainnet` (`bc` hrp) with
+  separation theorems (`mainnet_separate`, `mainnet_regtest_separate`)
+  — a mainnet coinbase address can never collide with any
+  test-network address — and `ChainNet::validated_payout_addr` is the
+  override seam that will hold an operator's bc1… address to the same
+  network-match rule. The bridge, header walk, batch RPC, `--connect`
+  fast sync, `--no-seeds` isolation, and the sync heartbeat are all
+  chain-generic today.
 
 ## Target matrix
 
@@ -20,7 +34,7 @@ variant; `--chain mainnet` stays unparseable. This is not a phase.
 | signet (Custom) | ✓ today | ✓ | `tb` | `signet-<fp8>` | isolated, pool-minted |
 | **testnet3** | planned | stock Core v32 | `tb` | `testnet` | like Global signet |
 | **testnet4** | planned | stock Core v32 | `tb` | `testnet4` | like Global signet |
-| mainnet | **never** | **never** | — | — | hard stop |
+| **mainnet** | the destination | stock Core v32 | `bc` | `mainnet` | like Global signet; operator-supplied payout (opt-in only, never a default) |
 
 ## What a new public network needs (the Global-signet shape, reused)
 

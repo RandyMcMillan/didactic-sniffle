@@ -138,7 +138,39 @@ impl ChainNet {
         }
     }
 
-    /// Only regtest bootstraps its own chain (the maturity pad below
+    /// The Bitcoin-network identity for address validation.
+    fn bitcoin_network(self) -> bitcoin::Network {
+        match self {
+            Self::Regtest => bitcoin::Network::Regtest,
+            Self::Testnet5 => bitcoin::Network::Testnet,
+            Self::Signet => bitcoin::Network::Signet,
+        }
+    }
+
+    /// Validate an operator-supplied payout address for `net` — the
+/// mainnet-readiness seam (the design destination: mainnet mining
+/// with operator-supplied payout config, never a committed key; the
+/// test-vector key is PUBLIC, so real coins to it are spendable by
+/// anyone). Defaults stay `ChainNet::payout_addr`; an override must
+/// parse and match the chain's network — the machine-checked basis is
+/// the GnostrAddress separation theorems (bc1/tb1/bcrt1 can never
+/// collide).
+pub fn validated_payout_addr(
+    addr: &str,
+    net: ChainNet,
+) -> Result<String, String> {
+    use std::str::FromStr;
+    let parsed = bitcoin::Address::from_str(addr)
+        .map_err(|e| format!("payout address does not parse: {e}"))?;
+    parsed
+        .require_network(net.bitcoin_network())
+        .map(|a| a.to_string())
+        .map_err(|e| {
+            format!("payout address does not match {}: {e}", net.as_str())
+        })
+}
+
+/// Only regtest bootstraps its own chain (the maturity pad below
     /// height 101). Testnet5 is mined for real or not at all; custom
     /// signet mints via `--signet-block-time` when the operator asks.
     pub fn bootstrap(self) -> bool {
@@ -3562,6 +3594,43 @@ mod tests {
         assert_eq!(chain_info_height(info, "headers"), Some(332898));
         assert_eq!(chain_info_height(info, "nope"), None);
         assert_eq!(chain_info_height("not json", "headers"), None);
+    }
+
+    /// The payout override seam validates against the chain's
+    /// network: each committed const passes on its own chain, a
+    /// tb1… address is refused on regtest (and vice versa), garbage
+    /// is refused — the mainnet-readiness property (an operator's
+    /// bc1… override will be held to the same rule).
+    #[test]
+    fn validated_payout_addr_enforces_the_chain_network() {
+        for net in [ChainNet::Regtest, ChainNet::Testnet5, ChainNet::Signet] {
+            assert_eq!(
+                ChainNet::validated_payout_addr(net.payout_addr(), net)
+                    .unwrap(),
+                net.payout_addr(),
+                "{net:?} accepts its own const"
+            );
+        }
+        assert!(
+            ChainNet::validated_payout_addr(
+                TESTNET5_PAYOUT_ADDR,
+                ChainNet::Regtest
+            )
+            .is_err(),
+            "a tb1… address must not pay a regtest coinbase"
+        );
+        assert!(
+            ChainNet::validated_payout_addr(
+                REGTEST_PAYOUT_ADDR,
+                ChainNet::Signet
+            )
+            .is_err(),
+            "a bcrt1… address must not pay a signet coinbase"
+        );
+        assert!(
+            ChainNet::validated_payout_addr("not-an-address", ChainNet::Signet)
+                .is_err()
+        );
     }
 
     /// The private-pool preflight matches flags out of --help text.

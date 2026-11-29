@@ -253,18 +253,24 @@ def renderAddr (hrp : List Char) (prog : List Nat) : List Char :=
   hrp ++ ['1'] ++ (data ++ createChecksum hrp data).map renderChar
 
 /-- The chain the pool boots on, for payout-address purposes: the
-address depends on the chain ONLY through the bech32 hrp. -/
+address depends on the chain ONLY through the bech32 hrp. `mainnet`
+is the design destination (operator-supplied payout config, never a
+committed key) — modeled now so the address layer is machine-checked
+for it before it is ever mined. -/
 inductive Chain
   | regtest
   | testnet5
   | signet
+  | mainnet
 
-/-- The bech32 hrp per chain: regtest is `bcrt`; testnet5 and the
-(global or custom) signet share the testnet hrp `tb`. -/
+/-- The bech32 hrp per chain: mainnet is `bc`, regtest is `bcrt`;
+testnet5 and the (global or custom) signet share the testnet hrp
+`tb`. -/
 def hrp : Chain → List Char
   | .regtest => "bcrt".toList
   | .testnet5 => "tb".toList
   | .signet => "tb".toList
+  | .mainnet => "bc".toList
 
 /-- The pool payout address for a witness program on a chain. -/
 def payoutAddress (c : Chain) (prog : List Nat) : List Char :=
@@ -283,6 +289,26 @@ theorem regtest_separate (p q : List Nat) :
     payoutAddress .regtest p ≠ payoutAddress .testnet5 q := by
   intro h
   have hh := congrArg List.head? h
+  simp [payoutAddress, renderAddr, hrp] at hh
+
+/-- Mainnet payouts can never collide with ANY test-hrp payout: `bc1`
+and `tb1` differ at the first character. A mainnet coinbase address
+can never be mistaken for a test-network one — the property that
+makes an operator-supplied mainnet payout address safe to validate
+by hrp alone. -/
+theorem mainnet_separate (p q : List Nat) :
+    payoutAddress .mainnet p ≠ payoutAddress .testnet5 q := by
+  intro h
+  have hh := congrArg List.head? h
+  simp [payoutAddress, renderAddr, hrp] at hh
+
+/-- Mainnet and regtest are distinct too (`bc1` vs `bcrt1` — the
+separator position differs: mainnet's hrp is a strict prefix of
+regtest's, but the strings diverge at index 2, '1' vs 'r'). -/
+theorem mainnet_regtest_separate (p q : List Nat) :
+    payoutAddress .mainnet p ≠ payoutAddress .regtest q := by
+  intro h
+  have hh := congrArg (fun l => (l.drop 2).head?) h
   simp [payoutAddress, renderAddr, hrp] at hh
 
 /-- Parse a bech32 address string: split at the separator, decode the
@@ -596,6 +622,34 @@ mod tests {
                 "mode parity on {net:?}"
             );
         }
+    }
+
+    /// Mainnet readiness, mirrored from the Lean theorems: the model
+    /// renders a mainnet (bc1…) address for the same program, it
+    /// parses back with the bc hrp, and it can never collide with the
+    /// test-hrp or regtest renders (the machine-checked separation,
+    /// exercised through the Rust mirror). Production's bitcoin crate
+    /// agrees the string is a valid mainnet P2WPKH address.
+    #[test]
+    fn mainnet_render_separated_and_valid() {
+        let bc = model_render_addr("bc", &PAYOUT_PROGRAM);
+        assert!(bc.starts_with("bc1q"), "mainnet hrp: {bc}");
+        let parsed = model_parse_addr(&bc).expect("model parses mainnet");
+        assert_eq!(parsed.0, "bc");
+        assert_eq!(parsed.2, PAYOUT_PROGRAM);
+        let tb = model_render_addr("tb", &PAYOUT_PROGRAM);
+        let bcrt = model_render_addr("bcrt", &PAYOUT_PROGRAM);
+        assert_ne!(bc, tb, "mainnet vs test-hrp");
+        assert_ne!(bc, bcrt, "mainnet vs regtest");
+        // Production agrees it is a mainnet address (and only that).
+        let prod = Address::from_str(&bc)
+            .expect("production parses the model's mainnet render")
+            .require_network(Network::Bitcoin)
+            .expect("bc1… is Bitcoin-network");
+        assert_eq!(
+            prod.script_pubkey(),
+            ScriptBuf::new_p2wpkh(&WPubkeyHash::from_byte_array(PAYOUT_PROGRAM))
+        );
     }
 
     /// A single flipped character is rejected by the model's checksum
