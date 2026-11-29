@@ -9,6 +9,11 @@
 //!
 //! ```text
 //! [tip hash 32][flags 1]
+//!   flags & FLAG_NONCE:     [nonce 8 LE] — the block assembler's
+//!                           grind field (zero_tail_irrelevant: no
+//!                           signature covers it, so incrementing it
+//!                           re-roots the merkle tree without
+//!                           invalidating a single leg)
 //!   flags & FLAG_PLAINTEXT: [len 1][plaintext bytes]
 //!   flags & FLAG_SEALED:    [count 1] then per entry:
 //!       [key-id 20][ephemeral 33][iv 12][len 2 BE][ciphertext+tag]
@@ -35,6 +40,7 @@ use super::sealed::{open_memo, seal_deterministic, SealedEnvelope};
 
 pub const FLAG_PLAINTEXT: u8 = 1;
 pub const FLAG_SEALED: u8 = 2;
+pub const FLAG_NONCE: u8 = 4;
 
 /// The documented non-secret demo pool memo key — same status as the
 /// `pleb`/`pleb` RPC credentials. Deployments inject a secret key;
@@ -67,6 +73,10 @@ pub struct SealedMemoEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemoSection {
     pub tip: [u8; 32],
+    /// The block assembler's grind field, when present: incrementing
+    /// it re-roots the merkle tree without touching a leg signature
+    /// (GnostrCoinjoin.zero_tail_irrelevant).
+    pub nonce: Option<u64>,
     pub plaintext_memo: Option<Vec<u8>>,
     pub entries: Vec<SealedMemoEntry>,
 }
@@ -74,16 +84,22 @@ pub struct MemoSection {
 /// Build the payload. `memos` pairs each recipient pubkey with its
 /// plaintext; entries are canonically sorted by key-id so every
 /// coordinator emits identical bytes regardless of party order.
+/// `nonce` reserves the assembler's grind field (the pool writes 0;
+/// a delegated miner increments it).
 pub fn build_section(
     pool_memo_key: &[u8; 32],
     tip: &[u8; 32],
     window: u64,
+    nonce: Option<u64>,
     plaintext_memo: Option<&[u8]>,
     memos: &[(PublicKey, Vec<u8>)],
 ) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     out.extend_from_slice(tip);
     let mut flags = 0u8;
+    if nonce.is_some() {
+        flags |= FLAG_NONCE;
+    }
     if plaintext_memo.is_some() {
         flags |= FLAG_PLAINTEXT;
     }
@@ -91,6 +107,9 @@ pub fn build_section(
         flags |= FLAG_SEALED;
     }
     out.push(flags);
+    if let Some(n) = nonce {
+        out.extend_from_slice(&n.to_le_bytes());
+    }
     if let Some(pt) = plaintext_memo {
         if pt.len() > u8::MAX as usize {
             return Err("plaintext memo over 255 bytes".into());
@@ -134,6 +153,16 @@ pub fn parse_section(data: &[u8]) -> Result<MemoSection, String> {
     let tip: [u8; 32] = data[..32].try_into().unwrap();
     let flags = data[32];
     let mut off = 33usize;
+    let nonce = if flags & FLAG_NONCE != 0 {
+        if data.len() < off + 8 {
+            return Err("truncated nonce".into());
+        }
+        let n = u64::from_le_bytes(data[off..off + 8].try_into().unwrap());
+        off += 8;
+        Some(n)
+    } else {
+        None
+    };
     let plaintext_memo = if flags & FLAG_PLAINTEXT != 0 {
         let len =
             *data.get(off).ok_or("truncated plaintext memo length")? as usize;
@@ -181,6 +210,7 @@ pub fn parse_section(data: &[u8]) -> Result<MemoSection, String> {
     }
     Ok(MemoSection {
         tip,
+        nonce,
         plaintext_memo,
         entries,
     })
@@ -240,12 +270,14 @@ mod tests {
             &KEY,
             &TIP,
             7,
+            Some(42),
             Some(b"miner memo stays plaintext"),
             &memos,
         )
         .unwrap();
         let section = parse_section(&data).unwrap();
         assert_eq!(section.tip, TIP);
+        assert_eq!(section.nonce, Some(42));
         assert_eq!(
             section.plaintext_memo.as_deref(),
             Some(b"miner memo stays plaintext".as_slice())
@@ -262,8 +294,8 @@ mod tests {
             .collect();
         let mut backward = forward.clone();
         backward.reverse();
-        let a = build_section(&KEY, &TIP, 7, None, &forward).unwrap();
-        let b = build_section(&KEY, &TIP, 7, None, &backward).unwrap();
+        let a = build_section(&KEY, &TIP, 7, None, None, &forward).unwrap();
+        let b = build_section(&KEY, &TIP, 7, None, None, &backward).unwrap();
         assert_eq!(a, b, "entry order must not change the payload");
     }
 
@@ -274,7 +306,7 @@ mod tests {
             .iter()
             .map(|(_, pk, pt)| (*pk, pt.clone()))
             .collect();
-        let data = build_section(&KEY, &TIP, 7, None, &memos).unwrap();
+        let data = build_section(&KEY, &TIP, 7, None, None, &memos).unwrap();
         let section = parse_section(&data).unwrap();
         for (sk, pk, pt) in &parties {
             let id = key_id(pk);
@@ -296,7 +328,7 @@ mod tests {
         let parties = three_parties();
         let memos: Vec<(PublicKey, Vec<u8>)> =
             vec![(parties[0].1, parties[0].2.clone())];
-        let data = build_section(&KEY, &TIP, 7, None, &memos).unwrap();
+        let data = build_section(&KEY, &TIP, 7, None, None, &memos).unwrap();
         let section = parse_section(&data).unwrap();
         let other_tip = [6u8; 32];
         assert!(open_entry(
@@ -316,7 +348,8 @@ mod tests {
             .iter()
             .map(|(_, pk, pt)| (*pk, pt.clone()))
             .collect();
-        let data = build_section(&KEY, &TIP, 7, Some(b"pt"), &memos).unwrap();
+        let data =
+            build_section(&KEY, &TIP, 7, None, Some(b"pt"), &memos).unwrap();
         for cut in [10, 33, 35, data.len() - 5] {
             assert!(
                 parse_section(&data[..cut]).is_err(),
@@ -330,11 +363,33 @@ mod tests {
 
     #[test]
     fn empty_section_is_just_tip_and_zero_flags() {
-        let data = build_section(&KEY, &TIP, 7, None, &[]).unwrap();
+        let data = build_section(&KEY, &TIP, 7, None, None, &[]).unwrap();
         assert_eq!(data.len(), 33);
         let section = parse_section(&data).unwrap();
         assert!(section.plaintext_memo.is_none());
         assert!(section.entries.is_empty());
+    }
+
+    /// The assembler's grind field: present when written, absent
+    /// otherwise, and the bytes sit right after the flags — the
+    /// field a delegated miner increments to re-root the merkle
+    /// tree (zero_tail_irrelevant).
+    #[test]
+    fn nonce_roundtrips_and_sits_after_flags() {
+        let data = build_section(&KEY, &TIP, 7, Some(0x0102030405060708), None, &[])
+            .unwrap();
+        assert_eq!(data.len(), 32 + 1 + 8);
+        assert_eq!(data[32], FLAG_NONCE);
+        assert_eq!(
+            &data[33..41],
+            &0x0102030405060708u64.to_le_bytes(),
+            "little-endian for the increment"
+        );
+        let section = parse_section(&data).unwrap();
+        assert_eq!(section.nonce, Some(0x0102030405060708));
+        let absent = build_section(&KEY, &TIP, 7, None, None, &[]).unwrap();
+        assert_eq!(parse_section(&absent).unwrap().nonce, None);
+        assert!(parse_section(&data[..37]).is_err(), "truncated nonce");
     }
 
     #[test]

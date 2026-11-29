@@ -2623,6 +2623,10 @@ fn build_join(
         &crate::jobs::memo::demo_pool_memo_key(),
         &tip_arr,
         height,
+        // The assembler's grind field, written 0: a delegated miner
+        // increments it to re-root the merkle tree without touching
+        // a leg signature (zero_tail_irrelevant, proven live in E1).
+        Some(0),
         plaintext.as_deref().map(str::as_bytes),
         &memos,
     )

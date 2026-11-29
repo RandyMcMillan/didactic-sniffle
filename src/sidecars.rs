@@ -862,6 +862,7 @@ mod tests {
             &tip,
             9,
             None,
+            None,
             &[(pk, b"hello party".to_vec())],
         )
         .unwrap();
@@ -885,6 +886,7 @@ mod tests {
             &tip,
             9,
             None,
+            None,
             &parties,
         )
         .unwrap();
@@ -904,6 +906,7 @@ mod tests {
                 &crate::jobs::memo::demo_pool_memo_key(),
                 &tip,
                 9,
+                None,
                 Some(b"hi"),
                 &[],
             )
