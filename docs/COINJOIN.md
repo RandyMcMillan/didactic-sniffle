@@ -140,6 +140,18 @@ top-up right-sizes parties that lack one. `GnostrCoinjoin.
 fee_within_cap` proves the guarantee: per-leg cap ⇒ total fee
 ≤ n × cap.
 
+**The pool does not harvest excess — by policy and by construction.**
+The assembler picks the legs, so a pool that profited from excess
+would be engineering the mistake, not capitalizing on it; and on a
+public network the excess goes to whoever mines the block, so
+"keeping" it mostly subsidizes competitors. The legitimate fee is
+explicit, small, and bounded: payment for the block space the join
+consumes — in the demo it recirculates through the verified split.
+The industry norm is the same: mistake-fees get returned (F2Pool
+returned Paxos's 20.5 BTC, 2023), coordinator fees are disclosed
+(Wasabi, JoinMarket), and pools that skimmed (Deepbit's era) are
+remembered for it.
+
 ## The memo anchor
 
 The OP_RETURN's payload is the memo section (`src/jobs/memo.rs`):
