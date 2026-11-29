@@ -980,7 +980,7 @@ function renderPeers() {
                         "<span class='topic-tag' style='color:" + (topicColor(t) || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
                 (m
                     ? "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
-                      (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s <span class='gaps'>self-reported</span></dd>" : "") +
+
                       (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
                           (Array.isArray(m.nonce.gaps) && m.nonce.gaps.length
                               ? " · gaps " + m.nonce.gaps.map((g) => fmtNonce(g[0]) + "–" + fmtNonce(g[1])).join(", ")
@@ -1523,7 +1523,11 @@ function openMeshDetail(id) {
     el("md-miner").innerHTML = m
         ? "<dl class='peer-detail'>" +
           "<dt>Shares</dt><dd>" + m.shares + "</dd>" +
-          (m.hashrate ? "<dt>Hashrate</dt><dd>" + fmtNonce(m.hashrate) + " H/s <span class='gaps'>self-reported</span></dd>" : "") +
+          // No self-reported hashrate here — ever (the designer's one
+          // rule: pools verify, self-reports are never trusted, and a
+          // number on screen reads as trusted no matter the label).
+          // The only hashrate this card shows is the pool-verified one.
+
           (vs ? "<dt>Verified H/s</dt><dd title='" + vs.detail + "'>" + fmtHashrate(vs.median) +
               " H/s <span class='gaps'>pool-verified · " + vs.count + " pool" + (vs.count > 1 ? "s" : "") + "</span></dd>" : "") +
           (m.nonce ? "<dt>Nonce</dt><dd>start " + m.nonce.start + " · stride " + m.nonce.stride +
