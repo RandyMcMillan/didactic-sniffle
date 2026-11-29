@@ -128,6 +128,25 @@ impl Dashboard {
                 assets.display()
             );
         }
+        // The pool's own build stamp, served beside the UI: the agent
+        // card must show OUR cargo version + build hash — the wire
+        // AgentVersion is the vendored kubo fork's override
+        // ('gnostr-pool/0.43.1') and says nothing about the pool build
+        // (the designer's report). A dedicated dir, NOT the repo root:
+        // the repo config carries the node's private key.
+        let www = repo.join("www");
+        if std::fs::create_dir_all(&www).is_ok() {
+            let info = format!(
+                "{{\"name\":\"gnostr-pool\",\"version\":\"{}\",\"git\":\"{}\"}}",
+                env!("CARGO_PKG_VERSION"),
+                env!("BUILD_GIT_HASH")
+            );
+            if std::fs::write(www.join("build-info.json"), info).is_ok()
+                && !node.add_static("/build", &www.to_string_lossy())
+            {
+                eprintln!("warning: dashboard: failed to mount /build");
+            }
+        }
         node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))
             .ok_or_else(|| {
                 crate::last_error()

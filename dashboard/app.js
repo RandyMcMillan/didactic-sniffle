@@ -138,6 +138,7 @@ const PROTOCOL_DEFAULT = (() => {
 
 const state = {
     self: null,          // /api/v0/id response
+    buildInfo: null,     // /build/build-info.json (pool cargo version + git)
     peers: [],           // swarm peers
     topicPeers: {},      // topic -> [peer id]
     nodes: {},           // peerId -> {api?, self?, leaf?} (network view)
@@ -508,9 +509,28 @@ function renderProtocol() {
     const a = el("local-agent");
     if (!a || !state.self) return;
     const chain = poolChain();
-    a.textContent = fmtAgent(state.self.AgentVersion) +
+    // The card shows the POOL build (cargo version + build hash, served
+    // by the dashboard node at /build/build-info.json) — never the wire
+    // AgentVersion, which is the vendored kubo fork's override
+    // ("gnostr-pool/0.43.1") and says nothing about the pool build.
+    const build = state.buildInfo
+        ? "gnostr-pool/" + state.buildInfo.version +
+          " (" + state.buildInfo.git + ")"
+        : fmtAgent(state.self.AgentVersion);
+    a.textContent = build +
         "  (protocol " + poolProtocol() + (chain ? " · bitcoin " + chain : "") + ")";
     renderChainBadge();
+}
+
+// Fetch the pool build stamp once; re-render the card when it lands.
+async function loadBuildInfo() {
+    try {
+        const r = await fetch("/build/build-info.json");
+        if (r.ok) {
+            state.buildInfo = await r.json();
+            renderProtocol();
+        }
+    } catch { /* older dashboard node without /build — card falls back */ }
 }
 
 // Network name in the chrome of every page: a badge next to the brand and
@@ -2336,6 +2356,7 @@ function startStreams() {
 // node start; retry briefly), then open the streams — they must join the
 // chain-scoped topics, not the legacy unscoped names.
 (async () => {
+    loadBuildInfo();
     for (let i = 0; i < 10 && !wireChain; i++) {
         wireChain = await detectChain();
         if (!wireChain) {
