@@ -523,15 +523,34 @@ function renderProtocol() {
     renderChainBadge();
 }
 
-// Fetch the pool build stamp once; re-render the card when it lands.
+// Fetch the pool build stamp once; re-render the card and the header
+// brand when it lands.
 async function loadBuildInfo() {
     try {
         const r = await fetch("/build/build-info.json");
         if (r.ok) {
             state.buildInfo = await r.json();
             renderProtocol();
+            renderBrandVersion();
         }
     } catch { /* older dashboard node without /build — card falls back */ }
+}
+
+// The build stamp in the header brand, on EVERY page (designer ask):
+// "gnostr-pool 0.5.19 (hash)" always visible, so any screenshot or
+// glance at any tab identifies the exact build. Idempotent.
+function renderBrandVersion() {
+    if (!state.buildInfo) return;
+    const brand = document.querySelector(".brand");
+    if (!brand) return;
+    let span = brand.querySelector(".brand-version");
+    if (!span) {
+        span = document.createElement("span");
+        span.className = "brand-version mono";
+        brand.appendChild(span);
+    }
+    span.textContent = state.buildInfo.version +
+        " (" + state.buildInfo.git + ")";
 }
 
 // Network name in the chrome of every page: a badge next to the brand and
