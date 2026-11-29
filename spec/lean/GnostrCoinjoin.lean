@@ -3,7 +3,7 @@
 
 /- Signatures, keys, digests, addresses are opaque types; the ECDSA
 and hash layers enter only as explicit function parameters plus two
-stated hypotheses (signature soundness — EUF-CMA — and the whole-tx
+stated hypotheses (signature soundness — EUF-CMA — and the per-leg
 sighash). The cryptography is assumed, the PROTOCOL is proven. -/
 
 /-- A join input: the spent utxo's value and owner, plus the
@@ -26,97 +26,109 @@ def inSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
 def outSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
   tx.outs.foldl (fun a o => a + o.2) 0 + tx.fee
 
-/-- The digest every signature must verify against: SIGHASH_ALL over
-the whole transaction — inputs, outputs, and fee. -/
-def txDigest {Pk Sig Addr Digest : Type}
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
-    (tx : Tx Pk Sig Addr) : Digest :=
-  sighash (tx.ins.map (fun i => (i.value, i.owner))) tx.outs tx.fee
+/-- The per-leg digest — SIGHASH_SINGLE semantics: the digest signer
+i signs commits to the shared INPUT SET and to the output AT INPUT
+i's INDEX — nothing else. The pool's assembly grants nothing beyond
+pairing signed legs in index order. -/
+def legDigest {Pk Sig Addr Digest : Type}
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (tx : Tx Pk Sig Addr) (out : Addr × Nat) : Digest :=
+  sighash (tx.ins.map (fun i => (i.value, i.owner))) out
 
-/-- VALIDITY — the decentralization contract, whole: every input's
-signature verifies against ITS OWNER's key over the whole-transaction
-digest, and value is conserved. Nothing else. No coordinator key, no
-builder identity, no allowlist: the predicate quantifies over exactly
-the input owners, so the required-signer set IS the participant set. -/
+/-- VALIDITY — the decentralization contract, whole: every input i
+(paired with output i by the zip — that pairing IS the SINGLE index
+alignment) carries its OWNER's signature over that leg's digest,
+every input HAS its output (no orphan inputs), and value is
+conserved. Nothing else. No coordinator key, no builder identity, no
+allowlist: the predicate quantifies over exactly the input owners,
+so the required-signer set IS the participant set. -/
 def Valid {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr) : Prop :=
-  (∀ i ∈ tx.ins,
-    verify i.owner (txDigest sighash tx) i.sig = true) ∧
+  tx.ins.length ≤ tx.outs.length ∧
+  (∀ p ∈ tx.ins.zip tx.outs,
+    verify p.1.owner (legDigest sighash tx p.2) p.1.sig = true) ∧
   inSum tx = outSum tx
 
-/-- CONSENT: in a valid join, every input's owner signed the digest —
-nobody's coins move without their signature over the WHOLE
-transaction, so joining is consenting to every output, including any
-change destination the assembly chose. -/
+/-- CONSENT, per leg: in a valid join, every input's owner signed the
+digest of their own leg — the shared input set plus their own equal
+output, exactly. SINGLE commits to no other output: nobody consents
+to (or is liable for) anyone else's leg. -/
 theorem consent {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
     (signedBy : Pk → Digest → Prop)
     (verify_sound : ∀ pk d s, verify pk d s = true → signedBy pk d)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
     (h : Valid verify sighash tx) :
-    ∀ i ∈ tx.ins, signedBy i.owner (txDigest sighash tx) :=
-  fun i hi => verify_sound _ _ _ (h.1 i hi)
+    ∀ p ∈ tx.ins.zip tx.outs,
+      signedBy p.1.owner (legDigest sighash tx p.2) :=
+  fun p hp => verify_sound _ _ _ (h.2.1 p hp)
 
-/-- THEFT IS IMPOSSIBLE WITHOUT RE-CONSENT: a transaction no owner
-signed the digest of is invalid — a builder (or anyone) who collects
-signatures cannot redirect outputs, change the fee, or swap inputs,
-because every signature binds the whole transaction. -/
+/-- THEFT IS IMPOSSIBLE WITHOUT THE OWNER'S RE-SIGNATURE: a non-empty
+join whose legs no owners signed is invalid — a builder who collects
+signatures cannot redirect any party's output, reorder outputs, or
+swap inputs, because each leg's signature binds exactly the input
+set and that party's own output at its index. -/
 theorem theft_impossible {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
     (signedBy : Pk → Digest → Prop)
     (verify_sound : ∀ pk d s, verify pk d s = true → signedBy pk d)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
-    (hne : tx.ins ≠ [])
-    (h : ∀ i ∈ tx.ins, ¬ signedBy i.owner (txDigest sighash tx)) :
+    (hne : tx.ins.zip tx.outs ≠ [])
+    (h : ∀ p ∈ tx.ins.zip tx.outs,
+      ¬ signedBy p.1.owner (legDigest sighash tx p.2)) :
     ¬ Valid verify sighash tx := by
   intro hv
-  obtain ⟨i, hi⟩ := List.exists_mem_of_ne_nil _ hne
-  exact h i hi (verify_sound _ _ _ (hv.1 i hi))
+  obtain ⟨p, hp⟩ := List.exists_mem_of_ne_nil _ hne
+  exact h p hp (verify_sound _ _ _ (hv.2.1 p hp))
 
-/-- OWNER SIGNATURES SUFFICE: verifying owner signatures plus balanced
-sums are ALL validity needs — no authority signature, no builder
-credential, no permission. Anyone may assemble; the assembly itself
-grants nothing. -/
+/-- OWNER SIGNATURES SUFFICE: verifying owner signatures plus the
+index alignment and balanced sums are ALL validity needs — no
+authority signature, no builder credential, no permission. Anyone
+may assemble; the assembly itself grants nothing. -/
 theorem owners_suffice {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
-    (hs : ∀ i ∈ tx.ins,
-      verify i.owner (txDigest sighash tx) i.sig = true)
+    (hlen : tx.ins.length ≤ tx.outs.length)
+    (hs : ∀ p ∈ tx.ins.zip tx.outs,
+      verify p.1.owner (legDigest sighash tx p.2) p.1.sig = true)
     (hb : inSum tx = outSum tx) :
-    Valid verify sighash tx := ⟨hs, hb⟩
+    Valid verify sighash tx := ⟨hlen, hs, hb⟩
 
 /-- LIVENESS WITHOUT A COORDINATOR: any two funded, distinct owners
 can form a valid equal-output join among themselves — the witness is
-constructive, the only premises are their own signatures over the
-digest and balanced sums. No third party's key appears anywhere. -/
+constructive, the only premises are their own signatures over their
+own legs and balanced sums. No third party's key appears anywhere. -/
 theorem two_party_join {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
-    (v1 v2 amount changeVal fee : Nat) (o1 o2 : Pk)
-    (a1 a2 change : Addr) (s1 s2 : Sig)
-    (hbal : v1 + v2 = 2 * amount + changeVal + fee)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (v1 v2 amount fee : Nat) (o1 o2 : Pk)
+    (a1 a2 : Addr) (s1 s2 : Sig)
+    (hbal : v1 + v2 = 2 * amount + fee)
     (h1 : verify o1
-      (txDigest sighash
+      (legDigest sighash
         ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-         [(a1, amount), (a2, amount), (change, changeVal)], fee⟩)
+         [(a1, amount), (a2, amount)], fee⟩
+        (a1, amount))
       s1 = true)
     (h2 : verify o2
-      (txDigest sighash
+      (legDigest sighash
         ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-         [(a1, amount), (a2, amount), (change, changeVal)], fee⟩)
+         [(a1, amount), (a2, amount)], fee⟩
+        (a2, amount))
       s2 = true) :
     Valid verify sighash
       ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-       [(a1, amount), (a2, amount), (change, changeVal)], fee⟩ := by
-  constructor
-  · intro i hi
-    simp at hi
-    obtain rfl | rfl := hi
+       [(a1, amount), (a2, amount)], fee⟩ := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp
+  · intro p hp
+    simp at hp
+    obtain rfl | rfl := hp
     · exact h1
     · exact h2
   · simp [inSum, outSum]

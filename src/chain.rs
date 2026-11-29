@@ -2198,8 +2198,10 @@ pub fn start_coinjoin_spam(chain: &str) {
 /// the height (see the draw helpers), so every coordinator replays
 /// the same economy and the GUI tells a coherent story: varying
 /// CoinJoin membership and sizes, normal users paying each other,
-/// and occasional utxo consolidations. Transactions are zero-fee —
-/// only the pool's own mining includes them.
+/// and occasional utxo consolidations. Joins pay their excess
+/// (inputs minus the equal outputs) as the fee — SIGHASH_SINGLE
+/// leaves the excess nowhere else to go; consolidations are
+/// zero-fee; peer payments ride the wallet's sendtoaddress.
 /// Wallet calls with node fallback: the demo users live on the
 /// sidecar (with a Qt mirror); the miner reward wallets live on the
 /// Qt node when the GUI is up, otherwise the sidecar. Sidecar first,

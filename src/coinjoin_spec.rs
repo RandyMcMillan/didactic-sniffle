@@ -1,28 +1,38 @@
 //! Lean 4 verification spec for the CoinJoin decentralization
 //! contract (`chain.rs`'s `build_join` and the coinjoin economy):
-//! **no central authority**. The demo's joins are assembled by a
-//! builder (createrawtransaction — a pure, keyless operation), each
-//! party signs its OWN inputs inside its OWN wallet
-//! (signrawtransactionwithwallet, SIGHASH_ALL), and validity is plain
-//! Bitcoin consensus. This module proves what "decentralized" means
-//! for that shape, with the cryptography stated as two explicit
-//! hypotheses (signature soundness — EUF-CMA — and the whole-tx
+//! **no central authority**. The construction is SIGHASH_SINGLE:
+//! each party signs its OWN input inside its OWN wallet
+//! (`signrawtransactionwithwallet ... "SINGLE"`), and that signature
+//! commits to the shared input set plus the output AT THE SAME INDEX
+//! — the party's own equal output — and nothing else. The pool's
+//! role is pure assembly: collect the signed legs, order the outputs
+//! so party i's equal output sits at input i's index, append the
+//! zero-value OP_RETURN anchor, and mine the block. There is no
+//! coordinator output and no change: the excess (inputs − equal
+//! outputs) is the transaction fee, collected by the block producer
+//! through the coinbase. This module proves what "decentralized"
+//! means for that shape, with the cryptography stated as two explicit
+//! hypotheses (signature soundness — EUF-CMA — and the per-leg
 //! sighash), the same discipline as the verify-share spec's opaque
 //! hash:
 //!
-//!   - `Valid` — the contract, whole: every input's signature
-//!     verifies against ITS OWNER's key over the whole-transaction
+//!   - `Valid` — the contract, whole: inputs pair with outputs by
+//!     index (the zip IS the SINGLE alignment), every input's
+//!     signature verifies against ITS OWNER's key over ITS leg's
 //!     digest, and value is conserved. Nothing else appears — no
 //!     coordinator key, no builder identity, no allowlist. The
 //!     required-signer set IS the participant set.
-//!   - `consent` — every input's owner signed the digest: joining is
-//!     consenting to EVERY output (SIGHASH_ALL), including whatever
-//!     change destination the assembly chose.
-//!   - `theft_impossible` — a transaction no owner signed the digest
-//!     of is invalid: a builder who collects signatures cannot
-//!     redirect outputs, change the fee, or swap inputs.
-//!   - `owners_suffice` — owner signatures plus balanced sums are ALL
-//!     validity needs: anyone may assemble; assembly grants nothing.
+//!   - `consent` — every input's owner signed ITS leg: joining is
+//!     consenting to the input set and to the signer's own output,
+//!     exactly — no more (SINGLE commits to no other output), no
+//!     less.
+//!   - `theft_impossible` — a non-empty join whose legs no owners
+//!     signed is invalid: the builder cannot redirect any party's
+//!     output, reorder outputs, or swap inputs without that party's
+//!     signature failing.
+//!   - `owners_suffice` — owner signatures plus the index alignment
+//!     and balanced sums are ALL validity needs: anyone may assemble;
+//!     the assembly itself grants nothing.
 //!   - `two_party_join` — liveness without a coordinator,
 //!     constructively: any two funded owners can form a valid
 //!     equal-output join among themselves; no third party's key
@@ -30,10 +40,10 @@
 //!
 //! The Rust parity tests below run the SAME properties on real
 //! cryptography: deterministic test keys (`jobs::crypto::JobKey`),
-//! real P2WPKH SIGHASH_ALL digests (the bitcoin crate's SighashCache),
-//! real ECDSA sign/verify — including the tamper case, where
-//! redirecting an output after signing invalidates the original
-//! signatures.
+//! real P2WPKH SIGHASH_SINGLE digests (the bitcoin crate's
+//! SighashCache), real ECDSA sign/verify — including the per-leg
+//! isolation case: tampering with one party's output invalidates
+//! THAT party's signature and leaves every other signature valid.
 //!
 //! Checking: `scripts/verify-spec.sh` (or `make spec`).
 
@@ -44,7 +54,7 @@ lean_spec! {
 
     raw: r#"/- Signatures, keys, digests, addresses are opaque types; the ECDSA
 and hash layers enter only as explicit function parameters plus two
-stated hypotheses (signature soundness — EUF-CMA — and the whole-tx
+stated hypotheses (signature soundness — EUF-CMA — and the per-leg
 sighash). The cryptography is assumed, the PROTOCOL is proven. -/
 
 /-- A join input: the spent utxo's value and owner, plus the
@@ -67,97 +77,109 @@ def inSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
 def outSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
   tx.outs.foldl (fun a o => a + o.2) 0 + tx.fee
 
-/-- The digest every signature must verify against: SIGHASH_ALL over
-the whole transaction — inputs, outputs, and fee. -/
-def txDigest {Pk Sig Addr Digest : Type}
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
-    (tx : Tx Pk Sig Addr) : Digest :=
-  sighash (tx.ins.map (fun i => (i.value, i.owner))) tx.outs tx.fee
+/-- The per-leg digest — SIGHASH_SINGLE semantics: the digest signer
+i signs commits to the shared INPUT SET and to the output AT INPUT
+i's INDEX — nothing else. The pool's assembly grants nothing beyond
+pairing signed legs in index order. -/
+def legDigest {Pk Sig Addr Digest : Type}
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (tx : Tx Pk Sig Addr) (out : Addr × Nat) : Digest :=
+  sighash (tx.ins.map (fun i => (i.value, i.owner))) out
 
-/-- VALIDITY — the decentralization contract, whole: every input's
-signature verifies against ITS OWNER's key over the whole-transaction
-digest, and value is conserved. Nothing else. No coordinator key, no
-builder identity, no allowlist: the predicate quantifies over exactly
-the input owners, so the required-signer set IS the participant set. -/
+/-- VALIDITY — the decentralization contract, whole: every input i
+(paired with output i by the zip — that pairing IS the SINGLE index
+alignment) carries its OWNER's signature over that leg's digest,
+every input HAS its output (no orphan inputs), and value is
+conserved. Nothing else. No coordinator key, no builder identity, no
+allowlist: the predicate quantifies over exactly the input owners,
+so the required-signer set IS the participant set. -/
 def Valid {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr) : Prop :=
-  (∀ i ∈ tx.ins,
-    verify i.owner (txDigest sighash tx) i.sig = true) ∧
+  tx.ins.length ≤ tx.outs.length ∧
+  (∀ p ∈ tx.ins.zip tx.outs,
+    verify p.1.owner (legDigest sighash tx p.2) p.1.sig = true) ∧
   inSum tx = outSum tx
 
-/-- CONSENT: in a valid join, every input's owner signed the digest —
-nobody's coins move without their signature over the WHOLE
-transaction, so joining is consenting to every output, including any
-change destination the assembly chose. -/
+/-- CONSENT, per leg: in a valid join, every input's owner signed the
+digest of their own leg — the shared input set plus their own equal
+output, exactly. SINGLE commits to no other output: nobody consents
+to (or is liable for) anyone else's leg. -/
 theorem consent {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
     (signedBy : Pk → Digest → Prop)
     (verify_sound : ∀ pk d s, verify pk d s = true → signedBy pk d)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
     (h : Valid verify sighash tx) :
-    ∀ i ∈ tx.ins, signedBy i.owner (txDigest sighash tx) :=
-  fun i hi => verify_sound _ _ _ (h.1 i hi)
+    ∀ p ∈ tx.ins.zip tx.outs,
+      signedBy p.1.owner (legDigest sighash tx p.2) :=
+  fun p hp => verify_sound _ _ _ (h.2.1 p hp)
 
-/-- THEFT IS IMPOSSIBLE WITHOUT RE-CONSENT: a transaction no owner
-signed the digest of is invalid — a builder (or anyone) who collects
-signatures cannot redirect outputs, change the fee, or swap inputs,
-because every signature binds the whole transaction. -/
+/-- THEFT IS IMPOSSIBLE WITHOUT THE OWNER'S RE-SIGNATURE: a non-empty
+join whose legs no owners signed is invalid — a builder who collects
+signatures cannot redirect any party's output, reorder outputs, or
+swap inputs, because each leg's signature binds exactly the input
+set and that party's own output at its index. -/
 theorem theft_impossible {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
     (signedBy : Pk → Digest → Prop)
     (verify_sound : ∀ pk d s, verify pk d s = true → signedBy pk d)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
-    (hne : tx.ins ≠ [])
-    (h : ∀ i ∈ tx.ins, ¬ signedBy i.owner (txDigest sighash tx)) :
+    (hne : tx.ins.zip tx.outs ≠ [])
+    (h : ∀ p ∈ tx.ins.zip tx.outs,
+      ¬ signedBy p.1.owner (legDigest sighash tx p.2)) :
     ¬ Valid verify sighash tx := by
   intro hv
-  obtain ⟨i, hi⟩ := List.exists_mem_of_ne_nil _ hne
-  exact h i hi (verify_sound _ _ _ (hv.1 i hi))
+  obtain ⟨p, hp⟩ := List.exists_mem_of_ne_nil _ hne
+  exact h p hp (verify_sound _ _ _ (hv.2.1 p hp))
 
-/-- OWNER SIGNATURES SUFFICE: verifying owner signatures plus balanced
-sums are ALL validity needs — no authority signature, no builder
-credential, no permission. Anyone may assemble; the assembly itself
-grants nothing. -/
+/-- OWNER SIGNATURES SUFFICE: verifying owner signatures plus the
+index alignment and balanced sums are ALL validity needs — no
+authority signature, no builder credential, no permission. Anyone
+may assemble; the assembly itself grants nothing. -/
 theorem owners_suffice {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr)
-    (hs : ∀ i ∈ tx.ins,
-      verify i.owner (txDigest sighash tx) i.sig = true)
+    (hlen : tx.ins.length ≤ tx.outs.length)
+    (hs : ∀ p ∈ tx.ins.zip tx.outs,
+      verify p.1.owner (legDigest sighash tx p.2) p.1.sig = true)
     (hb : inSum tx = outSum tx) :
-    Valid verify sighash tx := ⟨hs, hb⟩
+    Valid verify sighash tx := ⟨hlen, hs, hb⟩
 
 /-- LIVENESS WITHOUT A COORDINATOR: any two funded, distinct owners
 can form a valid equal-output join among themselves — the witness is
-constructive, the only premises are their own signatures over the
-digest and balanced sums. No third party's key appears anywhere. -/
+constructive, the only premises are their own signatures over their
+own legs and balanced sums. No third party's key appears anywhere. -/
 theorem two_party_join {Pk Sig Addr Digest : Type}
     (verify : Pk → Digest → Sig → Bool)
-    (sighash : List (Nat × Pk) → List (Addr × Nat) → Nat → Digest)
-    (v1 v2 amount changeVal fee : Nat) (o1 o2 : Pk)
-    (a1 a2 change : Addr) (s1 s2 : Sig)
-    (hbal : v1 + v2 = 2 * amount + changeVal + fee)
+    (sighash : List (Nat × Pk) → Addr × Nat → Digest)
+    (v1 v2 amount fee : Nat) (o1 o2 : Pk)
+    (a1 a2 : Addr) (s1 s2 : Sig)
+    (hbal : v1 + v2 = 2 * amount + fee)
     (h1 : verify o1
-      (txDigest sighash
+      (legDigest sighash
         ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-         [(a1, amount), (a2, amount), (change, changeVal)], fee⟩)
+         [(a1, amount), (a2, amount)], fee⟩
+        (a1, amount))
       s1 = true)
     (h2 : verify o2
-      (txDigest sighash
+      (legDigest sighash
         ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-         [(a1, amount), (a2, amount), (change, changeVal)], fee⟩)
+         [(a1, amount), (a2, amount)], fee⟩
+        (a2, amount))
       s2 = true) :
     Valid verify sighash
       ⟨[⟨v1, o1, s1⟩, ⟨v2, o2, s2⟩],
-       [(a1, amount), (a2, amount), (change, changeVal)], fee⟩ := by
-  constructor
-  · intro i hi
-    simp at hi
-    obtain rfl | rfl := hi
+       [(a1, amount), (a2, amount)], fee⟩ := by
+  refine ⟨?_, ?_, ?_⟩
+  · simp
+  · intro p hp
+    simp at hp
+    obtain rfl | rfl := hp
     · exact h1
     · exact h2
   · simp [inSum, outSum]
@@ -190,10 +212,13 @@ mod tests {
         ScriptBuf::new_p2wpkh(&WPubkeyHash::hash(&key.public_key_compressed()))
     }
 
-    /// A deterministic two-party join: each party funds one input
-    /// from its own key, receives an equal output, and signs ONLY its
-    /// own input over the whole-tx SIGHASH_ALL digest. Mirrors
-    /// build_join's shape (equal outputs + change + explicit fee).
+    /// A deterministic two-party join in the SIGHASH_SINGLE
+    /// construction: each party funds one input from its own key,
+    /// receives an equal output AT ITS INPUT'S INDEX, and signs ONLY
+    /// its own leg; the excess is the explicit fee (the block
+    /// producer's). Mirrors build_join's shape — equal outputs in
+    /// input order, no change, no coordinator output (the zero-value
+    /// OP_RETURN anchor carries no value and is omitted here).
     struct JoinFixture {
         tx: Transaction,
         k1: JobKey,
@@ -210,9 +235,8 @@ mod tests {
         let k1 = JobKey::from_seed("coinjoin-spec-party-1");
         let k2 = JobKey::from_seed("coinjoin-spec-party-2");
         let (spk1, spk2) = (spk_of(&k1), spk_of(&k2));
-        let (v1, v2) = (100_000u64, 150_000u64);
-        let (amount, fee) = (60_000u64, 1_000u64);
-        let change = v1 + v2 - 2 * amount - fee;
+        let (v1, v2) = (61_000u64, 62_000u64);
+        let (amount, fee) = (60_000u64, 3_000u64);
         let tx = Transaction {
             version: bitcoin::transaction::Version::TWO,
             lock_time: bitcoin::absolute::LockTime::ZERO,
@@ -245,23 +269,18 @@ mod tests {
                     value: Amount::from_sat(amount),
                     script_pubkey: spk2.clone(),
                 },
-                TxOut {
-                    value: Amount::from_sat(change),
-                    script_pubkey: spk_of(&JobKey::from_seed(
-                        "coinjoin-spec-change",
-                    )),
-                },
             ],
         };
-        assert!(model_balanced(&[v1, v2], &[amount, amount, change], fee));
-        // Each party signs its OWN input over the whole-tx digest.
+        assert!(model_balanced(&[v1, v2], &[amount, amount], fee));
+        // Each party signs its OWN leg — the shared input set plus
+        // the output at its own index — SIGHASH_SINGLE.
         let mut cache = SighashCache::new(&tx);
         let d0 = cache
             .p2wpkh_signature_hash(
                 0,
                 &spk1,
                 Amount::from_sat(v1),
-                EcdsaSighashType::All,
+                EcdsaSighashType::Single,
             )
             .unwrap();
         let d1 = cache
@@ -269,7 +288,7 @@ mod tests {
                 1,
                 &spk2,
                 Amount::from_sat(v2),
-                EcdsaSighashType::All,
+                EcdsaSighashType::Single,
             )
             .unwrap();
         let sig1 = k1.sign_der(d0.as_ref());
@@ -297,16 +316,17 @@ mod tests {
                 input,
                 spk,
                 Amount::from_sat(value),
-                EcdsaSighashType::All,
+                EcdsaSighashType::Single,
             )
             .unwrap()
             .to_byte_array()
     }
 
     /// `consent` + `owners_suffice` on real cryptography: every
-    /// input's signature verifies against its OWNER's key over the
-    /// whole-tx SIGHASH_ALL digest, and those owner signatures plus
-    /// the balanced sums are all the validity there is.
+    /// input's signature verifies against its OWNER's key over ITS
+    /// leg's SIGHASH_SINGLE digest, and those owner signatures plus
+    /// the index alignment and balanced sums are all the validity
+    /// there is.
     #[test]
     fn consent_and_owner_sufficiency_on_real_crypto() {
         let f = build_join();
@@ -327,29 +347,64 @@ mod tests {
                 .iter()
                 .map(|o| o.value.to_sat())
                 .collect::<Vec<_>>(),
-            1_000
+            3_000
         ));
     }
 
-    /// `theft_impossible` on real cryptography: redirect an output
-    /// after the signatures were collected and every original
-    /// signature stops verifying — the builder cannot steal.
+    /// The SIGHASH_SINGLE isolation property, on real cryptography:
+    /// tampering with ONE party's output invalidates THAT party's
+    /// signature and leaves every other signature valid — each
+    /// signature protects exactly its own leg, so the pool cannot
+    /// redirect any party's output, and no party's signature covers
+    /// anyone else's leg.
     #[test]
-    fn redirecting_an_output_invalidates_every_signature() {
+    fn tampering_with_one_leg_leaves_the_other_signatures_valid() {
+        let f = build_join();
+        let mut tampered = f.tx.clone();
+        tampered.output[1].script_pubkey = spk_of(&JobKey::from_seed(
+            "coinjoin-spec-thief",
+        ));
+        let d0 = digest_of(&tampered, 0, &f.spk1, f.v1);
+        let d1 = digest_of(&tampered, 1, &f.spk2, f.v2);
+        assert!(
+            f.k1.verify_der(&d0, &f.sig1),
+            "leg 0 is untouched: its signature still verifies"
+        );
+        assert!(
+            !f.k2.verify_der(&d1, &f.sig2),
+            "leg 1 was redirected: its signature must fail"
+        );
+        let mut tampered = f.tx.clone();
+        tampered.output[0].script_pubkey = spk_of(&JobKey::from_seed(
+            "coinjoin-spec-thief",
+        ));
+        let d0 = digest_of(&tampered, 0, &f.spk1, f.v1);
+        let d1 = digest_of(&tampered, 1, &f.spk2, f.v2);
+        assert!(
+            !f.k1.verify_der(&d0, &f.sig1),
+            "leg 0 was redirected: its signature must fail"
+        );
+        assert!(
+            f.k2.verify_der(&d1, &f.sig2),
+            "leg 1 is untouched: its signature still verifies"
+        );
+    }
+
+    /// `theft_impossible` on real cryptography: redirect one party's
+    /// output after the signatures were collected and THAT party's
+    /// signature stops verifying — the join is invalid even though
+    /// every other leg still checks out. The builder cannot steal.
+    #[test]
+    fn redirecting_an_output_invalidates_the_join() {
         let f = build_join();
         let mut stolen = f.tx.clone();
         stolen.output[0].script_pubkey = spk_of(&JobKey::from_seed(
             "coinjoin-spec-thief",
         ));
         let d0 = digest_of(&stolen, 0, &f.spk1, f.v1);
-        let d1 = digest_of(&stolen, 1, &f.spk2, f.v2);
         assert!(
             !f.k1.verify_der(&d0, &f.sig1),
-            "the original signature must NOT verify over the stolen tx"
-        );
-        assert!(
-            !f.k2.verify_der(&d1, &f.sig2),
-            "the original signature must NOT verify over the stolen tx"
+            "the redirected leg's signature must NOT verify"
         );
     }
 

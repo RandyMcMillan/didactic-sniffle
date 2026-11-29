@@ -129,7 +129,7 @@ access; **private** = verifiable only by the pool/entities.
 
 | # | Scenario | Public proof | Private proof |
 |---|----------|--------------|---------------|
-| S1 | User CoinJoin — 2–5 of alice..erin, varying amounts | A tx in the block with N inputs and N equal outputs plus an OP_RETURN (the tip hash); zero fee | Each party's sealed entity record opens with its own key (jobs::entity tests); the entities root is in the window commitment |
+| S1 | User CoinJoin — 2–5 of alice..erin, varying amounts | A tx in the block: N inputs, N equal outputs in input order (input *i*'s SIGHASH_SINGLE signature binds output *i*), OP_RETURN (the tip hash) last; the excess over the equal outputs is the fee, paid to the block producer | GnostrCoinjoin Lean theorems + `coinjoin_spec` real-crypto parity; each party's sealed entity record opens with its own key (jobs::entity tests); the entities root is in the window commitment |
 | S2 | Miner↔miner CoinJoin — `miner-N@…` wallets join each other | Same shape, inputs spend reward-wallet utxos; labels name the miners | The split that funded them: `reward-accounts.json` + the pools' `.scores` files; payout legs' SIGHASH_SINGLE signatures (jobs::payout tests) |
 | S3 | Mixed join — users and miners in one CoinJoin | Both input classes in one tx | Both private columns above, one tx |
 | S4 | Ordinary peer payments | Small 1-in/2-out spends between named wallets, labeled | — (fully public by design) |
@@ -142,6 +142,8 @@ access; **private** = verifiable only by the pool/entities.
   bitcoin-cli -rpcport=18443 -rpcuser=pleb -rpcpassword=pleb getrawtransaction <txid> true
 
 - the unit proofs behind the private column:
+
+  cargo test --lib coinjoin_spec
 
   cargo test --lib jobs
 
@@ -162,6 +164,7 @@ right.
 | A5 | Inflate a pool's `.scores` file | The scores digest changes → the window commitment diverges from honest coordinators | The 2f+1 quorum excludes the lie; the split does not verify |
 | A6 | Double-spend a CoinJoin input between signing and mining | — | rbitcoin rejects the tx; the join never lands; honest parties re-spend next block |
 | A7 | Withhold a CoinJoin signature | — | The tx stays incomplete and is never submitted; the join aborts |
+| A8 | Redirect one party's output in an economy join after signing | That leg's SIGHASH_SINGLE signature fails while every other leg still verifies — the binding is per-leg (`coinjoin_spec`: `tampering_with_one_leg_leaves_the_other_signatures_valid`, `redirecting_an_output_invalidates_the_join`) | The join is invalid; the mempool rejects it; the block never carries it |
 
 - the unit column, all at once:
 
