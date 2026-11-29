@@ -112,8 +112,14 @@ impl Dashboard {
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
                     let ident = crate::util::node_ident("dashboard", &peer);
+                    // Same build-stamp contract as the pool/miner
+                    // heartbeats (sidecars.rs): the peers view renders
+                    // THIS version — the wire AgentVersion is the kubo
+                    // fork's hardcoded override.
                     let payload = format!(
-                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"ts\":{ts}}}"
+                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"v\":\"{} ({})\",\"ts\":{ts}}}",
+                        env!("CARGO_PKG_VERSION"),
+                        env!("BUILD_GIT_HASH"),
                     );
                     let _ = node
                         .pubsub_publish(control.as_str(), payload.as_bytes());

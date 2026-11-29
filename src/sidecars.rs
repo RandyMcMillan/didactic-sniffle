@@ -80,8 +80,16 @@ pub fn heartbeat(
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        // The build stamp rides every heartbeat: the wire AgentVersion
+        // is the vendored kubo fork's hardcoded override
+        // ('gnostr-pool/0.43.1'), so the dashboard's peers view takes
+        // each node's REAL cargo version + build hash from here (the
+        // pool/miner kubo nodes are in-process — this crate's stamp IS
+        // theirs).
         let payload = format!(
-            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"ts\":{ts}{extra}}}"
+            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"v\":\"{} ({})\",\"ts\":{ts}{extra}}}",
+            env!("CARGO_PKG_VERSION"),
+            env!("BUILD_GIT_HASH"),
         );
         let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
         std::thread::sleep(Duration::from_secs(5));

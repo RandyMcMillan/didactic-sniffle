@@ -139,6 +139,7 @@ const PROTOCOL_DEFAULT = (() => {
 const state = {
     self: null,          // /api/v0/id response
     buildInfo: null,     // /build/build-info.json (pool cargo version + git)
+    peerVersion: {},     // peerId -> build stamp from its heartbeat's "v" field
     peers: [],           // swarm peers
     topicPeers: {},      // topic -> [peer id]
     nodes: {},           // peerId -> {api?, self?, leaf?} (network view)
@@ -923,7 +924,8 @@ function renderPeers() {
             // The verbose swarm response carries the peer's identify record:
             // agent + supported protocols, no loopback round trip needed.
             const protos = (p.Identify && p.Identify.Protocols) || [];
-            const agent = (d && d.agent) ||
+            const agent = state.peerVersion[p.Peer] ||
+                (d && d.agent) ||
                 (p.Identify && p.Identify.AgentVersion ? fmtAgent(p.Identify.AgentVersion) : null);
             const bwText = d && d.bw
                 ? humanBytes(d.bw.RateIn || 0) + "/s in · " + humanBytes(d.bw.RateOut || 0) + "/s out" +
@@ -1052,7 +1054,7 @@ function renderStalePeers() {
                 (f.addr ? "<dt>Address</dt><dd class='copyable' title='click to copy'>" + f.addr + "</dd>" : "") +
                 "<dt>Latency</dt><dd>" + (f.latency || "—") + "</dd>" +
                 "<dt>Bandwidth</dt><dd>" + bwText + "</dd>" +
-                "<dt>Agent</dt><dd>" + ((d && d.agent) || f.agent || "—") + "</dd>" +
+                "<dt>Agent</dt><dd>" + (state.peerVersion[peer] || (d && d.agent) || f.agent || "—") + "</dd>" +
                 (topics.length
                     ? "<dt>Topics</dt><dd>" + topics.map((t) =>
                         "<span class='topic-tag' style='color:" + (topicColor(t) || THEME.dim) + "'>" + shortTopic(t) + "</span>").join(" ") + "</dd>" : "") +
@@ -1597,6 +1599,10 @@ function pushMessage(topic, msg) {
         if (isForeignChain(obj)) return;
         state.names[obj.peer] = obj.pool;
         state.lastSeen[obj.peer] = new Date(); // liveness for stale detection
+        // The REAL build stamp rides the heartbeat ("v": "0.5.19 (hash)")
+        // — the wire AgentVersion is the vendored kubo fork's hardcoded
+        // override ("gnostr-pool/0.43.1") and identifies nothing.
+        if (obj.v) state.peerVersion[obj.peer] = obj.v;
         if (obj.clock) state.clocks[obj.peer] = obj.clock;
         if (obj.proto) {
             const isNew = !(obj.proto in state.protocols);
