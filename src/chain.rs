@@ -1913,14 +1913,23 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
             std::thread::sleep(Duration::from_secs(u64::from(secs)));
             match btc(&["generatetoaddress", "1", &addr]) {
                 Some(h) => {
+                    // The RPC result is an ARRAY of the new block
+                    // hashes — log the hash, not the raw array (the
+                    // "block at height [\"…\"]" line said nothing).
+                    let hash = serde_json::from_str::<serde_json::Value>(&h)
+                        .ok()
+                        .and_then(|v| {
+                            v.as_array()?.first()?.as_str().map(String::from)
+                        })
+                        .unwrap_or(h);
                     if failing {
                         log::info!(
                             "signet minter: chain node back — mining \
-                             resumed at {h}"
+                             resumed at block {hash}"
                         );
                         failing = false;
                     }
-                    log::debug!("signet minter: block at height {h}");
+                    log::debug!("signet minter: mined block {hash}");
                 }
                 None => {
                     if !failing {
