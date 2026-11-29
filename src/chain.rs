@@ -1209,9 +1209,11 @@ fn chain_info_height(info: &str, key: &str) -> Option<u64> {
 /// One pass of the Global header walk: carry every header the sidecar
 /// knows past the chain node's header tip, over batched RPC — Core
 /// answers getblockhash/getblockheader in bulk and rbitcoin's
-/// submitheader takes batches too, so the chain node's HEADER index
-/// rides at the public tip within minutes of boot instead of trailing
-/// the serial body walk by days. Sequential from the chain node's own
+/// submitheader takes batches too. Measured rate: ~2k headers per
+/// 15-25s (rbitcoin's per-header MTP check dominates the submit
+/// stage), so a cold 300k+ gap lands in ~an hour — still ~40x the
+/// native p2p header pace — while warm gaps land in seconds; progress
+/// prints per chunk. Sequential from the chain node's own
 /// header tip (submitheader requires the parent), idempotent (known
 /// headers answer null), restart-safe; a rejected header stops the
 /// pass and the next pass resumes from what stuck. Bodies still arrive
@@ -1286,6 +1288,14 @@ fn header_walk_pass() -> Option<u64> {
             return btc(&["getblockchaininfo"])
                 .and_then(|s| chain_info_height(&s, "headers"));
         }
+        // Per-chunk progress at info: a cold gap is ~2k headers per
+        // 15-25s (rbitcoin's per-header MTP check dominates), so a
+        // 300k+ walk runs ~an hour — the operator must SEE it climb
+        // (a silent hour read as "the walk is dead" once already).
+        println!(
+            "signet bridge: header walk carried ..={end} ({}/{last})",
+            end
+        );
         h = end + 1;
     }
     println!(
@@ -1332,6 +1342,19 @@ enum BridgeWay {
 /// "duplicate" for known blocks, and the rescan is range-bounded to
 /// the bridged chain.
 fn start_signet_block_bridge(way: BridgeWay) {
+    // Proof of life: the bridge used to start silently, so "no bridge
+    // lines in the log" was indistinguishable from "the bridge never
+    // started" — a whole debugging session turned on that ambiguity.
+    match way {
+        BridgeWay::ToSidecar => println!(
+            "signet bridge: up (custom — pool-minted blocks down to \
+             the sidecar)"
+        ),
+        BridgeWay::ToChainNode => println!(
+            "signet bridge: up (global — public headers+blocks up to \
+             the chain node)"
+        ),
+    }
     std::thread::spawn(move || {
         let source = |args: &[&str]| match way {
             BridgeWay::ToSidecar => btc(args),

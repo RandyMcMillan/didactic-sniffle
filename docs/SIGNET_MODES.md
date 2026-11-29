@@ -49,10 +49,15 @@ becomes mode-aware:
   carries HEADERS sidecar→chain-node over batched JSON-RPC (Core
   answers `getblockhash`/`getblockheader` in bulk; rbitcoin's
   `submitheader` takes batches — 2000 headers per round trip per
-  stage), so the chain node's header index rides at the public tip
-  within minutes of boot while bodies validate at the serial walk's
-  pace. Sequential from the chain node's header tip (submitheader
-  requires the parent), idempotent, restart-safe.
+  stage). Measured rate: ~2k headers per 15-25s — the submit stage
+  dominates (rbitcoin's per-header MTP check) — so a cold 300k+
+  header gap lands in ~an hour, ~40x the native p2p header pace,
+  while warm gaps land in seconds; progress prints per chunk and the
+  status line's "B of H headers" climbs meanwhile. (The first live
+  run was stopped at 4 minutes with the walk healthy at ~28k headers
+  — read as "not correct" because the docs promised minutes. They
+  now say an hour.) Sequential from the chain node's header tip
+  (submitheader requires the parent), idempotent, restart-safe.
 - Mining during IBD: rbitcoin stamps SV2 templates on the CONNECTED
   tip today — `prepare_stamp` takes `prev` from
   `mempool().template_prev()` (rbitcoin-sv2/src/template.rs), which
