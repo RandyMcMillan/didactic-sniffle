@@ -15,7 +15,7 @@
 #
 # Scenarios:
 #   full   every miner hashes the entire 32-bit nonce range
-#   gaps   every miner hashes only the --gaps ranges (default: the coordinator
+#   gaps   every miner hashes only the gap ranges (the coordinator's preset
 #          'example' preset, ~1.5e9 nonces ≈ 35% of the space)
 #   mixed  even miners full range, odd miners gaps (the coordinator's --mixed)
 #
@@ -25,7 +25,7 @@
 #
 # Usage:
 #   scripts/nonce-bench.sh [--miners N] [--pools N] [--seconds S]
-#       [--scenarios "full gaps mixed"] [--gaps SPEC] [--cpu-percent P]
+#       [--scenarios "full gaps mixed"] [--cpu-percent P]
 #       [--delay SPEC] [--no-gui] [--no-debug-quorum] [--sample-interval S]
 #       [--datadir DIR] [--csv FILE] [--keep] [--skip-build] [--help]
 #
@@ -41,7 +41,6 @@ MINERS=4
 POOLS=2
 SECONDS_RUN=180
 SCENARIOS="full gaps mixed"
-GAPS_SPEC=""            # empty = coordinator default ('example' preset)
 CPU_PERCENT=25
 DELAY_SPEC=""           # optional --delay passed through
 GUI=1
@@ -71,7 +70,6 @@ while [ $# -gt 0 ]; do
                 SCENARIOS="$SCENARIOS $1"; shift
             done
             SCENARIOS="${SCENARIOS# }" ;;
-        --gaps) GAPS_SPEC="$2"; shift 2 ;;
         --cpu-percent) CPU_PERCENT="$2"; shift 2 ;;
         --delay) DELAY_SPEC="$2"; shift 2 ;;
         --no-gui) GUI=0; shift ;;
@@ -177,10 +175,9 @@ run_scenario() {
     case "$scenario" in
         full) ;;
         gaps)
-            args+=(--gaps)
-            args+=("${GAPS_SPEC:-example}") ;;
-        mixed) args+=(--mixed)
-            if [ -n "$GAPS_SPEC" ]; then args+=(--gaps "$GAPS_SPEC"); fi ;;
+            # --gaps is a switch: miners mine only the preset gap ranges.
+            args+=(--gaps) ;;
+        mixed) args+=(--mixed) ;;
         *) echo "unknown scenario: $scenario" >&2; return 1 ;;
     esac
 

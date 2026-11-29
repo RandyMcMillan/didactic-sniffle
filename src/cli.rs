@@ -47,11 +47,10 @@ pub struct Args {
     #[arg(long, help_heading = "Cluster")]
     pub connect: Option<String>,
 
-    /// Limit the CPU miner to half-open nonce ranges.
-    ///
-    /// "example" or start-end,start-end,... (start < end <= 2^32-1).
+    /// Mine only the gap ranges (miners skip the rest of the nonce
+    /// space; the preset ranges — see util::gaps_to_toml).
     #[arg(long, help_heading = "Mining")]
-    pub gaps: Option<String>,
+    pub gaps: bool,
 
     /// Run a mixed miner set (cluster mode, needs --miners >= 2).
     ///
@@ -355,13 +354,14 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
         );
         std::process::exit(1);
     }
-    // --mixed (cluster mode) splits the run's miners into two classes: even
-    // positions hash the full 32-bit nonce range, odd positions hash only
-    // the --gaps ranges (defaulting to the 'example' preset when absent).
-    let gaps_spec = match (args.gaps.as_deref(), args.mixed) {
-        (Some(g), _) => Some(g),
-        (None, true) => Some("example"),
-        (None, false) => None,
+    // --gaps is a switch (designer call): when set, miners mine ONLY the
+    // gap ranges — the preset. --mixed (cluster mode) splits the run's
+    // miners into two classes: even positions hash the full 32-bit nonce
+    // range, odd positions hash only the gaps.
+    let gaps_spec = if args.gaps || args.mixed {
+        Some("example")
+    } else {
+        None
     };
     let gaps_toml = match gaps_spec.map(crate::util::gaps_to_toml) {
         Some(Ok(g)) => Some(g),
