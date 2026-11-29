@@ -684,24 +684,60 @@ pub fn rpc_batch(
 /// below the root), never the roots themselves — a synced signet or
 /// testnet5 datadir shares the root and must survive a regtest reset.
 /// Pure for testing.
-fn regtest_wipe_dirs(wallet_root: &str, qt_root: &str) -> [PathBuf; 2] {
+/// The directories a --clean wipes under the wallet/Qt roots for a
+/// chain configuration: ONLY that chain's namespace (Core namespaces
+/// chain data per network below the root, and custom signets one level
+/// deeper by full challenge fingerprint), never the roots themselves —
+/// other networks' datadirs share the roots and must survive. The
+/// GLOBAL signet wipes the whole signet namespace (its data lives at
+/// the namespace root; custom-fingerprint subdirs are disposable
+/// test chains that re-mint in seconds). Pure for testing.
+fn chain_wipe_dirs(
+    net: ChainNet,
+    challenge: &str,
+    wallet_root: &str,
+    qt_root: &str,
+) -> [PathBuf; 2] {
+    let ns = match net {
+        ChainNet::Regtest => "regtest".to_string(),
+        ChainNet::Testnet5 => "testnet5".to_string(),
+        ChainNet::Signet if net.is_custom_signet(challenge) => {
+            format!("signet/{}", signet_challenge_fingerprint(challenge))
+        }
+        ChainNet::Signet => "signet".to_string(),
+    };
     [
-        Path::new(wallet_root).join("regtest"),
-        Path::new(qt_root).join("regtest"),
+        Path::new(wallet_root).join(&ns),
+        Path::new(qt_root).join(&ns),
     ]
 }
 
-/// Perform the wallet/Qt half of the regtest wipe. Separate from
-/// clean_regtest_state (which kills processes and can exit the
-/// process) so the deletion behavior itself is testable against real
+/// Perform the wallet/Qt half of the chain wipe. Separate from
+/// clean_chain_state (which kills processes and can exit the process)
+/// so the deletion behavior itself is testable against real
 /// directories.
-fn wipe_regtest_namespaces(wallet_root: &str, qt_root: &str) {
-    for d in regtest_wipe_dirs(wallet_root, qt_root) {
+fn wipe_chain_namespaces(
+    net: ChainNet,
+    challenge: &str,
+    wallet_root: &str,
+    qt_root: &str,
+) {
+    for d in chain_wipe_dirs(net, challenge, wallet_root, qt_root) {
         let _ = std::fs::remove_dir_all(d);
     }
 }
 
-pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
+/// Full reset for a TEST network (designer standing order: --clean
+/// works on every testing network — the keys are deterministic, so
+/// wallets re-derive and chains re-mint/re-sync; NEVER mainnet — the
+/// ChainNet enum has no mainnet variant today and the guard below
+/// must refuse it the day one exists).
+pub fn clean_chain_state(
+    net: ChainNet,
+    challenge: &str,
+    datadir: &Path,
+    ipfs_home: &Path,
+) {
     println!("--clean: resetting chain, mesh state and logs...");
     // Stop sibling runs first — they own the miners, pool server and
     // daemons we are about to kill, and a live owner would keep racing the
@@ -778,16 +814,22 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    // Stop the chain node, but only once we know it mines regtest — never
-    // wipe a real chain's datadir. Bounded waits: escalate to SIGTERM, then
-    // SIGKILL if the node will not stop politely.
+    // Stop the chain node, but only when it mines THIS chain — a live
+    // FOREIGN chain's datadir is never wiped (and mainnet is never
+    // wiped at all: deterministic keys make every test network's wipe
+    // safe; real funds are not). Bounded waits: escalate to SIGTERM,
+    // then SIGKILL if the node will not stop politely.
     if let Some(info) = btc(&["getblockchaininfo"]) {
         let chain = serde_json::from_str::<serde_json::Value>(&info)
             .ok()
             .and_then(|v| v["chain"].as_str().map(String::from))
             .unwrap_or_else(|| "unknown".into());
-        if chain != "regtest" {
-            eprintln!("error: --clean refused: the running node is on chain '{chain}'.");
+        if chain != net.as_str() {
+            eprintln!(
+                "error: --clean refused: the running node is on chain \
+                 '{chain}', not {}.",
+                net.as_str()
+            );
             std::process::exit(1);
         }
         println!("--clean: stopping the chain node...");
@@ -842,7 +884,7 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     // chain data per network below the root): wipe ONLY the regtest
     // namespaces. A regtest --clean must never destroy a synced signet
     // or testnet5 datadir sharing the root — the roots themselves stay.
-    wipe_regtest_namespaces(&wallet_datadir(), &qt_datadir());
+    wipe_chain_namespaces(net, challenge, &wallet_datadir(), &qt_datadir());
     // The Qt datadir's stale (longer) regtest chain would otherwise
     // reorg the fresh one the moment Qt peers back in — already wiped
     // above, scoped to the regtest namespace like the wallet root.
@@ -862,7 +904,7 @@ pub fn clean_regtest_state(datadir: &Path, ipfs_home: &Path) {
     let _ = std::fs::remove_file(root().join("rbitcoin-node.log"));
     let _ = std::fs::remove_file(root().join("wallet-node.log"));
     println!(
-        "--clean: wiped regtest chain, Qt + sidecar wallets, mesh repos, \
+        "--clean: wiped this chain's datadir + Qt/sidecar wallets, mesh repos, \
          TP chains and logs."
     );
 }
@@ -3774,6 +3816,45 @@ mod tests {
         }
     }
 
+    /// --clean is chain-aware (designer order: it works on every test
+    /// network — deterministic keys make wipes safe — and never on
+    /// mainnet): each chain wipes exactly its own namespace, and a
+    /// CUSTOM signet goes one level deeper (its full challenge
+    /// fingerprint) so the global signet's synced datadir and other
+    /// custom signets survive.
+    #[test]
+    fn clean_wipe_dirs_are_chain_scoped() {
+        let d = |net, ch| chain_wipe_dirs(net, ch, "/w", "/q");
+        assert_eq!(
+            d(ChainNet::Regtest, SIGNET_CHALLENGE_DEFAULT),
+            [PathBuf::from("/w/regtest"), PathBuf::from("/q/regtest")]
+        );
+        assert_eq!(
+            d(ChainNet::Testnet5, SIGNET_CHALLENGE_DEFAULT),
+            [PathBuf::from("/w/testnet5"), PathBuf::from("/q/testnet5")]
+        );
+        // Global signet: the whole signet namespace (its data lives at
+        // the namespace root).
+        assert_eq!(
+            d(ChainNet::Signet, SIGNET_CHALLENGE_DEFAULT),
+            [PathBuf::from("/w/signet"), PathBuf::from("/q/signet")]
+        );
+        // Custom signet: ONLY its fingerprint subdirectory.
+        let custom = d(ChainNet::Signet, SIGNET_CHALLENGE_OP_TRUE);
+        let fp = signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE);
+        assert_eq!(
+            custom,
+            [
+                PathBuf::from(format!("/w/signet/{fp}")),
+                PathBuf::from(format!("/q/signet/{fp}")),
+            ]
+        );
+        for dir in &custom {
+            assert_ne!(dir.as_path(), Path::new("/w/signet"),
+                "a custom-signet clean must never wipe the signet root");
+        }
+    }
+
     /// A regtest --clean wipes ONLY the regtest namespace under the
     /// wallet/Qt roots — verified against real directories: the
     /// regtest sentinel is deleted, the signet/testnet5 sentinels and
@@ -3794,7 +3875,9 @@ mod tests {
                 std::fs::write(d.join("sentinel"), b"x").unwrap();
             }
         }
-        wipe_regtest_namespaces(
+        wipe_chain_namespaces(
+            ChainNet::Regtest,
+            SIGNET_CHALLENGE_DEFAULT,
             wallet.to_str().unwrap(),
             qt.to_str().unwrap(),
         );

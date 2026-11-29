@@ -154,11 +154,13 @@ pub struct Args {
     )]
     pub cpu_percent: u64,
 
-    /// (regtest only) Full reset before boot.
+    /// Full reset before boot — every TEST network (never mainnet).
     ///
     /// Stop the chain node, pool server, miners and IPFS daemons, then
-    /// wipe the regtest chain + wallets, the mesh repos (peer IDs
-    /// change!), TP chains and logs.
+    /// wipe this chain's datadir + wallets (custom signets: only their
+    /// fingerprint namespace), the mesh repos (peer IDs change!), TP
+    /// chains and logs. Safe because test-network keys are
+    /// deterministic — wallets re-derive, chains re-mint/re-sync.
     #[arg(long, help_heading = "Lifecycle")]
     pub clean: bool,
 

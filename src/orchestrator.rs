@@ -581,7 +581,12 @@ pub fn run() {
 
     if args.clean {
         if args.net() == chain::ChainNet::Regtest {
-            chain::clean_regtest_state(&paths::datadir(), &paths::ipfs_home());
+            chain::clean_chain_state(
+                args.net(),
+                &args.signetchallenge,
+                &paths::datadir(),
+                &paths::ipfs_home(),
+            );
         } else {
             // --clean wipes the chain datadir, the wallet sidecar, the Qt
             // datadir, and the mesh state. Testnet5 rewards live in those
