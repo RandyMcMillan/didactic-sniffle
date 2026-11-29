@@ -118,7 +118,11 @@ main { padding: 24px; flex: 1; min-height: 0; }
 .grid.cols3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 /* local.html: Node identity (peer ID, agent, pubkey) needs the most
    room; bandwidth and repo are four small numbers and a sparkline. */
-.grid.cols3.identity { grid-template-columns: 1.6fr 1.1fr 0.9fr; }
+.grid.cols3.identity { grid-template-columns: minmax(0, 1fr) auto auto; }
+/* local.html: Bandwidth and Repo fit their contents so Node Identity
+   (peer ID, agent, pubkey) gets the room; the sparkline canvas keeps
+   its 520px backing store for crispness but renders narrow. */
+#bw-spark { width: 240px; max-width: 100%; height: 60px; }
 
 .card {
     background: var(--panel);
