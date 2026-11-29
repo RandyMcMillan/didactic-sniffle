@@ -249,6 +249,7 @@ fn core_node_argv(
     rpc_port: u16,
     challenge: &str,
     mempool_mb: u32,
+    log_level: Option<&str>,
 ) -> Vec<String> {
     let mut v = vec![
         format!("-chain={}", net.as_str()),
@@ -270,6 +271,14 @@ fn core_node_argv(
         format!("-port={p2p_port}"),
         format!("-rpcport={rpc_port}"),
     ];
+    // Follow the coordinator's verbosity (parameter, not a global):
+    // -debug=net shows the actual getheaders/headers/block p2p traffic
+    // — the sync-verification view — and -loglevel raises the default
+    // categories. Noisy by design while functionality is verified.
+    if let Some(level) = log_level {
+        v.push("-debug=net".into());
+        v.push(format!("-loglevel={level}"));
+    }
     if net.is_global_signet(challenge) {
         // Global signet (docs/SIGNET_MODES.md): peer with the public
         // network via Core's built-in signet seeds; the local chain
@@ -1169,6 +1178,11 @@ pub fn start_wallet_sidecar(
                 argv.push(conf);
             }
         }
+        let core_log = match log::max_level() {
+            log::LevelFilter::Trace => Some("trace"),
+            log::LevelFilter::Debug => Some("debug"),
+            _ => None,
+        };
         argv.extend(core_node_argv(
             net,
             &data,
@@ -1177,6 +1191,7 @@ pub fn start_wallet_sidecar(
             WALLET_RPC_PORT,
             challenge,
             mempool_mb,
+            core_log,
         ));
         let child = Command::new(&bin)
             .args(&argv)
@@ -2680,6 +2695,11 @@ pub fn start_gui(
                 qt_argv.push(conf);
             }
         }
+        let core_log = match log::max_level() {
+            log::LevelFilter::Trace => Some("trace"),
+            log::LevelFilter::Debug => Some("debug"),
+            _ => None,
+        };
         qt_argv.extend(core_node_argv(
             net,
             Path::new(&qt_datadir),
@@ -2688,6 +2708,7 @@ pub fn start_gui(
             QT_RPC_PORT,
             challenge,
             mempool_mb,
+            core_log,
         ));
         match qt_cmd
             .args(&qt_argv)
@@ -3249,6 +3270,7 @@ mod tests {
                 18643,
                 SIGNET_CHALLENGE_OP_TRUE,
                 1024,
+                None,
             );
             assert!(
                 core.iter().any(|a| a == "-minrelaytxfee=0"),
@@ -3287,6 +3309,7 @@ mod tests {
                     18643,
                     challenge,
                     1024,
+                    None,
                 );
                 let want = format!("-connect=127.0.0.1:{}", net.p2p_port());
                 assert!(
@@ -3309,6 +3332,7 @@ mod tests {
                 18643,
                 SIGNET_CHALLENGE_DEFAULT,
                 1024,
+                None,
             );
             assert!(
                 core.iter().any(|a| a == "-addnode=127.0.0.1:38333"),
@@ -3625,6 +3649,7 @@ mod tests {
             18643,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
         );
         assert!(
             core.iter().any(|a| a
@@ -3642,6 +3667,7 @@ mod tests {
             18643,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
+            None,
         );
         assert!(
             !core.iter().any(|a| a.starts_with("-signetchallenge")),
@@ -3657,6 +3683,7 @@ mod tests {
                 18643,
                 SIGNET_CHALLENGE_OP_TRUE,
                 1024,
+                None,
             );
             assert!(
                 !core.iter().any(|a| a.starts_with("-signetchallenge")),
@@ -3768,6 +3795,7 @@ mod tests {
             18643,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
         );
         assert!(
             core.iter().any(|a| a == "-uacomment=gnostr-pool"),
