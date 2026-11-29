@@ -338,6 +338,21 @@ pub fn start_mempool_feed(
 }
 
 /// Publish the current block template — what the miners are mining right
+/// The getblocktemplate params for a chain scope: signet (global OR
+/// custom — the scope is `signet` or `signet-<fp8>`) requires the
+/// signet rule set — Core and rbitcoin both refuse with error -8
+/// ("must be called with the signet rule set") otherwise, which
+/// silently starved the dashboard's BLOCK TEMPLATE panel (every poll
+/// errored, nothing published, the UI showed dashes). Pure for
+/// testing.
+fn gbt_params(chain_scope: &str) -> &'static str {
+    if chain_scope.starts_with("signet") {
+        "{\"rules\":[\"segwit\",\"signet\"]}"
+    } else {
+        "{\"rules\":[\"segwit\"]}"
+    }
+}
+
 /// now — on the templates topic every 2s for the dashboard's local tab.
 pub fn start_template_feed(
     node: Arc<Node>,
@@ -350,7 +365,7 @@ pub fn start_template_feed(
     println!("template feed: publishing {templates_topic} every 2s");
     std::thread::spawn(move || loop {
         let tpl: Option<serde_json::Value> =
-            btc(&["getblocktemplate", "{\"rules\":[\"segwit\"]}"])
+            btc(&["getblocktemplate", gbt_params(&chain)])
                 .and_then(|s| serde_json::from_str(&s).ok());
         let Some(tpl) = tpl else {
             std::thread::sleep(Duration::from_secs(5));
@@ -761,6 +776,25 @@ mod tests {
     /// passed --hashrate-topic to gnostr-time-sync (which has no such
     /// flag), no BFT clock ever appeared, and the verified quorum could
     /// not assemble.
+    /// The template feed's getblocktemplate params: signet scopes
+    /// (global `signet` AND custom `signet-<fp8>`) must carry the
+    /// signet rule — Core and rbitcoin both refuse with error -8
+    /// otherwise, which starved the dashboard's BLOCK TEMPLATE panel
+    /// (every poll errored silently, the UI showed dashes).
+    #[test]
+    fn gbt_params_carry_the_signet_rule_on_signet_scopes() {
+        assert_eq!(
+            gbt_params("signet"),
+            "{\"rules\":[\"segwit\",\"signet\"]}"
+        );
+        assert_eq!(
+            gbt_params("signet-4ae81572"),
+            "{\"rules\":[\"segwit\",\"signet\"]}"
+        );
+        assert_eq!(gbt_params("regtest"), "{\"rules\":[\"segwit\"]}");
+        assert_eq!(gbt_params("testnet5"), "{\"rules\":[\"segwit\"]}");
+    }
+
     fn assert_flags_accepted(bin_name: &str, args: &[String]) {
         let bin =
             crate::util::target_dir(root()).join(format!("debug/{bin_name}"));
