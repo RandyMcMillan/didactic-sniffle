@@ -2148,15 +2148,42 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 /// output at least `min_sats` (the round amount plus margin), so the
 /// join stays small and the equal outputs it creates are next round's
 /// inputs.
+/// The most a join leg may burn: the construction has no change
+/// output, so a leg's input minus the equal output is FEE. In the
+/// real world an input far above the round amount is a catastrophic
+/// mistake — a 2 BTC stake utxo once produced a 3.99 BTC fee here —
+/// so a party may only join with a utxo inside this cap; otherwise
+/// it sits out and the top-up right-sizes it for next block.
+/// Mainnet would derive the bound from the fee rate; the demo's
+/// tolerance is flat. GnostrCoinjoin.fee_within_cap proves the cap
+/// bounds the whole transaction's fee by n × cap.
+const LEG_EXCESS_CAP_SATS: u64 = 50_000;
+
+/// The smallest coin in [min_sats, max_sats] — the join leg pick.
+/// Pure and tested; the RPC half is party_utxo.
+fn pick_utxo(
+    coins: &[(String, u32, u64)],
+    min_sats: u64,
+    max_sats: u64,
+) -> Option<(String, u32, u64)> {
+    coins
+        .iter()
+        .filter(|(_, _, sats)| *sats >= min_sats && *sats <= max_sats)
+        .min_by_key(|(_, _, sats)| *sats)
+        .cloned()
+}
+
 fn party_utxo(
     wallet: &str,
     min_sats: u64,
+    max_sats: u64,
     sidecar: bool,
 ) -> Option<(String, u32, u64)> {
     let text = ncall(sidecar, Some(wallet), &["listunspent", "0"])?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     // chain::rpc already unwraps the result envelope — this IS the array.
-    v.as_array()?
+    let coins: Vec<(String, u32, u64)> = v
+        .as_array()?
         .iter()
         .filter_map(|u| {
             Some((
@@ -2165,8 +2192,8 @@ fn party_utxo(
                 (u["amount"].as_f64()? * 1e8).round() as u64,
             ))
         })
-        .filter(|(_, _, sats)| *sats >= min_sats)
-        .min_by_key(|(_, _, sats)| *sats)
+        .collect();
+    pick_utxo(&coins, min_sats, max_sats)
 }
 
 pub fn start_coinjoin_spam(chain: &str) {
@@ -2318,12 +2345,15 @@ fn economy_tick(height: u64, tip: &str) {
 /// the parties whose join draw lands under their weight (some blocks
 /// have none — that is fine, the ordinary activity still runs).
 /// Each party contributes one utxo of at least the round amount plus
-/// margin and receives an equal output at the same index (SIGHASH_SINGLE:
+/// margin — and at most LEG_EXCESS_CAP_SATS above it: no change
+/// output exists, so an input far above the amount would burn its
+/// excess as fee, a real-world mistake, never a join. Each party
+/// receives an equal output at the same index (SIGHASH_SINGLE:
 /// each signature commits to the input set and the signer's own output
 /// only); the excess is the transaction fee, collected by the block
 /// producer through the coinbase — no coordinator output exists.
-/// Parties without a qualifying utxo get a top-up so the economy keeps
-/// turning.
+/// Parties without a qualifying utxo get a right-sized top-up so the
+/// economy keeps turning.
 fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     let scenario = join_scenario(height);
     let label = match scenario {
@@ -2374,19 +2404,36 @@ fn build_join(
         if !joins_coinjoin(height, name, *weight) {
             continue;
         }
-        match party_utxo(name, amount + 5_000, *sidecar) {
+        match party_utxo(
+            name,
+            amount + 5_000,
+            amount + LEG_EXCESS_CAP_SATS,
+            *sidecar,
+        ) {
             Some(u) => {
                 total_in += u.2;
                 parties.push((name.clone(), u, *sidecar));
             }
             None => {
-                // The economy rolls on: refill the party from miner-hd
-                // and let it join next block.
+                // The economy rolls on: refill the party RIGHT-SIZED —
+                // the round amount plus a small margin, so the new
+                // utxo fits the leg-excess cap — and let it join next
+                // block.
                 let addr = ncall(*sidecar, Some(name), &["getnewaddress"]);
                 if let Some(a) = addr {
                     if let Some(txid) = pcall(
                         Some("miner-hd"),
-                        &["sendtoaddress", &a, "0.002", "", "", "true"],
+                        &[
+                            "sendtoaddress",
+                            &a,
+                            &format!(
+                                "{:.8}",
+                                (amount + 25_000) as f64 / 1e8
+                            ),
+                            "",
+                            "",
+                            "true",
+                        ],
                     ) {
                         let note = format!(
                             "top-up {} (economy refill)",
@@ -3775,6 +3822,36 @@ mod tests {
             assert!((50_000..=150_000).contains(&join_amount_sats(h)));
             assert!((40_000..=120_000).contains(&pay_amount_sats(h)));
         }
+    }
+
+    /// The leg-excess cap: a party joins only with a utxo CLOSE to
+    /// the round amount — no change output exists, so a far-above
+    /// stake utxo would burn its excess as fee (the 3.99 BTC fee
+    /// bug). The giant is never picked; dust is never picked; the
+    /// smallest in-cap coin wins.
+    #[test]
+    fn pick_utxo_never_picks_a_far_above_utxo() {
+        let coins = vec![
+            ("giant".to_string(), 0u32, 199_999_859u64),
+            ("fit-big".to_string(), 1, 140_000),
+            ("fit-small".to_string(), 2, 120_000),
+            ("dust".to_string(), 3, 30_000),
+        ];
+        // amount 100_000: window [105_000, 150_000].
+        let pick = pick_utxo(&coins, 105_000, 150_000);
+        assert_eq!(pick, Some(("fit-small".to_string(), 2, 120_000)));
+        // Only the giant and dust remain: no join, the top-up fires.
+        let poor = vec![coins[0].clone(), coins[3].clone()];
+        assert_eq!(pick_utxo(&poor, 105_000, 150_000), None);
+        // The cap boundary is inclusive; one sat over is out.
+        let edge = vec![
+            ("edge".to_string(), 0, 150_000),
+            ("over".to_string(), 1, 150_001),
+        ];
+        assert_eq!(
+            pick_utxo(&edge, 105_000, 150_000),
+            Some(("edge".to_string(), 0, 150_000))
+        );
     }
 
     /// The signet bridge carries exactly the blocks the sidecar is

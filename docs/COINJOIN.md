@@ -41,7 +41,7 @@ Authoritative sources:
  │  2: utxo of P3  (v3 ≥ A)   │──▶│  2: A → P3      ◀── sig of P3 │
  │      …                     │   │      …                        │
  │  n-1: utxo of Pn (vn ≥ A)  │──▶│  n-1: A → Pn    ◀── sig of Pn │
- └────────────────────────────┘   │  n:   OP_RETURN(tip hash), 0  │
+ └────────────────────────────┘   │  n:   OP_RETURN(memos), 0     │
                                   └───────────────────────────────┘
  signature i (SIGHASH_SINGLE) binds: ALL inputs + output i ONLY
  fee = (v1 + … + vn) − N×A → the block producer (no coordinator
@@ -106,6 +106,7 @@ machine-checked:
 | owners suffice | owner signatures + index alignment + balanced sums are ALL validity needs; anyone may assemble | `GnostrCoinjoin.owners_suffice` |
 | liveness | any two funded owners can join with no coordinator | `GnostrCoinjoin.two_party_join` |
 | value conservation | Σin = Σout + fee | `Valid`'s balance clause; `coinjoin_spec::model_balanced` |
+| anchor independence | appending the zero-value memo anchor preserves validity — memo bytes touch no signature and no sum | `GnostrCoinjoin.zero_tail_irrelevant`; `coinjoin_spec::appending_the_zero_value_anchor_preserves_every_signature` |
 
 ## What the pool CAN and CANNOT do
 
@@ -129,6 +130,57 @@ the pool itself, so the fee recirculates to the parties through the
 verified-hashrate coinbase split — a closed loop. On a public
 network, parties would select utxos close to `A` so the excess is a
 normal miner fee; the construction is unchanged.
+
+Because there is no change output, a leg whose input sits FAR above
+the round amount burns the difference — in the real world that is a
+catastrophic-fee mistake, not a join. The pool therefore refuses
+far-above legs: a party joins only with a utxo within
+`LEG_EXCESS_CAP_SATS` of the amount (chain.rs), and the economy's
+top-up right-sizes parties that lack one. `GnostrCoinjoin.
+fee_within_cap` proves the guarantee: per-leg cap ⇒ total fee
+≤ n × cap.
+
+## The memo anchor
+
+The OP_RETURN's payload is the memo section (`src/jobs/memo.rs`):
+the tip hash, an optional plaintext slot (the scenario-1 miner memo
+rides there, unchanged), and one SEALED memo per party, openable
+only by that party:
+
+```
+[tip hash 32][flags 1]
+  flags & 1 PLAINTEXT: [len 1][plaintext bytes]     (the miner memo)
+  flags & 2 SEALED:    [count 1] then per entry:
+      [key-id 20][ephemeral 33][iv 12][len 2 BE][ciphertext+tag]
+```
+
+- **key-id** is hash160 of the party's pubkey (resolved from its own
+  join address via getaddressinfo), so a party spots its entries
+  without trial decryption.
+- **Sealing** is ECDH(ephemeral, party pubkey) → HKDF → AES-256-GCM
+  (`jobs::sealed::seal_deterministic`). The entry opens with the
+  party's secret key alone (`open_memo`); the pool memo key never
+  decrypts. The tip hash rides the key salt and the AAD, so a memo
+  lifted into another join fails authentication.
+- **Determinism**: the ephemeral secret and IV are HKDF-derived over
+  the pool memo key, the tip, the recipient, and the plaintext hash —
+  identical inputs reproduce identical ciphertext, so every
+  coordinator rebuilds the same transaction and the mesh replays ONE
+  economy. A distinct plaintext yields a distinct nonce (no GCM
+  nonce reuse). The pool memo key is a parameter; the demo default
+  is documented non-secret (same status as `pleb`/`pleb`), which
+  makes low-entropy memos dictionary-attackable — demo networks only.
+- **Safety by construction**: the section is the zero-value output at
+  index n, past every leg — outside every SIGHASH_SINGLE signature
+  and outside the balance. `GnostrCoinjoin.zero_tail_irrelevant`
+  proves appending it preserves validity; a nonzero append breaks
+  the balance (`coinjoin_spec` parity test).
+- **Policy**: the section exceeds Core's 83-byte default datacarrier,
+  so the Core-shaped nodes launch with `-datacarriersize=4096`;
+  admissible because the pool mines its own blocks.
+- **Content** is the deterministic placeholder
+  `{v, party, height, amount_sats, note}` pending the designer's
+  memo spec.
 
 ## Against the known public types
 

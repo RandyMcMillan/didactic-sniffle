@@ -186,3 +186,41 @@ theorem zero_tail_irrelevant {Pk Sig Addr Digest : Type}
     rw [List.foldl_append, hsum extra _ hzero]
     exact hbal
 
+/-- FEE IS BOUNDED BY THE LEG MARGINS: when every input exceeds the
+round amount by at most `cap`, the sum of the inputs is at most
+n × (amount + cap). A utxo far above the amount can never hide in a
+join: the construction burns the excess as fee, so the builder must
+bound the legs (chain.rs's LEG_EXCESS_CAP_SATS) — and this is the
+guarantee the bound buys. -/
+theorem leg_sum_bound (ins : List Nat) (amount cap : Nat)
+    (h : ∀ v ∈ ins, v ≤ amount + cap) :
+    ∀ acc, ins.foldl (fun a v => a + v) acc
+      ≤ acc + ins.length * (amount + cap) := by
+  revert h
+  induction ins with
+  | nil => intro _ acc; simp
+  | cons v vs ih =>
+    intro h acc
+    have hv : v ≤ amount + cap := h v List.mem_cons_self
+    have hvs := ih (fun u hu => h u (List.mem_cons_of_mem v hu)) (acc + v)
+    simp only [List.foldl_cons, List.length_cons]
+    calc vs.foldl (fun a v => a + v) (acc + v)
+        ≤ acc + v + vs.length * (amount + cap) := hvs
+      _ ≤ acc + (vs.length + 1) * (amount + cap) := by
+          rw [Nat.add_mul, Nat.one_mul]
+          omega
+
+/-- The fee form: with the outputs paying the round amount per leg,
+the transaction fee — inputs minus the equal outputs — is at most
+n × cap. A catastrophic fee is unrepresentable when the legs are
+capped. -/
+theorem fee_within_cap (ins : List Nat) (amount cap : Nat)
+    (h : ∀ v ∈ ins, v ≤ amount + cap)
+    (hle : ins.length * amount ≤ ins.foldl (fun a v => a + v) 0) :
+    ins.foldl (fun a v => a + v) 0 - ins.length * amount
+      ≤ ins.length * cap := by
+  have hb := leg_sum_bound ins amount cap h 0
+  simp only [Nat.zero_add] at hb
+  rw [Nat.mul_add] at hb
+  omega
+
