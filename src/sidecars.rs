@@ -261,8 +261,11 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 
 /// The pushed payload of a canonical OP_RETURN script (`6a <push>`),
-/// covering the direct-push (≤75 bytes) and PUSHDATA1 forms Core's
-/// createrawtransaction emits. Anything else is not ours.
+/// covering the direct-push (≤75 bytes), PUSHDATA1, and PUSHDATA2
+/// forms Core's createrawtransaction emits — a memo section past 255
+/// bytes (two or more sealed entries) rides PUSHDATA2, and missing
+/// it made the feed's memo count blind to exactly the real joins.
+/// Anything else is not ours.
 fn opreturn_payload(script_hex: &str) -> Option<Vec<u8>> {
     let script = unhex(script_hex)?;
     if script.first() != Some(&0x6a) {
@@ -276,6 +279,11 @@ fn opreturn_payload(script_hex: &str) -> Option<Vec<u8>> {
         0x4c => {
             let n = *script.get(2)? as usize;
             (script.len() == 3 + n).then(|| script[3..].to_vec())
+        }
+        0x4d => {
+            let n = u16::from_le_bytes([*script.get(2)?, *script.get(3)?])
+                as usize;
+            (script.len() == 4 + n).then(|| script[4..].to_vec())
         }
         _ => None,
     }
@@ -836,7 +844,14 @@ mod tests {
         let script_of = |payload: &[u8]| -> String {
             let hex: String =
                 payload.iter().map(|b| format!("{b:02x}")).collect();
-            if payload.len() > 75 {
+            if payload.len() > 255 {
+                format!(
+                    "6a4d{:02x}{:02x}{}",
+                    payload.len() & 0xff,
+                    payload.len() >> 8,
+                    hex
+                )
+            } else if payload.len() > 75 {
                 format!("6a4c{:02x}{}", payload.len(), hex)
             } else {
                 format!("6a{:02x}{}", payload.len(), hex)
@@ -855,6 +870,34 @@ mod tests {
         assert_eq!(
             sealed_memo_count(&entry(2, &[0.001, 0.001, 0.0], Some(&script))),
             Some(1)
+        );
+        // A real 4-party section rides PUSHDATA2 — the case the feed
+        // was blind to (live find, block 127).
+        let parties: Vec<(PublicKey, Vec<u8>)> = (0..4)
+            .map(|i| {
+                let sk = SecretKey::new(&mut secp256k1::rand::rngs::OsRng);
+                let pk = PublicKey::from_secret_key(&secp, &sk);
+                (pk, format!("memo for party {i}").into_bytes())
+            })
+            .collect();
+        let big = crate::jobs::memo::build_section(
+            &crate::jobs::memo::demo_pool_memo_key(),
+            &tip,
+            9,
+            None,
+            &parties,
+        )
+        .unwrap();
+        assert!(big.len() > 255, "four entries exceed PUSHDATA1");
+        let script = script_of(&big);
+        assert!(script.starts_with("6a4d"), "PUSHDATA2");
+        assert_eq!(
+            sealed_memo_count(&entry(
+                4,
+                &[0.001, 0.001, 0.001, 0.001, 0.0],
+                Some(&script)
+            )),
+            Some(4)
         );
         let pt_only =
             crate::jobs::memo::build_section(
