@@ -2406,16 +2406,75 @@ fn build_join(
             .collect();
         format!("[{}]", arr.join(","))
     };
-    // The OP_RETURN reports the block; miner-to-miner joins append a
-    // memo after the 32-byte tip hash (still one push, ~74 bytes —
-    // inside the 80-byte envelope).
-    let data = if scenario == 1 {
+    // Party addresses first: each party's equal output pays a fresh
+    // address, and the same address resolves the party's pubkey for
+    // its sealed memo (getaddressinfo — the wallet proves ownership).
+    let mut legs: Vec<(String, bool, String, Option<secp256k1::PublicKey>)> =
+        Vec::new();
+    for (name, _, sidecar) in &parties {
+        let a = ncall(*sidecar, Some(name), &["getnewaddress"])
+            .ok_or_else(|| {
+                format!("{} getnewaddress failed", short_name(name))
+            })?;
+        label_addr_both(name, &a, "coinjoin join");
+        let pk = ncall(*sidecar, Some(name), &["getaddressinfo", &a])
+            .and_then(|r| {
+                serde_json::from_str::<serde_json::Value>(&r)
+                    .ok()
+                    .and_then(|j| j["pubkey"].as_str().map(String::from))
+            })
+            .and_then(|h| hex_decode(&h))
+            .and_then(|b| secp256k1::PublicKey::from_slice(&b).ok());
+        legs.push((name.clone(), *sidecar, a, pk));
+    }
+    // The anchor payload is the memo section (jobs::memo): the tip,
+    // the scenario-1 plaintext miner memo (designer: plaintext stays,
+    // for now), and one sealed memo per party — the section exceeds
+    // Core's 80-byte standardness envelope, admissible only because
+    // the pool mines its own blocks (same rule as the sealed entity
+    // anchors, jobs::wiring). Memo content is the PLACEHOLDER pending
+    // the designer's spec: deterministic, party-verifiable. A party
+    // whose pubkey does not resolve is skipped (trace-visible), never
+    // a join failure — the wiring.rs rule.
+    let tip_bytes = hex_decode(tip).ok_or("tip hex decode failed")?;
+    let tip_arr: [u8; 32] = tip_bytes
+        .try_into()
+        .map_err(|_| "tip is not 32 bytes".to_string())?;
+    let plaintext = if scenario == 1 {
         let names: Vec<String> =
             parties.iter().map(|(n, _, _)| n.clone()).collect();
-        format!("{tip}{}", hex_memo(&miner_memo(height, &names)))
+        Some(miner_memo(height, &names))
     } else {
-        tip.to_string()
+        None
     };
+    let mut memos: Vec<(secp256k1::PublicKey, Vec<u8>)> = Vec::new();
+    for (name, _, _, pk) in &legs {
+        match pk {
+            Some(pk) => {
+                let memo = serde_json::json!({
+                    "v": 1,
+                    "party": short_name(name),
+                    "height": height,
+                    "amount_sats": amount,
+                    "note": "placeholder pending designer content",
+                });
+                memos.push((*pk, memo.to_string().into_bytes()));
+            }
+            None => log::debug!(
+                "coinjoin: no pubkey for {} — memo skipped",
+                short_name(name)
+            ),
+        }
+    }
+    let section = crate::jobs::memo::build_section(
+        &crate::jobs::memo::demo_pool_memo_key(),
+        &tip_arr,
+        height,
+        plaintext.as_deref().map(str::as_bytes),
+        &memos,
+    )
+    .map_err(|e| format!("memo section: {e}"))?;
+    let data = hex_encode(&section);
     // SIGHASH_SINGLE construction (designer): input i pairs with
     // output i. Outputs are an ORDERED array — each party's equal
     // output at the SAME index as their input, the zero-value
@@ -2425,14 +2484,9 @@ fn build_join(
     // through the coinbase — value flows by consensus, never to a
     // beneficiary named in the transaction.
     let mut out_arr: Vec<serde_json::Value> = Vec::new();
-    for (name, _, sidecar) in &parties {
-        let a = ncall(*sidecar, Some(name), &["getnewaddress"])
-            .ok_or_else(|| {
-                format!("{} getnewaddress failed", short_name(name))
-            })?;
-        label_addr_both(name, &a, "coinjoin join");
+    for (_, _, a, _) in &legs {
         let mut m = serde_json::Map::new();
-        m.insert(a, serde_json::json!(amount as f64 / 1e8));
+        m.insert(a.clone(), serde_json::json!(amount as f64 / 1e8));
         out_arr.push(serde_json::Value::Object(m));
     }
     out_arr.push(serde_json::json!({ "data": data }));
@@ -2581,8 +2635,13 @@ fn miner_memo(height: u64, names: &[String]) -> String {
     format!("{from}->{to}: {phrase}")
 }
 
+#[cfg(test)]
 fn hex_memo(text: &str) -> String {
-    text.bytes().map(|b| format!("{b:02x}")).collect()
+    hex_encode(text.as_bytes())
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// An ordinary payment: the party sends a small amount to a
