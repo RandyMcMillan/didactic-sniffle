@@ -656,6 +656,41 @@ pub fn run() {
         &args.signetchallenge,
         args.mempool_size_mb,
     );
+    // Chain-node supervisor: rbitcoin 0.9.99 SHUTS ITSELF DOWN by
+    // design when IBD ends incomplete ("catch-up not complete — skip
+    // tip mode; restart to resume IBD" — hit live when a fresh
+    // --clean chain met an older, longer Core-node chain over p2p and
+    // most-work rewound tip 1 -> 0). Nothing restarted it: the minter
+    // failed forever with an empty tip while the quorum kept running.
+    // Relaunch on death (two consecutive misses — a busy node's RPC
+    // hiccup must not spawn a lock-fighting twin); the node resumes
+    // IBD from disk. ensure_chain_node is a no-op while RPC answers.
+    {
+        let dd = paths::datadir();
+        let ch = args.signetchallenge.clone();
+        let sbt = args.signet_block_time;
+        let mb = args.mempool_size_mb;
+        std::thread::spawn(move || {
+            let mut misses = 0u8;
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                if chain::btc(&["getblockchaininfo"]).is_some() {
+                    misses = 0;
+                    continue;
+                }
+                misses += 1;
+                if misses < 2 {
+                    continue;
+                }
+                misses = 0;
+                log::warn!(
+                    "chain node not answering — relaunching (resumes \
+                     IBD from disk)"
+                );
+                let _ = chain::ensure_chain_node(&dd, net, private_pool, sbt, &ch, mb);
+            }
+        });
+    }
     let _wallet_ok = chain::start_wallet_sidecar(
         net,
         &args.signetchallenge,
