@@ -580,25 +580,19 @@ pub fn run() {
     .expect("failed to install signal handler");
 
     if args.clean {
-        if args.net() == chain::ChainNet::Regtest {
-            chain::clean_chain_state(
-                args.net(),
-                &args.signetchallenge,
-                &paths::datadir(),
-                &paths::ipfs_home(),
-            );
-        } else {
-            // --clean wipes the chain datadir, the wallet sidecar, the Qt
-            // datadir, and the mesh state. Testnet5 rewards live in those
-            // trees (deterministic keys make them recoverable, never
-            // deletable), so the full reset stays regtest-only.
-            eprintln!(
-                "error: --clean is regtest-only; refusing to wipe a {} \
-                 datadir and its wallets.",
-                args.net().as_str()
-            );
-            std::process::exit(1);
-        }
+        // Every TEST network cleans (designer standing order: the keys
+        // are deterministic — wallets re-derive, chains re-mint/re-sync;
+        // NEVER mainnet, which clean_chain_state's guard must refuse the
+        // day ChainNet grows a variant for it). The function carries the
+        // remaining safety itself: a live FOREIGN chain's node is never
+        // stopped or wiped, and custom signets wipe only their own
+        // fingerprint namespace.
+        chain::clean_chain_state(
+            args.net(),
+            &args.signetchallenge,
+            &paths::datadir(),
+            &paths::ipfs_home(),
+        );
     }
 
     let net = args.net();
