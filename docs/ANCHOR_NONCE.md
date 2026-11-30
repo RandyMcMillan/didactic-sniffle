@@ -31,6 +31,10 @@ can vary WITHOUT invalidating anything:
   Earlier attempts are visible in `getchaintips` as valid-headers
   side blocks; the one invalid entry is the endianness bug in the
   first grind script, correctly rejected `high-hash`.
+  The chain is a throwaway private signet — these hashes are the lab
+  record of the run, not a permanent reference. The result is
+  reproducible: any private signet, any mempool join, the same
+  probe.
 
 ## The field (E2, shipped)
 

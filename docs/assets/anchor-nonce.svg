@@ -43,6 +43,6 @@
 
   <!-- proof footer -->
   <rect x="40" y="470" width="800" height="50" rx="8" fill="#161b22" stroke="#30363d"/>
-  <text x="60" y="491" font-size="12" fill="#dafbe1">proven on-chain — block 284: 00000326a2d3686fea3d0b3f75746d1f52032022c16a23c9c679edd5d1633dcf</text>
-  <text x="60" y="509" font-size="12" fill="#8a97a8">the mutated join mined on the active chain; the mempool original was evicted (docs/ANCHOR_NONCE.md)</text>
+  <text x="60" y="491" font-size="12" fill="#dafbe1">proven by experiment on a private signet: a mutated-anchor join mined on the</text>
+  <text x="60" y="509" font-size="12" fill="#8a97a8">active chain; the mempool original was evicted. Reproduce it: docs/ANCHOR_NONCE.md</text>
 </svg>

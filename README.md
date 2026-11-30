@@ -34,8 +34,9 @@ every leg — outside every signature (`zero_tail_irrelevant`). It
 carries sealed per-party memos (deterministic sealing, so the mesh
 rebuilds identical transactions) and an 8-byte grind field: a gaps
 miner can re-root the merkle tree without invalidating a single
-signature. Proven on-chain — a mutated-anchor join was mined on the
-active chain (block 284):
+signature. Proven by experiment on a private signet — a mutated-anchor
+join mined on the active chain and the mempool original was evicted;
+the probe reproduces it:
 [docs/ANCHOR_NONCE.md](docs/ANCHOR_NONCE.md).
 
 ![The anchor nonce — a gaps miner re-roots without asking anyone](docs/assets/anchor-nonce.svg)
