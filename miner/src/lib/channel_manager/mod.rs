@@ -32,6 +32,7 @@ pub struct ChannelManager {
     nonce_partition: crate::miner::NoncePartition,
     requires_standard_jobs: bool,
     share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
+    delegation_url: Option<String>,
     extended_channels: HashMap<u32, ExtendedChannelMiner>,
     standard_channels: HashMap<u32, StandardChannelMiner>,
     group_channels: HashMap<u32, GroupChannel>,
@@ -51,6 +52,7 @@ impl ChannelManager {
         upstream_sender: async_channel::Sender<OutboundFrame>,
         cancellation_token: CancellationToken,
         share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
+        delegation_url: Option<String>,
     ) -> Self {
         Self {
             user_identity,
@@ -61,6 +63,7 @@ impl ChannelManager {
             nonce_partition,
             requires_standard_jobs,
             share_publisher,
+            delegation_url,
             extended_channels: HashMap::new(),
             standard_channels: HashMap::new(),
             group_channels: HashMap::new(),
@@ -123,7 +126,9 @@ impl ChannelManager {
                     .expect("user_identity length checked at config load"),
                 nominal_hash_rate: advertised_hashrate_per_channel,
                 max_target: [0xFF_u8; 32].into(), // allow maximum possible target
-                min_extranonce_size: 0, // no extranonce rolling to avoid merkle root calculation overhead
+                // 8 rollable bytes: the anchor-nonce carve (E3.5) needs
+                // them; without a delegation they stay zero.
+                min_extranonce_size: 8,
             };
             let frame = OutboundFrame::from_message(Message::Mining(
                 MiningOwned::OpenExtendedMiningChannel(

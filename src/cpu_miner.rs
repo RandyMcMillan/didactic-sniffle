@@ -152,7 +152,18 @@ pub fn start_cpu_miner(
     cmd.arg("-c")
         .arg(&conf_path)
         .current_dir(&miner_dir)
-        .env("CPU_MINER__N_STANDARD_CHANNELS", "1")
+        // Extended channels carry the anchor-nonce carve (E3.5): the
+        // extranonce's last 8 bytes are the delegated anchor nonce. One
+        // channel per miner; standard jobs are not requested.
+        .env("CPU_MINER__N_STANDARD_CHANNELS", "0")
+        .env("CPU_MINER__N_EXTENDED_CHANNELS", "1")
+        .env("CPU_MINER__REQUIRES_STANDARD_JOBS", "false")
+        // The pool's web API serves the current delegation (E3.5a); the
+        // port is pleblottery/config.toml [web_config] listening_port.
+        .env(
+            "CPU_MINER__DELEGATION_URL",
+            "http://127.0.0.1:1337/api/delegation",
+        )
         .env("CPU_MINER__CPU_USAGE_PERCENT", cpu_percent.to_string())
         .env("CPU_MINER__NONCE_START", nonce_start.to_string())
         .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())

@@ -56,6 +56,7 @@ async fn test_mining_client_one_standard_channel() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -153,6 +154,7 @@ async fn test_mining_client_one_extended_channel() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -251,6 +253,7 @@ async fn test_mining_client_mixed_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -371,6 +374,7 @@ async fn test_mining_client_two_standard_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -480,6 +484,7 @@ async fn test_mining_client_two_extended_channels() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -591,6 +596,7 @@ async fn test_mining_client_standard_channels_in_group_mode() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -718,6 +724,7 @@ async fn test_mining_client_single_submit() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -796,6 +803,7 @@ async fn test_mining_client_single_submit_with_a_static_job() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -917,6 +925,7 @@ async fn test_mining_client_nominal_hashrate_multiplier() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -996,6 +1005,7 @@ async fn test_mining_client_shutdown_returns_ok() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,
@@ -1060,6 +1070,7 @@ async fn test_mining_client_advances_ntime_with_the_clock() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         hash_delay_ms: 0,

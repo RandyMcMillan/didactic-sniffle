@@ -41,6 +41,14 @@ pub struct ExtendedChannelMiner {
     hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
+    /// The pool's anchor-delegation endpoint (E3.5); unset means no
+    /// anchor grinding.
+    delegation_url: Option<String>,
+    /// Per-channel share sequence, shared by every mining task of this
+    /// channel. Anchor-carved shares bypass `validate_share` (its root
+    /// math is the standard one and would reject them), so the accounting
+    /// cannot be the sequence source — this counter is, for every share.
+    share_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl ExtendedChannelMiner {
@@ -53,6 +61,7 @@ impl ExtendedChannelMiner {
         upstream_sender: async_channel::Sender<OutboundFrame>,
         global_cancellation_token: CancellationToken,
         share_publisher: Option<SharePublisher>,
+        delegation_url: Option<String>,
     ) -> Self {
         let miner_cancellation_token = CancellationToken::new();
         let single_submit_cancellation_token = if single_submit {
@@ -70,6 +79,10 @@ impl ExtendedChannelMiner {
             hash_delay,
             nonce_partition,
             share_publisher,
+            delegation_url,
+            share_sequence: std::sync::Arc::new(
+                std::sync::atomic::AtomicU32::new(0),
+            ),
         }
     }
 
@@ -122,6 +135,8 @@ impl ExtendedChannelMiner {
             let single_submit_cancellation_token =
                 self.single_submit_cancellation_token.clone();
             let share_publisher = self.share_publisher.clone();
+            let delegation_url = self.delegation_url.clone();
+            let share_sequence = self.share_sequence.clone();
 
             tokio::spawn(async move {
                 mine_job(
@@ -134,6 +149,8 @@ impl ExtendedChannelMiner {
                     hash_delay,
                     nonce_partition,
                     share_publisher,
+                    delegation_url,
+                    share_sequence,
                 )
                 .await;
             });
@@ -168,6 +185,8 @@ impl ExtendedChannelMiner {
         let single_submit_cancellation_token =
             self.single_submit_cancellation_token.clone();
         let share_publisher = self.share_publisher.clone();
+        let delegation_url = self.delegation_url.clone();
+        let share_sequence = self.share_sequence.clone();
 
         tokio::spawn(async move {
             mine_job(
@@ -180,6 +199,8 @@ impl ExtendedChannelMiner {
                 hash_delay,
                 nonce_partition,
                 share_publisher,
+                delegation_url,
+                share_sequence,
             )
             .await;
         });
@@ -231,6 +252,19 @@ impl ExtendedChannelMiner {
 
 /// Hashes the channel's active job, rolling nonce and ntime, until cancelled. Works for
 /// `cpu_usage_percent` of every throttle window and sleeps for the rest.
+///
+/// E3.5 anchor mode: when the pool delegates the coinjoin anchor for this
+/// job's template (fetched from `delegation_url`, correlated by the job's
+/// merkle path), the last 8 bytes of the rollable extranonce become the
+/// anchor nonce. Each time the nonce partition wraps, the anchor nonce
+/// increments and the block root is recomputed (design B — the same
+/// witness-commitment recomputation the pool verifies with), giving a
+/// fresh 2^32 header-nonce space at the same ntime. Anchor-carved shares
+/// bypass the channel's `validate_share` (its root math is the standard
+/// one and would reject them); the pool's reconstruction is the real
+/// check, and the pre-check against the channel target already gates
+/// submission.
+#[allow(clippy::too_many_arguments)]
 async fn mine_job(
     extended_channel: SharedRw<ExtendedChannel>,
     upstream_sender: async_channel::Sender<OutboundFrame>,
@@ -241,6 +275,8 @@ async fn mine_job(
     hash_delay: Duration,
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
+    delegation_url: Option<String>,
+    share_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 ) {
     if let Some(ref single_submit_cancellation_token) =
         single_submit_cancellation_token
@@ -298,16 +334,60 @@ async fn mine_job(
 
     // avoid rolling extranonce to save CPU hashpower
     // merkle root calculation would introduce overhead
-    let extranonce = vec![0; extranonce_size];
-    let full_extranonce =
+    let mut extranonce = vec![0; extranonce_size];
+
+    // E3.5: fetch the pool's anchor delegation and correlate it with this
+    // job by merkle path (the job factory clones the template's path
+    // unchanged, so a match means the job commits to the delegation's tx
+    // set). On a match the last 8 extranonce bytes become the anchor
+    // nonce; the coinbase commits only the bytes before them.
+    let mut anchor_delegation: Option<crate::anchor::DecodedDelegation> =
+        match &delegation_url {
+            Some(url) => crate::anchor::fetch_delegation(url).await,
+            None => None,
+        };
+    if let Some(d) = &anchor_delegation {
+        let job_path = active_job.job_message.merkle_path.as_slice();
+        let matches = job_path.len() == d.merkle_path.len()
+            && job_path
+                .iter()
+                .zip(d.merkle_path.iter())
+                .all(|(e, h)| e.as_ref() == h);
+        if !matches {
+            anchor_delegation = None;
+        } else if extranonce_size < 8 {
+            warn!(
+                "anchor delegation matches job {} but rollable extranonce {} < 8 — mining without the anchor",
+                job_id, extranonce_size
+            );
+            anchor_delegation = None;
+        } else {
+            info!(
+                "anchor delegation matched job {} (template {}) — grinding the anchor nonce",
+                job_id, d.template_id
+            );
+        }
+    }
+    let mut anchor_nonce: u64 = 0;
+
+    let mut full_extranonce =
         [active_job.extranonce_prefix.clone(), extranonce.clone()].concat();
-    let merkle_root: [u8; 32] = merkle_root_from_path(
-        active_job.job_message.coinbase_tx_prefix.as_bytes(),
-        active_job.job_message.coinbase_tx_suffix.as_bytes(),
-        &full_extranonce,
-        active_job.job_message.merkle_path.as_slice(),
-    )
-    .expect("merkle root must be valid");
+    let mut merkle_root: [u8; 32] = match &anchor_delegation {
+        Some(d) => crate::anchor::anchor_share_root(
+            active_job.job_message.coinbase_tx_prefix.as_bytes(),
+            active_job.job_message.coinbase_tx_suffix.as_bytes(),
+            &full_extranonce,
+            d,
+        )
+        .expect("anchor root must compute"),
+        None => merkle_root_from_path(
+            active_job.job_message.coinbase_tx_prefix.as_bytes(),
+            active_job.job_message.coinbase_tx_suffix.as_bytes(),
+            &full_extranonce,
+            active_job.job_message.merkle_path.as_slice(),
+        )
+        .expect("merkle root must be valid"),
+    };
 
     loop {
         tokio::select! {
@@ -359,26 +439,40 @@ async fn mine_job(
 
                 // is share valid?
                 if hash_as_target <= channel_target {
-                    // log share on channel state
-                    let Ok((share, share_validation_result)) = extended_channel.write(|channel| {
-                        let sequence_number = channel
-                            .get_share_accounting()
-                            .get_last_share_sequence_number()
-                            + 1;
-                        let share = SubmitSharesExtendedOwned {
-                            channel_id,
-                            sequence_number,
-                            job_id,
-                            nonce,
-                            ntime,
-                            version,
-                            extranonce: extranonce.clone().try_into().expect("extranonce must be serializable"),
+                    // The per-channel counter is the sequence source for
+                    // every share: anchor-carved shares bypass
+                    // `validate_share`, so the accounting cannot order them.
+                    let sequence_number = share_sequence
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        + 1;
+                    let share = SubmitSharesExtendedOwned {
+                        channel_id,
+                        sequence_number,
+                        job_id,
+                        nonce,
+                        ntime,
+                        version,
+                        extranonce: extranonce.clone().try_into().expect("extranonce must be serializable"),
+                    };
+                    let share_validation_result = if anchor_delegation.is_some() {
+                        // Anchor-carved: the channel's validate_share
+                        // recomputes the root the standard way (full
+                        // extranonce in the coinbase) and would reject
+                        // every one of these; the pool's reconstruction is
+                        // the real check. Log a network-target hit — the
+                        // pool assembles and submits the block.
+                        if Target::from_compact(CompactTarget::from_consensus(nbits)).is_met_by(hash) {
+                            info!("Block found (anchor-mutated)! hash: {}, share: {}", hash, share);
+                        }
+                        Ok(ShareValidationResult::Valid(hash.to_raw_hash()))
+                    } else {
+                        let Ok(result) = extended_channel.write(|channel| {
+                            channel.validate_share(share.clone())
+                        }) else {
+                            error!("Channel lock poisoned, stopping the miner task");
+                            return;
                         };
-                        let share_validation_result = channel.validate_share(share.clone());
-                        (share, share_validation_result)
-                    }) else {
-                        error!("Channel lock poisoned, stopping the miner task");
-                        return;
+                        result
                     };
 
                     // the channel re-derives the share from its own job state and decides
@@ -437,8 +531,35 @@ async fn mine_job(
                 }
 
                 // the search space is nonce by ntime, and ntime advances with the clock, so
-                // exhausting the nonce range just starts it again against a later timestamp
-                nonce = nonce_partition.next(nonce);
+                // exhausting the nonce range just starts it again against a later timestamp.
+                // In anchor mode the wrap instead re-roots: bump the anchor
+                // nonce, recompute the block root (design B), and the same
+                // ntime serves a fresh 2^32 header-nonce space.
+                let next = nonce_partition.next(nonce);
+                if anchor_delegation.is_some() && next <= nonce {
+                    anchor_nonce = anchor_nonce.wrapping_add(1);
+                    let n = extranonce_size;
+                    extranonce[n - 8..]
+                        .copy_from_slice(&anchor_nonce.to_le_bytes());
+                    full_extranonce = [
+                        active_job.extranonce_prefix.clone(),
+                        extranonce.clone(),
+                    ]
+                    .concat();
+                    merkle_root = crate::anchor::anchor_share_root(
+                        active_job.job_message.coinbase_tx_prefix.as_bytes(),
+                        active_job.job_message.coinbase_tx_suffix.as_bytes(),
+                        &full_extranonce,
+                        anchor_delegation.as_ref().expect("anchor mode"),
+                    )
+                    .expect("anchor root must compute");
+                    debug!(
+                        "anchor re-root: anchor nonce {} root {}",
+                        anchor_nonce,
+                        merkle_root.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                    );
+                }
+                nonce = next;
             }
         }
     }
@@ -491,6 +612,7 @@ mod tests {
             false,
             upstream_sender,
             CancellationToken::new(),
+            None,
             None,
         );
         miner
@@ -600,6 +722,7 @@ mod tests {
             false,
             upstream_sender,
             CancellationToken::new(),
+            None,
             None,
         );
 

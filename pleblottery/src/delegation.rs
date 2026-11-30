@@ -581,4 +581,32 @@ mod tests {
         // A short extranonce is invalid.
         assert!(anchor_share_root(&prefix, &suffix, &[1, 2, 3], &d).is_none());
     }
+
+    /// CROSS-CRATE VECTOR: cpu_miner_sv2's anchor test asserts this exact
+    /// root for this exact fixture (same coinbase, same tx set, anchor
+    /// nonce 42). A drift in either implementation fails one side.
+    /// Regenerate only with a design change, never to silence a mismatch.
+    #[test]
+    fn anchor_root_matches_the_miner_vector() {
+        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+        let d = detect_delegation(&txs).unwrap();
+        let cb_part = b"pool-prefix";
+        let (prefix, suffix, _coinbase_full) = coinbase_parts(cb_part);
+        let mut full_extranonce = cb_part.to_vec();
+        full_extranonce.extend_from_slice(&42u64.to_le_bytes());
+        let (root, _coinbase, _mutated) =
+            anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
+                .expect("reconstruction succeeds");
+        let expected: [u8; 32] = [
+            0xa2, 0x6a, 0xbb, 0xde, 0x2f, 0x7d, 0x42, 0x76, 0x0c, 0x12,
+            0xaa, 0xe1, 0x92, 0x0f, 0x5f, 0x34, 0x17, 0x46, 0x87, 0x6f,
+            0x5f, 0x2c, 0xf1, 0x73, 0xed, 0xb3, 0xe1, 0xfe, 0xd4, 0x80,
+            0x30, 0x1f,
+        ];
+        assert_eq!(
+            root, expected,
+            "pool/miner anchor-root drift — pool root was {}",
+            root.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+    }
 }

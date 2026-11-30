@@ -125,6 +125,7 @@ mod tests {
                 nonce_stride: 1,
                 nonce_gaps: None,
                 ipfs_api: None,
+                delegation_url: None,
                 shares_topic: crate::ipfs_publisher::DEFAULT_SHARES_TOPIC
                     .to_string(),
                 miner_id: None,

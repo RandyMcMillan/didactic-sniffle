@@ -75,6 +75,15 @@ nonce_stride = 1
 # Unset: share gossip is off.
 # ipfs_api = "127.0.0.1:5201"
 
+# The pool's anchor-delegation endpoint (docs/ANCHOR_NONCE.md, E3.5). When
+# set, each extended job is checked against the pool's current delegation
+# (correlated by the job's merkle path); on a match the last 8 bytes of the
+# rollable extranonce become the delegated anchor nonce, incremented each
+# time the nonce space wraps to re-root the block (a fresh 2^32 header-nonce
+# space at the same ntime). Needs n_extended_channels > 0 and an 8-byte
+# rollable extranonce (requested automatically). Unset: no anchor grinding.
+# delegation_url = "http://127.0.0.1:1337/api/delegation"
+
 # Identity stamped on gossiped shares. Defaults to user_identity.
 # miner_id = "miner-1"
 

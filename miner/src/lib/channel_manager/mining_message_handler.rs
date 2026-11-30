@@ -259,6 +259,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                 self.upstream_sender.clone(),
                 self.cancellation_token.clone(),
                 self.share_publisher.clone(),
+                self.delegation_url.clone(),
             ),
         );
 
@@ -909,6 +910,7 @@ mod tests {
             requires_standard_jobs,
             upstream_sender,
             CancellationToken::new(),
+            None,
             None,
         );
         (handler, receiver)

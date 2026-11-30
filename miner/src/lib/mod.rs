@@ -18,6 +18,7 @@
 //! Any protocol violation by the mining server ends the connection with an
 //! [`error::Sv2CpuMinerError`]; the binary then exits with status 1.
 
+pub mod anchor;
 pub mod channel_manager;
 pub mod client;
 pub mod config;

@@ -89,6 +89,7 @@ impl Sv2CpuMiner {
             upstream_sender.clone(),
             self.cancellation_token.clone(),
             self.config.share_publisher(),
+            self.config.delegation_url.clone(),
         );
 
         channel_manager

@@ -55,6 +55,13 @@ pub struct Sv2CpuMinerConfig {
     /// GNOSTR_POOL_PLAN.md). Unset: share gossip is off.
     #[serde(default)]
     pub ipfs_api: Option<String>,
+    /// The pool's anchor-delegation endpoint (E3.5), e.g.
+    /// `http://127.0.0.1:1337/api/delegation`. When set, each extended job
+    /// is checked against the pool's current delegation (correlated by
+    /// merkle path); on a match the miner grinds the anchor nonce to
+    /// re-root the block. Unset: no anchor grinding.
+    #[serde(default)]
+    pub delegation_url: Option<String>,
     /// Pubsub topic share announcements are published on. Defaults to the
     /// build-time gnostr-pool topic; the orchestrator overrides it (e.g. a
     /// chain-scoped namespace) so gossip follows the mesh it joins.
@@ -232,6 +239,7 @@ mod tests {
             nonce_stride: 1,
             nonce_gaps: None,
             ipfs_api: None,
+            delegation_url: None,
             shares_topic: default_shares_topic(),
             miner_id: None,
             nominal_hashrate_multiplier: 1.0,

@@ -47,6 +47,7 @@ async fn test_mining_client_setup_connection_error() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -92,6 +93,7 @@ async fn test_mining_client_rejects_undefined_flags() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -139,6 +141,7 @@ async fn test_mining_client_rejects_required_extended_channels_with_standard_cha
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -198,6 +201,7 @@ async fn test_mining_client_rejects_a_first_reply_that_is_not_a_setup_connection
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -270,6 +274,7 @@ async fn test_mining_client_rejects_a_version_that_was_not_offered() {
         nonce_stride: 1,
         nonce_gaps: None,
         ipfs_api: None,
+        delegation_url: None,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
