@@ -189,8 +189,8 @@ vocab:
 	scripts/vocab-lint.sh
 
 # signet-test: the canonical private-signet demo run — the full economy
-# (CoinJoins with sealed memos, tx spam, dashboard, Qt GUI, gaps-only
-# miners). The chain PERSISTS by default; CLEAN=true wipes the
+# (CoinJoins with sealed memos, tx spam, dashboard, Qt GUI). The chain
+# PERSISTS by default; CLEAN=true wipes the
 # custom-signet datadir first (safe only because the test keys are
 # deterministic — never on a network you care about). Every knob is an
 # env override. Flag knobs accept BOTH conventions: boolean
