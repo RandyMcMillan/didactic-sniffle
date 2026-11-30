@@ -199,12 +199,19 @@ impl PlebLotteryMiningServerHandler {
 
         let full_coinbase_tag = format!("pleblottery {}", coinbase_tag);
 
+        // The prefix counter (range_1 past the tag) gives each channel a
+        // unique extranonce prefix. 4 bytes (2^32 prefixes) is ample and
+        // leaves range_2 with 8 rollable bytes even at the max 8-char
+        // coinbase_tag (tag = 20 bytes) — the anchor-nonce carve (E3.5)
+        // needs an 8-byte rollable extranonce; the old 8-byte counter left
+        // only 4 and the pool rejected the miner with
+        // min-extranonce-size-too-large.
         let range_1 = std::ops::Range {
             start: 0,
-            end: full_coinbase_tag.len() + 8,
+            end: full_coinbase_tag.len() + 4,
         };
         let range_2 = std::ops::Range {
-            start: full_coinbase_tag.len() + 8,
+            start: full_coinbase_tag.len() + 4,
             end: MAX_EXTRANONCE_LEN,
         };
         let clients = Arc::new(RwLock::new(HashMap::new()));
@@ -836,7 +843,14 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             self.extranonce_prefix_factory_extended
                 .write()
                 .await
-                .next_prefix_standard()
+                // Extended channels need next_prefix_extended: it returns
+                // only the prefix (range_0+range_1) and reserves range_2 as
+                // the miner's rollable extranonce. next_prefix_standard
+                // returns the full 32-byte extranonce, leaving 0 rollable
+                // bytes — any min_extranonce_size > 0 was then rejected with
+                // min-extranonce-size-too-large (latent while miners asked
+                // for 0; the anchor carve needs 8).
+                .next_prefix_extended(m.min_extranonce_size as usize)
                 .map_err(|e| {
                     error!("Could not get extranonce prefix: {:?}", e);
                     Sv2ServerEventError::MiningHandlerError(format!(
