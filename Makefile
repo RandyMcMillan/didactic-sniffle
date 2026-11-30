@@ -59,7 +59,7 @@ endef
 
 .PHONY: all help core core-checkout gui install-gui rbitcoin clean-core \
         clean-gui testnet5 testnet5-checkout clean-testnet5 spec \
-        spec-verbose vocab signet-test smoke
+        spec-verbose vocab signet-test testnet5-test smoke
 
 # Bare `make` prints the target list (designer ask); building stays an
 # explicit choice.
@@ -82,6 +82,8 @@ help:
 	@echo "                 economy, GUI, gaps miners; keeps the chain by"
 	@echo "                 default (CLEAN=true WIPES it); knobs are env"
 	@echo "                 overrides, e.g. make signet-test GUI=false BLOCK_TIME=30"
+	@echo "  testnet5-test  the testnet5 mining demo (BIP95 draft chain) —"
+	@echo "                 GUI + CLEAN + OPEN on by default; needs make testnet5"
 	@echo "  smoke          per-network smoke (NET=regtest|signet-custom|"
 	@echo "                 signet-global|testnet5; testnet5 skips w/o build;"
 	@echo "                 GUI=true boots the Qt wallet mirror)"
@@ -217,7 +219,7 @@ COINJOIN_SPAM    ?= true
 DASHBOARD        ?= true
 signet-test: GUI ?= true
 GAPS             ?= true
-CLEAN            ?= false   # CLEAN=true WIPES the datadir (opt-in)
+signet-test: CLEAN ?= false
 # value knobs (empty = the flag is absent):
 PROTOCOL         ?=          # --protocol <STRING>: private mesh namespace
 CONNECT          ?=          # --connect <multiaddr>: join a running mesh
@@ -227,7 +229,7 @@ TX_NOTES         ?=          # --tx-notes <secs>: labeled-flows demo
 DEBUG_QUORUM     ?= false    # --debug-quorum: fast demo quorum
 NO_MINE          ?= false    # --no-mine: mesh up, no block production
 PUBLIC           ?= false    # --public: join the public IPFS DHT
-OPEN             ?= false    # --open: launch the browser at the dashboard
+signet-test: OPEN ?= false
 
 # flag-knob normalization: $(call flag,--flag,$(VALUE)) -> --flag when
 # VALUE is true/1/yes/--flag, empty otherwise.
@@ -235,6 +237,20 @@ flag = $(if $(filter true 1 yes $(1),$(2)),$(1),)
 
 signet-test:
 	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(if $(TX_NOTES),--tx-notes $(TX_NOTES),) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC)) $(call flag,--open,$(OPEN))
+
+# testnet5-test: the testnet5 mining demo — the BIP95 draft chain, the
+# full mesh, gaps miners, Qt GUI, and the browser opening at the
+# dashboard. CLEAN=true by default here (the draft chain's keys are
+# deterministic, so the wipe is safe); override any knob as with
+# signet-test. --tx-spam/--coinjoin-spam are regtest/signet only
+# (tx_demo_chains), so they are deliberately absent. Needs the
+# testnet5 build (make testnet5).
+testnet5-test: GUI ?= true
+testnet5-test: CLEAN ?= true
+testnet5-test: OPEN ?= true
+testnet5-test:
+	@test -x testnet5/build/bin/bitcoind || { echo "testnet5-test: build missing — run: make testnet5"; exit 1; }
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain testnet5 $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--open,$(OPEN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC))
 
 # smoke: the per-network end-to-end smoke (scripts/smoke.sh). NET picks
 # the network: regtest (default), signet-custom, signet-global,
