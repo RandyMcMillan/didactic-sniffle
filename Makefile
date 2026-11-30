@@ -158,6 +158,12 @@ clean-gui:
 spec:
 	PATH="$(ELAN_BIN):$$PATH" scripts/verify-spec.sh
 
+# The vocabulary gate (scripts/vocab-lint.sh): the banned-word list and
+# the allowed exceptions live in the script. Also runs as the tracked
+# pre-commit hook (git config core.hooksPath .githooks).
+vocab:
+	scripts/vocab-lint.sh
+
 spec-verbose:
 	@for m in spec/lean/*.lean; do \
 		echo "=== $$m ==="; \

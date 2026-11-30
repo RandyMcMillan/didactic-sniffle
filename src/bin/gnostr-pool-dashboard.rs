@@ -12,7 +12,7 @@
 //!
 //! Env:
 //!   POOL_DASHBOARD_REPO  repo path (default: temp dir; repo is reused across runs)
-//!   POOL_COORDINATOR     multiaddr of the pool orchestrator to connect to,
+//!   POOL_ORCHESTRATOR     multiaddr of the pool orchestrator to connect to,
 //!                        e.g. /ip4/127.0.0.1/tcp/4101/p2p/<peer-id>
 //!   POOL_DASHBOARD_PORT  API/dashboard port (default: 8199, non-default per
 //!                        repo policy)
@@ -76,12 +76,12 @@ fn main() {
     println!("peer id: {:?}", dash.peer_id());
 
     // Join the pool swarm if a orchestrator address is given.
-    if let Ok(coord) = std::env::var("POOL_COORDINATOR") {
-        if dash.connect(&coord) {
-            println!("connected to orchestrator: {coord}");
+    if let Ok(orch) = std::env::var("POOL_ORCHESTRATOR") {
+        if dash.connect(&orch) {
+            println!("connected to orchestrator: {orch}");
         } else {
             eprintln!(
-                "warning: connect to {coord} failed: {:?}",
+                "warning: connect to {orch} failed: {:?}",
                 gnostr_pool_ffi::last_error()
             );
         }

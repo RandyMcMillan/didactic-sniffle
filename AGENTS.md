@@ -207,6 +207,11 @@ the git notes on 24021a7f1.
 
 - `cargo build --bins --examples` — zero warnings.
 - `cargo test` — all lib tests pass.
+- `scripts/vocab-lint.sh` (or `make vocab`) — the vocabulary gate: the
+  banned-word list and the allowed exceptions live in the script; our
+  local stack runner is the orchestrator, never the c-word. A tracked
+  pre-commit hook runs it automatically once
+  `git config core.hooksPath .githooks` is set (one-time local setup).
 - Behavior changes to a binary: `-V`, `--help`, and the debug-stamp smoke
   (`--logging debug ... 2>&1 | head -2` must show the build-hash line).
 

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# pre-commit — the vocabulary gate (scripts/vocab-lint.sh).
+# Tracked via core.hooksPath: `git config core.hooksPath .githooks`
+# (one-time local setup; see AGENTS.md "Gates before every commit").
+exec "$(dirname "$0")/../scripts/vocab-lint.sh"
