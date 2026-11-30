@@ -83,18 +83,44 @@ impl Delegation {
 /// HTTP status, JSON, or a `null` payload (no anchor this template). The
 /// caller treats None as "mine without the anchor".
 pub async fn fetch_delegation(url: &str) -> Option<DecodedDelegation> {
-    let body = reqwest::Client::new()
-        .get(url)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .text()
-        .await
-        .ok()?;
-    let parsed: Option<Delegation> = serde_json::from_str(&body).ok()?;
-    parsed?.decode()
+    let resp = reqwest::Client::new().get(url).send().await;
+    let resp = match resp {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::info!("anchor fetch: http error: {e}");
+            return None;
+        }
+    };
+    let body = match resp.error_for_status() {
+        Ok(r) => match r.text().await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::info!("anchor fetch: body error: {e}");
+                return None;
+            }
+        },
+        Err(e) => {
+            tracing::info!("anchor fetch: status error: {e}");
+            return None;
+        }
+    };
+    let parsed: Option<Delegation> = match serde_json::from_str(&body) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::info!("anchor fetch: json error: {e} body {}", &body[..body.len().min(80)]);
+            return None;
+        }
+    };
+    match parsed {
+        Some(d) => {
+            let dec = d.decode();
+            if dec.is_none() {
+                tracing::info!("anchor fetch: base64 decode failed");
+            }
+            dec
+        }
+        None => None,
+    }
 }
 
 /// The txid (internal byte order) of a witness-encoded transaction.

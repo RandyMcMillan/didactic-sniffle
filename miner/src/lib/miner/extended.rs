@@ -25,6 +25,11 @@ use stratum_apps::utils::types::{Message, OutboundFrame};
 
 use super::{CPU_THROTTLE_WINDOW_MS, NoncePartition};
 
+/// How often a mining task re-fetches the pool's anchor delegation while
+/// waiting for this job's delegation to arrive (it lands just after the
+/// job; see `last_delegation_fetch`).
+const DELEGATION_REFETCH_INTERVAL: Duration = Duration::from_secs(1);
+
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
@@ -381,6 +386,12 @@ async fn mine_job(
     // Hashes since the last anchor re-root; the scheduled re-root
     // (anchor_reroot_hashes > 0) fires on this, the natural one on wrap.
     let mut hashes_since_reroot: u64 = 0;
+    // The pool sets the delegation from the TP's transaction data, which
+    // lands just AFTER the job reaches the miner — so the job-start fetch
+    // usually sees the PREVIOUS template's delegation (a merkle mismatch)
+    // and the miner would lag one template forever. Re-fetch on a timer
+    // until this job's delegation arrives.
+    let mut last_delegation_fetch = std::time::Instant::now();
 
     let mut full_extranonce =
         [active_job.extranonce_prefix.clone(), extranonce.clone()].concat();
@@ -425,6 +436,59 @@ async fn mine_job(
                 // duty-cycle throttle above, this caps the absolute hash rate.
                 if !hash_delay.is_zero() {
                     tokio::time::sleep(hash_delay).await;
+                }
+
+                // Re-fetch the delegation on a timer until this job's
+                // delegation arrives (see last_delegation_fetch). On a
+                // merkle match, switch to anchor mode: carve the anchor
+                // nonce into the extranonce and recompute the root.
+                if anchor_delegation.is_none()
+                    && last_delegation_fetch.elapsed()
+                        >= DELEGATION_REFETCH_INTERVAL
+                {
+                    last_delegation_fetch = std::time::Instant::now();
+                    if let Some(url) = &delegation_url {
+                        if let Some(d) = crate::anchor::fetch_delegation(url).await
+                        {
+                            let job_path =
+                                active_job.job_message.merkle_path.as_slice();
+                            let matches = job_path.len()
+                                == d.merkle_path.len()
+                                && job_path
+                                    .iter()
+                                    .zip(d.merkle_path.iter())
+                                    .all(|(e, h)| e.as_ref() == h);
+                            if matches && extranonce_size >= 8 {
+                                info!(
+                                    "anchor delegation matched job {} (template {}) — grinding the anchor nonce",
+                                    job_id, d.template_id
+                                );
+                                let n = extranonce_size;
+                                extranonce[n - 8..].copy_from_slice(
+                                    &anchor_nonce.to_le_bytes(),
+                                );
+                                full_extranonce = [
+                                    active_job.extranonce_prefix.clone(),
+                                    extranonce.clone(),
+                                ]
+                                .concat();
+                                merkle_root = crate::anchor::anchor_share_root(
+                                    active_job
+                                        .job_message
+                                        .coinbase_tx_prefix
+                                        .as_bytes(),
+                                    active_job
+                                        .job_message
+                                        .coinbase_tx_suffix
+                                        .as_bytes(),
+                                    &full_extranonce,
+                                    &d,
+                                )
+                                .expect("anchor root must compute");
+                                anchor_delegation = Some(d);
+                            }
+                        }
+                    }
                 }
 
                 // A block header timestamp claims when the header was built, so it may only
