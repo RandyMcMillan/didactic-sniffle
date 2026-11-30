@@ -204,9 +204,22 @@ vocab:
 #   make signet-test BLOCK_TIME=30            30s blocks (E1 race window)
 #
 # Needs bin/bitcoin-qt for the GUI (make install-gui) unless GUI=false.
+# ---- shared knobs (both demo targets; env-overridable) -----------------
 LOGGING          ?= debug
 POOLS            ?= 2
 MINERS           ?= 10
+GAPS             ?= true
+DASHBOARD        ?= true
+# flag knobs (true/false or bare-flag — see `flag` below):
+DEBUG_QUORUM     ?= false    # --debug-quorum: fast demo quorum
+NO_MINE          ?= false    # --no-mine: mesh up, no block production
+PUBLIC           ?= false    # --public: join the public IPFS DHT
+# value knobs (empty = the flag is absent):
+PROTOCOL         ?=          # --protocol <STRING>: private mesh namespace
+CONNECT          ?=          # --connect <multiaddr>: join a running mesh
+CPU_PERCENT      ?=          # --cpu-percent <N>: cap the grinding CPU
+
+# ---- signet-test knobs -------------------------------------------------
 CHAIN            ?= signet
 # the custom-signet challenge: both spellings work —
 # SIGNET_CHALLENGE=51 (readable) or SIGNETCHALLENGE=51 (the CLI flag's
@@ -216,41 +229,29 @@ SIGNETCHALLENGE  ?= $(SIGNET_CHALLENGE)
 BLOCK_TIME       ?= 1
 TX_SPAM          ?= 1
 COINJOIN_SPAM    ?= true
-DASHBOARD        ?= true
-signet-test: GUI ?= true
-GAPS             ?= true
-signet-test: CLEAN ?= false
-# value knobs (empty = the flag is absent):
-PROTOCOL         ?=          # --protocol <STRING>: private mesh namespace
-CONNECT          ?=          # --connect <multiaddr>: join a running mesh
-CPU_PERCENT      ?=          # --cpu-percent <N>: cap the grinding CPU
 TX_NOTES         ?=          # --tx-notes <secs>: labeled-flows demo
-# more flag knobs (true/false or bare-flag, same normalization):
-DEBUG_QUORUM     ?= false    # --debug-quorum: fast demo quorum
-NO_MINE          ?= false    # --no-mine: mesh up, no block production
-PUBLIC           ?= false    # --public: join the public IPFS DHT
+signet-test: GUI ?= true
+signet-test: CLEAN ?= false   # CLEAN=true WIPES the datadir (opt-in)
 signet-test: OPEN ?= false
+
+# ---- testnet5-test knobs -----------------------------------------------
+# GUI + CLEAN + OPEN on by default (the draft chain's keys are
+# deterministic, so the wipe is safe). --tx-spam/--coinjoin-spam/
+# --tx-notes are regtest/signet only (tx_demo_chains) — absent here.
+testnet5-test: GUI ?= true
+testnet5-test: CLEAN ?= true
+testnet5-test: OPEN ?= true
 
 # flag-knob normalization: $(call flag,--flag,$(VALUE)) -> --flag when
 # VALUE is true/1/yes/--flag, empty otherwise.
 flag = $(if $(filter true 1 yes $(1),$(2)),$(1),)
 
 signet-test:
-	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(if $(TX_NOTES),--tx-notes $(TX_NOTES),) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC)) $(call flag,--open,$(OPEN))
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC)) $(call flag,--open,$(OPEN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(if $(TX_NOTES),--tx-notes $(TX_NOTES),)
 
-# testnet5-test: the testnet5 mining demo — the BIP95 draft chain, the
-# full mesh, gaps miners, Qt GUI, and the browser opening at the
-# dashboard. CLEAN=true by default here (the draft chain's keys are
-# deterministic, so the wipe is safe); override any knob as with
-# signet-test. --tx-spam/--coinjoin-spam are regtest/signet only
-# (tx_demo_chains), so they are deliberately absent. Needs the
-# testnet5 build (make testnet5).
-testnet5-test: GUI ?= true
-testnet5-test: CLEAN ?= true
-testnet5-test: OPEN ?= true
 testnet5-test:
 	@test -x testnet5/build/bin/bitcoind || { echo "testnet5-test: build missing — run: make testnet5"; exit 1; }
-	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain testnet5 $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--open,$(OPEN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC))
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain testnet5 $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC)) $(call flag,--open,$(OPEN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),)
 
 # smoke: the per-network end-to-end smoke (scripts/smoke.sh). NET picks
 # the network: regtest (default), signet-custom, signet-global,
