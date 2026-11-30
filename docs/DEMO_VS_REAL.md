@@ -8,7 +8,9 @@ demo does, what the real world does instead, and what does not
 change. The construction itself — SIGHASH_SINGLE legs, index
 alignment, no coordinator output, excess-is-fee, the leg cap, the
 anchor outside every signature — is identical in both; the Lean
-theorems don't care who drives.
+theorems don't care who drives. The incentive half of the argument —
+why each actor's honest move is the profitable one — lives in
+[docs/INCENTIVES.md](docs/INCENTIVES.md).
 
 ## The one-paragraph version
 
