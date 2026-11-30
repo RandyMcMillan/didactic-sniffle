@@ -129,6 +129,7 @@ cargo run -- --logging debug --pools 2 --miners 10 --chain signet --signetchalle
 | Doc | What it proves / specifies |
 |---|---|
 | [docs/COINJOIN.md](docs/COINJOIN.md) | the SIGHASH_SINGLE construction, the known-types comparison, the no-harvest policy |
+| [docs/DEMO_VS_REAL.md](docs/DEMO_VS_REAL.md) | the demo flow vs the real-world flow — what changes, what does not, the gap list |
 | [docs/ANCHOR_NONCE.md](docs/ANCHOR_NONCE.md) | the anchor as the block's delegated grind field — mechanism, field, delegation design |
 | [docs/BFT_TIME.md](docs/BFT_TIME.md) | the BFT clock-sync protocol |
 | [docs/DECENTRALIZED_MINING_STRATEGY.md](docs/DECENTRALIZED_MINING_STRATEGY.md) | the hash-rate trust model (read its "one rule" first) |

@@ -13,6 +13,7 @@ Authoritative sources:
 - `src/coinjoin_spec.rs` — the Lean spec + real-crypto parity tests
 - `spec/lean/GnostrCoinjoin.lean` — the checked theorems
 - `docs/COINJOIN_API.md` — the REST/pubsub submission surface
+- `docs/DEMO_VS_REAL.md` — the demo flow vs the real-world flow
 - `docs/TEST_MATRIX.md` — scenarios S1–S3, adversarial rows A6–A8
 
 ## The contract
