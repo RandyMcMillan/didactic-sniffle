@@ -46,9 +46,20 @@ T5_BUILD      := $(T5_DIR)/build
 # (verify-spec.sh skips the proof check cleanly).
 ELAN_BIN      := $(HOME)/.elan/bin
 
+# Wipe a cmake build dir whose cached generator is not Ninja: a stale
+# "Unix Makefiles" configure (an old manual cmake run) makes cmake
+# refuse to reconfigure with -G Ninja ("generator does not match").
+define wipe-stale-generator
+	@if [ -f $(1)/CMakeCache.txt ] && \
+	    ! grep -q 'CMAKE_GENERATOR:INTERNAL=Ninja' $(1)/CMakeCache.txt; then \
+		echo "$(1): stale non-Ninja generator — wiping the build dir"; \
+		rm -rf $(1); \
+	fi
+endef
+
 .PHONY: all help core core-checkout gui install-gui rbitcoin clean-core \
         clean-gui testnet5 testnet5-checkout clean-testnet5 spec \
-        spec-verbose vocab signet-test
+        spec-verbose vocab signet-test smoke
 
 # Bare `make` prints the target list (designer ask); building stays an
 # explicit choice.
@@ -71,7 +82,10 @@ help:
 	@echo "                 economy, GUI, gaps miners, --clean (WIPES the"
 	@echo "                 chain); knobs are env overrides, e.g."
 	@echo "                 make signet-test CLEAN= GUI= BLOCK_TIME=30"
-	@echo "  all            rbitcoin + core"
+	@echo "  smoke          per-network smoke (NET=regtest|signet-custom|"
+	@echo "                 signet-global|testnet5; testnet5 skips w/o build;"
+	@echo "                 GUI=true boots the Qt wallet mirror)"
+	@echo "  all            rbitcoin + core + testnet5"
 	@echo "  clean-core     remove the Core build trees"
 	@echo "  clean-gui      remove the GUI build tree"
 	@echo "  clean-testnet5 remove the testnet5 build tree"
@@ -80,7 +94,7 @@ help:
 	@echo "  Live test (standing order): see AGENTS.md, Testing — the"
 	@echo "  canonical custom-signet command."
 
-all: rbitcoin core
+all: rbitcoin core testnet5
 
 # Shallow submodule checkout at the pin, widened to the buildable tree
 # (the script-oracle sparse set covers test data only; a build needs all
@@ -96,6 +110,7 @@ core-checkout:
 		|| { echo "core-checkout: src/ missing"; exit 1; }
 
 core: core-checkout
+	$(call wipe-stale-generator,$(CORE_BUILD))
 	cmake -S $(CORE_DIR) -B $(CORE_BUILD) -G Ninja \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBUILD_GUI=OFF -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
@@ -105,6 +120,7 @@ core: core-checkout
 
 gui: core-checkout
 	@test -n "$(QT_PREFIX)" || { echo "gui: Qt6 not found — brew install qt"; exit 1; }
+	$(call wipe-stale-generator,$(CORE_GUI_BUILD))
 	cmake -S $(CORE_DIR) -B $(CORE_GUI_BUILD) -G Ninja \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBUILD_GUI=ON -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
@@ -140,6 +156,7 @@ testnet5-checkout:
 
 testnet5: testnet5-checkout rbitcoin
 	@test -n "$(QT_PREFIX)" || { echo "testnet5: Qt6 not found — brew install qt (needed for bitcoin-gui)"; exit 1; }
+	$(call wipe-stale-generator,$(T5_BUILD))
 	cmake -S $(T5_DIR) -B $(T5_BUILD) -G Ninja \
 		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
 		-DBUILD_GUI=ON -DBUILD_TESTS=OFF -DBUILD_BENCH=OFF \
@@ -173,16 +190,17 @@ vocab:
 # (CoinJoins with sealed memos, tx spam, dashboard, Qt GUI, gaps-only
 # miners) on a fresh chain (--clean WIPES the custom-signet datadir;
 # the deterministic test keys make that safe on test networks ONLY).
-# Every knob is an env override; flag knobs default to the flag and
-# drop out when set empty:
+# Every knob is an env override. Flag knobs accept BOTH conventions:
+# boolean (GUI=true / GUI=false) and the bare-flag form (GUI=--gui /
+# GUI= empty) — true/1/yes/--flag enable, anything else disables:
 #
 #   make signet-test                          the canonical command
 #   make signet-test CLEAN=                   keep the existing chain
-#   make signet-test GUI=                     headless (no Qt)
+#   make signet-test GUI=false                headless (no Qt)
 #   make signet-test POOLS=4 MINERS=20        bigger mesh
 #   make signet-test BLOCK_TIME=30            30s blocks (E1 race window)
 #
-# Needs bin/bitcoin-qt for the GUI (make install-gui) unless GUI=.
+# Needs bin/bitcoin-qt for the GUI (make install-gui) unless GUI=false.
 LOGGING          ?= debug
 POOLS            ?= 2
 MINERS           ?= 10
@@ -190,14 +208,28 @@ CHAIN            ?= signet
 SIGNETCHALLENGE  ?= 51
 BLOCK_TIME       ?= 1
 TX_SPAM          ?= 1
-COINJOIN_SPAM    ?= --coinjoin-spam
-DASHBOARD        ?= --dashboard
-GUI              ?= --gui
-GAPS             ?= --gaps
-CLEAN            ?= --clean
+COINJOIN_SPAM    ?= true
+DASHBOARD        ?= true
+GUI              ?= true
+GAPS             ?= true
+CLEAN            ?= true
+
+# flag-knob normalization: $(call flag,--flag,$(VALUE)) -> --flag when
+# VALUE is true/1/yes/--flag, empty otherwise.
+flag = $(if $(filter true 1 yes $(1),$(2)),$(1),)
 
 signet-test:
-	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(COINJOIN_SPAM) $(DASHBOARD) $(GUI) $(GAPS) $(CLEAN)
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN))
+
+# smoke: the per-network end-to-end smoke (scripts/smoke.sh). NET picks
+# the network: regtest (default), signet-custom, signet-global,
+# testnet5 (skips loudly without the testnet5 build). GUI=true boots
+# the Qt wallet mirror (needs bin/bitcoin-qt via make install-gui;
+# testnet5 uses its own build's bitcoin-gui).
+NET ?= regtest
+GUI ?= false
+smoke:
+	GUI=$(GUI) scripts/smoke.sh $(NET)
 
 spec-verbose:
 	@for m in spec/lean/*.lean; do \
