@@ -205,12 +205,16 @@ LOGGING          ?= debug
 POOLS            ?= 2
 MINERS           ?= 10
 CHAIN            ?= signet
-SIGNETCHALLENGE  ?= 51
+# the custom-signet challenge: both spellings work —
+# SIGNET_CHALLENGE=51 (readable) or SIGNETCHALLENGE=51 (the CLI flag's
+# spelling); the underscore form wins when both are set.
+SIGNET_CHALLENGE ?= 51
+SIGNETCHALLENGE  ?= $(SIGNET_CHALLENGE)
 BLOCK_TIME       ?= 1
 TX_SPAM          ?= 1
 COINJOIN_SPAM    ?= true
 DASHBOARD        ?= true
-GUI              ?= true
+signet-test: GUI ?= true
 GAPS             ?= true
 CLEAN            ?= true
 
@@ -227,9 +231,10 @@ signet-test:
 # the Qt wallet mirror (needs bin/bitcoin-qt via make install-gui;
 # testnet5 uses its own build's bitcoin-gui).
 NET ?= regtest
-GUI ?= false
+smoke: GUI ?= false
+SIGNET_CHALLENGE ?= 51
 smoke:
-	GUI=$(GUI) scripts/smoke.sh $(NET)
+	GUI=$(GUI) SIGNET_CHALLENGE=$(SIGNET_CHALLENGE) scripts/smoke.sh $(NET)
 
 spec-verbose:
 	@for m in spec/lean/*.lean; do \
