@@ -1959,6 +1959,11 @@ fn note_text(from: &str, to: &str, origin: &str, tick: u64) -> String {
 /// OP_TRUE signets) must be DRIVEN. Mine one block to the network's
 /// payout address every `secs` seconds so the chain advances on a
 /// schedule — the audit trail's anchors then land per block.
+///
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): the pool mining every
+/// block is the private-chain harness. In the real flow the pool is
+/// one miner among many — its joins compete for inclusion like any
+/// transaction, and the fee goes to whoever finds the block.
 pub fn start_signet_minter(secs: u16, net: ChainNet) {
     if secs == 0 || net != ChainNet::Signet {
         return;
@@ -2035,6 +2040,14 @@ pub const DEMO_PARTY_WALLETS: [(&str, &str, u8); 5] = [
 /// Per-user behavior draws: deterministic from (height, name, purpose),
 /// so every coordinator simulates the SAME economy for a chain and a
 /// given height always replays identically. Returns 0..=255.
+///
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): every `draw`-derived
+/// behavior — who joins (`joins_coinjoin`), the round amount
+/// (`join_amount_sats`), who pays (`pays_peer`), who consolidates —
+/// is the deterministic test harness, NOT the design. The real flow
+/// replaces draws with published round parameters and live
+/// participation; the construction those behaviors drive is
+/// unchanged.
 fn draw(height: u64, name: &str, purpose: &str) -> u64 {
     let digest = crate::jobs::crypto::sha256(
         format!("{height}:{name}:{purpose}").as_bytes(),
@@ -2128,6 +2141,12 @@ fn ensure_party_wallet_on(
 /// Shared by --tx-notes and --coinjoin-spam so either flag works
 /// standalone. The funding lives on the sidecar: those are the wallets
 /// that sign and transmit.
+///
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): the 2.0 BTC stakes are the
+/// faucet — demo funding so the GUI shows realistic wallets. There is
+/// no faucet in the real flow: parties bring their own utxos, and the
+/// leg-excess cap (LEG_EXCESS_CAP_SATS) is exactly what keeps these
+/// stake-sized utxos out of joins.
 fn ensure_note_wallets() -> bool {
     if wbtc(Some("miner-hd"), &["getwalletinfo"]).is_none() {
         return false;
@@ -2228,6 +2247,11 @@ pub fn start_tx_notes(secs: f64, chain: &str) {
 /// Mainnet would derive the bound from the fee rate; the demo's
 /// tolerance is flat. GnostrCoinjoin.fee_within_cap proves the cap
 /// bounds the whole transaction's fee by n × cap.
+///
+/// REAL-WORLD NOTE (docs/DEMO_VS_REAL.md): in the real flow this
+/// window stops being the pool's picker and becomes the ACCEPTANCE
+/// policy — each party's wallet matches its own utxos; the pool
+/// rejects any submitted leg whose excess exceeds the cap.
 const LEG_EXCESS_CAP_SATS: u64 = 50_000;
 
 /// The join's minimum leg margin from the network's own fee estimate
@@ -2260,6 +2284,11 @@ fn parse_fee_estimate(text: &str) -> Option<u64> {
 
 /// The smallest coin in [min_sats, max_sats] — the join leg pick.
 /// Pure and tested; the RPC half is party_utxo.
+///
+/// REAL-WORLD REUSABLE (docs/DEMO_VS_REAL.md): this window logic is
+/// the piece that survives the demo — wallet-side matching and the
+/// pool's acceptance check are the same predicate over different
+/// coin sources.
 fn pick_utxo(
     coins: &[(String, u32, u64)],
     min_sats: u64,
@@ -2443,6 +2472,14 @@ fn economy_tick(height: u64, tip: &str) {
 /// The block's CoinJoin, drawn from the scenario's candidate set:
 /// the parties whose join draw lands under their weight (some blocks
 /// have none — that is fine, the ordinary activity still runs).
+///
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): this whole driver — the
+/// scenario draw, the RPC wallets, the faucet top-up — is the test
+/// harness. The DESIGN is the transaction shape it produces (see
+/// build_join): SIGHASH_SINGLE legs, index alignment, no coordinator
+/// output, excess-is-fee, the leg cap, the anchor outside every
+/// signature. In the real flow the pool publishes the round and
+/// accepts legs; it does not drive the parties.
 /// Each party contributes one utxo of at least the round amount plus
 /// margin — and at most LEG_EXCESS_CAP_SATS above it: no change
 /// output exists, so an input far above the amount would burn its
@@ -2482,6 +2519,13 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
 /// Assemble and sequentially sign one join. Err carries WHY (for the
 /// abort line); the caller retries on races. Ok carries the signed
 /// hex, the joining party names (for labels), and the equal amount.
+///
+/// MIXED (docs/DEMO_VS_REAL.md): the transaction this builds is THE
+/// DESIGN — ordered equal outputs at the input indices, SIGHASH_SINGLE
+/// per leg, the excess as fee, the memo anchor last. The way it is
+/// driven here — the pool's own RPC wallets, the faucet top-up, the
+/// height draws — is DEMO SCAFFOLDING. Read the construction, not the
+/// driving.
 fn build_join(
     height: u64,
     tip: &str,
@@ -2515,10 +2559,12 @@ fn build_join(
                 parties.push((name.clone(), u, *sidecar));
             }
             None => {
-                // The economy rolls on: refill the party RIGHT-SIZED —
-                // the round amount plus a small margin, so the new
-                // utxo fits the leg-excess cap — and let it join next
-                // block.
+                // DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): the economy
+                // refills the party RIGHT-SIZED — the round amount
+                // plus a small margin, so the new utxo fits the
+                // leg-excess cap — and it joins next block. The real
+                // top-up is self-service: the party splits its own
+                // coins to the published window.
                 let addr = ncall(*sidecar, Some(name), &["getnewaddress"]);
                 if let Some(a) = addr {
                     if let Some(txid) = pcall(
@@ -2585,10 +2631,12 @@ fn build_join(
     // for now), and one sealed memo per party — the section exceeds
     // Core's 80-byte standardness envelope, admissible only because
     // the pool mines its own blocks (same rule as the sealed entity
-    // anchors, jobs::wiring). Memo content is the PLACEHOLDER pending
-    // the designer's spec: deterministic, party-verifiable. A party
-    // whose pubkey does not resolve is skipped (trace-visible), never
-    // a join failure — the wiring.rs rule.
+    // anchors, jobs::wiring). The memo CONTENT is DEMO SCAFFOLDING —
+    // a deterministic placeholder ({v, party, height, amount_sats,
+    // note}) pending the designer's spec; the sealing mechanism and
+    // the codec are the design. A party whose pubkey does not resolve
+    // is skipped (trace-visible), never a join failure — the
+    // wiring.rs rule.
     let tip_bytes = hex_decode(tip).ok_or("tip hex decode failed")?;
     let tip_arr: [u8; 32] = tip_bytes
         .try_into()
@@ -2778,6 +2826,10 @@ const MINER_MEMOS: [&str; 6] = [
     "watch the time drift",
 ];
 
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): the plaintext miner memo
+/// is demo chatter — deterministic phrases so the GUI tells a story.
+/// The sealed per-party memos (jobs::memo) are the design; this slot
+/// stays plaintext only until the designer's content spec lands.
 fn miner_memo(height: u64, names: &[String]) -> String {
     let phrase = MINER_MEMOS
         [(draw(height, "memo", "miners") as usize) % MINER_MEMOS.len()];
@@ -2803,6 +2855,8 @@ fn hex_encode(bytes: &[u8]) -> String {
 
 /// An ordinary payment: the party sends a small amount to a
 /// deterministic peer — normal-wallet behavior between joins.
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): economy color, not the
+/// design — it exists so the demo chain looks lived-in.
 fn peer_payment(height: u64, from: &str, everyone: &[(String, u8, bool)]) {
     let peers: Vec<(&str, bool)> = everyone
         .iter()
@@ -2848,6 +2902,9 @@ fn peer_payment(height: u64, from: &str, everyone: &[(String, u8, bool)]) {
 
 /// A consolidation: with several small utxos, the party sweeps up to
 /// six of them into one self output (zero fee) — normal-wallet hygiene.
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): economy color; in the real
+/// flow consolidating/splitting to the published window is the
+/// party's own job before a round.
 fn maybe_consolidate(height: u64, name: &str, sidecar: bool) {
     if !consolidates(height, name) {
         return;

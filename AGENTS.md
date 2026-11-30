@@ -239,6 +239,12 @@ SIGINT child reaping verified (no stray processes afterwards —
   coordinator's mining-status line prints the tip hash IN FULL so the
   height is provably live; keep that property.
 - Comments, doc comments, commit messages, and this file are English.
+- Demo scaffolding is tagged in doc comments: `DEMO SCAFFOLDING` marks
+  the deterministic test harness (the faucet, the height draws, the
+  pool-driven wallets, the minter, placeholder memo content);
+  `REAL-WORLD REUSABLE` / `REAL-WORLD NOTE` marks the pieces that
+  survive into the real flow. The boundary itself lives in
+  `docs/DEMO_VS_REAL.md` — keep the tags and the doc in sync.
 
 ## Repo-specific standing orders (owner-approved)
 

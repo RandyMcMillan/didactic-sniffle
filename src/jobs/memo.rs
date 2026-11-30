@@ -45,6 +45,9 @@ pub const FLAG_NONCE: u8 = 4;
 /// The documented non-secret demo pool memo key — same status as the
 /// `pleb`/`pleb` RPC credentials. Deployments inject a secret key;
 /// this constant exists so the demo is reproducible everywhere.
+/// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): with a public key,
+/// low-entropy memos are dictionary-attackable — fine on demo
+/// networks, never acceptable in the real flow.
 pub fn demo_pool_memo_key() -> [u8; 32] {
     super::crypto::sha256(
         b"gnostr-pool demo pool memo key v1 -- NOT A SECRET (demo \
