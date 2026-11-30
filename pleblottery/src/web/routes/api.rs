@@ -298,5 +298,72 @@ pub fn api_routes(shared_state: SharedStateHandle) -> Router {
         )
         .route("/api/mining-stats", axum::routing::get(get_mining_stats))
         .route("/api/clients", axum::routing::get(get_clients_stats))
+        .route("/api/delegation", axum::routing::get(get_delegation))
         .with_state(shared_state)
+}
+
+/// The anchor-nonce delegation for the current template (E3.5), as JSON
+/// for the delegated gaps miner: everything it needs to grind the anchor
+/// nonce and recompute the block root exactly as the pool does. Byte
+/// fields are base64. JSON null when the current template has no
+/// FLAG_NONCE anchor. The miner correlates by `merkle_path`: its active
+/// extended job carries the same path iff it commits to this tx set.
+pub async fn get_delegation(
+    State(shared_state): State<SharedStateHandle>,
+) -> axum::Json<serde_json::Value> {
+    use base64::Engine as _;
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let state = shared_state.read().await;
+    let Some(d) = &state.delegation else {
+        return axum::Json(serde_json::Value::Null);
+    };
+    axum::Json(serde_json::json!({
+        "template_id": d.template_id,
+        "merkle_path": d.merkle_path.iter().map(|h| b64(h)).collect::<Vec<_>>(),
+        "tx_index": d.tx_index,
+        "nonce_offset": d.nonce_offset,
+        "tx_bytes": b64(&d.tx_bytes),
+        "txs": d.txs.iter().map(|t| b64(t)).collect::<Vec<_>>(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::delegation::AnchorDelegation;
+    use crate::state::SharedState;
+
+    fn state_with(delegation: Option<AnchorDelegation>) -> SharedStateHandle {
+        let mut state = SharedState::default();
+        state.delegation = delegation;
+        std::sync::Arc::new(tokio::sync::RwLock::new(state))
+    }
+
+    #[tokio::test]
+    async fn delegation_endpoint_is_null_without_an_anchor() {
+        let axum::Json(v) = get_delegation(State(state_with(None))).await;
+        assert_eq!(v, serde_json::Value::Null);
+    }
+
+    #[tokio::test]
+    async fn delegation_endpoint_encodes_the_record() {
+        use base64::Engine as _;
+        let d = AnchorDelegation {
+            template_id: 7,
+            merkle_path: vec![[0xab; 32]],
+            tx_index: 1,
+            tx_bytes: vec![1, 2, 3],
+            txs: vec![vec![4, 5], vec![6]],
+            nonce_offset: 42,
+        };
+        let axum::Json(v) = get_delegation(State(state_with(Some(d)))).await;
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        assert_eq!(v["template_id"], 7);
+        assert_eq!(v["tx_index"], 1);
+        assert_eq!(v["nonce_offset"], 42);
+        assert_eq!(v["merkle_path"][0], b64(&[0xab; 32]));
+        assert_eq!(v["tx_bytes"], b64(&[1, 2, 3]));
+        assert_eq!(v["txs"][0], b64(&[4, 5]));
+        assert_eq!(v["txs"][1], b64(&[6]));
+    }
 }

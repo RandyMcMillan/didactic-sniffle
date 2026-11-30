@@ -129,9 +129,32 @@ impl Sv2TemplateDistributionClientHandler
             .into_iter()
             .map(|b| b.to_vec())
             .collect();
-        let delegation = crate::delegation::detect_delegation(&txs);
+        let template_id = transaction_data.template_id;
+        let mut delegation = crate::delegation::detect_delegation(&txs).map(
+            |mut d| {
+                d.template_id = template_id;
+                d
+            },
+        );
         {
             let mut state = self.shared_state.write().await;
+            // The miner's correlation key (E3.5): the template's coinbase
+            // merkle path, passed through to every extended job unchanged.
+            // Attach it only while the latest template IS this one — a
+            // newer template's own tx data is already in flight and will
+            // overwrite the delegation; a stale path would mis-correlate.
+            if let Some(d) = delegation.as_mut() {
+                if let Some(t) = &state.latest_template {
+                    if t.template_id == template_id {
+                        d.merkle_path = t
+                            .merkle_path
+                            .to_vec()
+                            .into_iter()
+                            .filter_map(|e| e.try_into().ok())
+                            .collect();
+                    }
+                }
+            }
             state.delegation = delegation.clone();
         }
         match &delegation {

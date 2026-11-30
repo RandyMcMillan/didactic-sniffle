@@ -31,6 +31,17 @@ const NONCE_PAYLOAD_OFFSET: usize = 33;
 /// What the pool records about a delegated anchor (E3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorDelegation {
+    /// Template this delegation was detected on. Set by the TP client
+    /// handler from the transaction-data response (0 when constructed
+    /// without one, e.g. in tests).
+    pub template_id: u64,
+    /// The template's coinbase merkle path, in the byte order the TP sent
+    /// it. Every extended job built from the template carries this exact
+    /// path (stratum-core's job factory clones it unchanged), so it is the
+    /// miner's correlation key (E3.5): its active job commits to this
+    /// delegation's tx set iff the job's merkle path equals this one.
+    /// Empty when constructed without the template.
+    pub merkle_path: Vec<[u8; 32]>,
     /// Index of the anchor tx in the template's transaction list.
     pub tx_index: usize,
     /// The anchor tx's full witness-encoded bytes (as the TP sent them).
@@ -58,6 +69,8 @@ pub fn detect_delegation(txs: &[Vec<u8>]) -> Option<AnchorDelegation> {
     for (tx_index, tx_bytes) in txs.iter().enumerate() {
         if let Some(nonce_offset) = memo_nonce_offset(tx_bytes) {
             return Some(AnchorDelegation {
+                template_id: 0,
+                merkle_path: Vec::new(),
                 tx_index,
                 tx_bytes: tx_bytes.clone(),
                 txs: txs.to_vec(),
