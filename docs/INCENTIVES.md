@@ -51,14 +51,14 @@ where the incentives live.
 
 **Demo (the faucet):** when a drawn miner has nothing in the window,
 miner-hd sends it `A + 25_000` sats — an internal transfer between
-the pool's own wallets, because the pool IS the miners and the mix is
+the pool's own wallets, because the pool IS the miners and the batch is
 the product being demonstrated. The loop closes on itself: coinbase →
 miner-hd → top-up → the miner's join leg → the leg fee back to the
-block producer (miner-hd's chain). In the demo, mixing is nearly
+block producer (miner-hd's chain). In the demo, batching is nearly
 free for the miner — by design, because it is the showroom.
 
 **Real world (two costs, one purchase):** the faucet is gone, and the
-miner pays two real costs to mix its income:
+miner pays two real costs to unlink its income:
 
 1. **The split cost.** The payout arrives as an *unequal* split leg
    (the hashrate percentage — an odd amount); a join needs an
@@ -70,12 +70,12 @@ miner pays two real costs to mix its income:
    hashrate share of blocks, and even when it wins, the fee dissolves
    into the coinbase split for every miner rather than returning to
    the leg that paid it. Contrast the demo, where the pool mines every
-   block and the excess loops back to miner-hd's own wallets — mixing
+   block and the excess loops back to miner-hd's own wallets — batching
    looks free because, internally, it is. On mainnet the cost is real,
    final, and external: bounded and visible before signing, but never
    recirculated.
 
-What the miner buys with those costs is **income privacy**. Mining
+What the miner buys with those costs is **income unlinkability**. Mining
 payouts are the most watched stream on-chain — labeled, tracked, and
 clustered by every chain-analysis firm; an unmixed payout history
 links a miner's entire income to their identity. One join converts an
@@ -83,15 +83,15 @@ identifiable coinbase-descended utxo into an equal-output `A`,
 indistinguishable from every other party's. A bounded, known fee to
 break the link between the coinbase and the spendable coins.
 
-**Why the pool keeps it cheap:** the mix's value is the crowd. Every
+**Why the pool keeps it cheap:** the batch's value is the crowd. Every
 miner who joins deepens the anonymity set for every other party, so
 the pool is incentivized to publish windows and amounts that make the
 miner's conversion cheap — a sane amount ladder and a fee-tracking
-margin. A pool whose miners can't afford to mix has no mix to sell.
+margin. A pool whose miners can't afford to join has no anonymity set to sell.
 And the pool cannot tax the flow: no coordinator output exists, the
 leg fee is capped in public, and the split that funds the miners is
 recomputed and quorum-attested — the miner verifies the income it is
-about to mix before spending a satoshi mixing it.
+about to unlink before spending a satoshi on the unlinking.
 
 ## The pool (the mesh of operators)
 
@@ -132,9 +132,9 @@ because the accounting is provably fair.
   includes joins loses parties to pools that do. Refusal is a public
   act with a public cost.
 
-## The parties (external joiners, when the mix opens)
+## The parties (external joiners, when the batch opens)
 
-**What they want:** the equal-output mix at a bounded, known cost —
+**What they want:** the equal-output unlinkability at a bounded, known cost —
 without being robbed by the assembler.
 
 **Why the design pays it:**
@@ -144,7 +144,7 @@ without being robbed by the assembler.
 - The worst the assembler can do is refuse — the party's utxo never
   moves without their signature, so a failed round costs them nothing
   but time.
-- The mix itself is the standard equal-output shape every observer
+- The batch itself is the standard equal-output shape every observer
   already cannot unlink.
 
 **The honest caveat — cost #1 is theirs to carry.** A party that
@@ -181,7 +181,7 @@ output.
 ## The cold start
 
 Why does anyone join a new pool? The pool's own miners are the first
-parties — the payout legs ARE joins from block one, so the mix has
+parties — the payout legs ARE joins from block one, so the batch has
 participants before any external user arrives, and the mining side
 needs no bootstrap subsidy: the coinbase is the incentive. Privacy
 deepens with participation, but correctness never depends on it.

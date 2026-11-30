@@ -47,7 +47,7 @@ else moves to the parties and their own wallet software.
 | "Inspection" | Deterministic rebuild: every orchestrator constructs the identical tx; tamper = commitment mismatch | The party's wallet inspects before signing: round amount, own index, input set, resulting fee. Wallets sign ALL by default — SINGLE signing with pre-sign review is the integration work (PSBT with the sighash type set) |
 | Conflict handling | Deterministic rebuild next block; refusal classification stops futile re-sends | Real mempool: BIP125 replacement rules, fee bumping, competing transactions |
 | The memos | Placeholder content `{v, party, height, amount_sats, note}` sealed to pool-resolved pubkeys; the demo pool memo key is public | Content per the designer's spec (payout proofs, join receipts); sealed to the parties' own submitted pubkeys; the pool memo key is a real per-deployment secret |
-| Privacy | Pool sees everything (it IS every party); labels everywhere — the point is a public, verifiable economy | Pool sees only the legs submitted to it — still coordinator-grade linkage (it assembles), never the parties' whole wallets. Observer-grade mix is the same equal-output shape. Coordinator-blindness stays a WabiSabi/CoinShuffle layer on top |
+| Privacy | Pool sees everything (it IS every party); labels everywhere — the point is a public, verifiable economy | Pool sees only the legs submitted to it — still coordinator-grade linkage (it assembles), never the parties' whole wallets. Observer-grade unlinkability is the same equal-output shape. Coordinator-blindness stays a WabiSabi/CoinShuffle layer on top |
 
 ## Network and policy
 

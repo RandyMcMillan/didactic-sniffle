@@ -1,13 +1,15 @@
 # gnostr-pool
 
-Decentralized Bitcoin mining pool: a mesh of in-process IPFS (Kubo)
-nodes carries Stratum V2 mining traffic over GossipSub pubsub —
-templates, shares, heartbeats, mempool snapshots — with **no central
-server**. A pool-verified hash-rate measurement (every share's PoW is
-recomputed; nothing self-reported) is the accounting basis for the
-consensus-driven coinbase split, a BFT clock-sync protocol keeps the
-mesh on one logical time, and the demo economy pays its miners
-through machine-checked SIGHASH_SINGLE CoinJoins.
+gnostr-pool is a decentralized, non-custodial mining pool: a mesh of
+in-process IPFS (Kubo) nodes carries Stratum V2 mining traffic over
+GossipSub pubsub — templates, shares, heartbeats, mempool snapshots —
+with **no central server**. A pool-verified hash-rate measurement
+(every share's PoW is recomputed; nothing self-reported) is the
+accounting basis for the consensus-driven coinbase split, a BFT
+clock-sync protocol keeps the mesh on one logical time, and the demo
+economy pays its miners through machine-checked SIGHASH_SINGLE
+collaborative transactions. The pool never holds anyone's coins —
+every leg is self-signed.
 
 ## The three proofs
 
@@ -17,14 +19,16 @@ proof of work. No self-reported numbers, no restart holes, and the
 dashboard renders only pool-verified figures. The trust model:
 [docs/DECENTRALIZED_MINING_STRATEGY.md](docs/DECENTRALIZED_MINING_STRATEGY.md).
 
-**2. A CoinJoin you can check.** Each party signs exactly one leg —
-its own input paired with its own equal output at the same index
-(SIGHASH_SINGLE); the pool only assembles and mines. No orchestrator
-key, no orchestrator output, no change: the excess is the fee, capped
-per leg so a far-above utxo is a mistake, never a join. The contract
-is machine-checked in Lean 4 (11 spec modules, no `sorry`) with
-real-cryptography parity tests, and compared against every known
-public construction:
+**2. Self-signed payouts you can check.** Each party signs exactly one
+leg — its own input paired with its own equal output at the same index
+(SIGHASH_SINGLE); the pool only assembles and mines. No coordinator
+key, no coordinator output, no change: the excess is the fee, capped
+per leg so a far-above utxo is a mistake, never a join. Non-custodial
+by construction — the pool never holds funds, so this is not a mixing
+service; the equal-output shape gives the batch unlinkability as a
+property. The contract is machine-checked in Lean 4 (11 spec modules,
+no `sorry`) with real-cryptography parity tests, and compared against
+every known public construction:
 [docs/COINJOIN.md](docs/COINJOIN.md).
 
 ![One join, N parties — SIGHASH_SINGLE index alignment](docs/assets/coinjoin-single.svg)

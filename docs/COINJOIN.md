@@ -126,7 +126,7 @@ fee — no such output exists in the construction.
 
 Privacy is NOT claimed: equal amounts plus the OP_RETURN anchor make
 a pool join recognizable on purpose — the demo's point is a public,
-verifiable economy, not mix privacy.
+verifiable economy, not a privacy service.
 
 ## The fee, honestly
 
@@ -256,7 +256,7 @@ What SINGLE costs — the honest list:
   funds (moving value breaks the balance clause), but a strict policy
   filter should reject joins carrying unexpected extra outputs.
 - **Linkage privacy is coordinator-grade, not CoinShuffle-grade.**
-  The pool sees every leg it assembles. The on-chain mix (equal
+  The pool sees every leg it assembles. The on-chain unlinkability (equal
   outputs) matches every equal-output type; hiding the mapping from
   the ASSEMBLER would take a CoinShuffle or WabiSabi credential layer
   this construction does not claim.
