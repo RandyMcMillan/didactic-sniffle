@@ -299,7 +299,10 @@ impl From<PlebLotteryTemplateDistributionClientConfig>
                         .mining_server_config
                         .unwrap()
                         .split_aware_constraints(),
-                    setup_connection_flags: 0b0101,
+                    // TDP defines no SetupConnection flags (unlike mining):
+                    // a spec-compliant TP (rbitcoin) rejects any set bit
+                    // with unsupported-feature-flags. Must be 0.
+                    setup_connection_flags: 0,
                 },
             ),
         }
