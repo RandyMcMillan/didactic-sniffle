@@ -21,42 +21,47 @@ template boundary. What is proven:
   (`template_distribution_client_handler`): "no FLAG_NONCE anchor in
   this template's tx set" until a join arrives.
 
-The blocker — the pool's templates do not carry the demo's joins, so
-the delegation never fires live. Evidence from the signet runs
-(27 joins broadcast, 0 delegations):
+The template-source blocker is RESOLVED (option 1). The pool now uses
+rbitcoin-node's TP as its template source, so its jobs carry the demo's
+joins and the delegation fires live (`anchor delegation: tx index N
+nonce offset M (K template txs)`). Getting there took three interop
+fixes, each committed:
 
-- The pool consumes templates from its OWN `bitcoin-sv2-tp` bitcoind
-  (started by `start_template_provider` in `gnostr-pool-server.rs`),
-  whose mempool is EMPTY (`getmempoolinfo` size 0) while rbitcoin-node
-  (127.0.0.1:18443) holds the joins. The pool's jobs are therefore
-  coinbase-only.
-- That TP bitcoind also rejects the anchor on policy: the memo section
-  is a ~414-byte OP_RETURN, over Core's default 83-byte
-  `-datacarriersize`; `sendrawtransaction` returns `-26 scriptpubkey`.
-  (rbitcoin-node accepts it — the join is in its mempool — which is
-  why the main-net minter mines the joins but the pool's templates
-  never see them.)
+- **TDP handshake flags** (`db1e284ca`): the pool sent
+  `setup_connection_flags = 0b0101` (mining flags) in the TDP
+  SetupConnection. rbitcoin's spec-compliant TP rejects any TDP flags →
+  `FailedToInitiateConnection`, service exit. Fixed to 0; the handshake
+  now completes and templates flow with real tx sets.
+- **Extended-channel prefix** (`ff7bbb292`): `handle_open_extended`
+  used `next_prefix_standard()` (the full 32-byte extranonce → 0
+  rollable bytes → `min-extranonce-size-too-large` for any request > 0,
+  latent while miners asked for 0). Now `next_prefix_extended`, with the
+  prefix counter shrunk 8→4 bytes so range_2 has the 8 rollable bytes
+  the carve needs. Extended channels now open.
+- **Delegation re-fetch** (`ebb901440`): the delegation lands just after
+  the job, so the job-start fetch saw the previous template's delegation
+  (merkle mismatch) forever; the miner now re-fetches on a 1s timer.
 
-Fix options (a template-source decision, not an anchor-mechanism one):
+The REMAINING blocker — a pool↔miner SV2 schema mismatch on
+`OpenExtendedMiningChannelSuccess`. The miner's stratum-core (the
+plebhash `2026-09-16-standard-and-extended-channel-type` fork, pinned
+workspace-wide for `SupportedChannelTypes::StandardAndExtended`) added
+a `group_channel_id: u32` field to that message; the pool's
+sv2-services (gnostr-org/stratum v1.4.0) does not have it. The pool
+sends 67 bytes, the miner expects 71 and fails to parse
+(`parser error: Binary error: ReadError(67, 71)`), so the extended
+channel opens pool-side but the miner drops the success and never mines.
+Neither gnostr-org/stratum v1.4.0 rev has the field, so it is not a
+rev bump. The fix is to add `group_channel_id: u32` (after
+`extranonce_prefix`, encoded last — matching the miner's schema) to
+`OpenExtendedMiningChannelSuccess` in the pool's stratum
+(gnostr-org/stratum) and set it (0 for extended-only channels) in
+`handle_open_extended`; or align the two stratum forks. This is a
+dependency-level change on the fork the designer owns.
 
-1. Point the pool at rbitcoin-node's SV2 TP (`127.0.0.1:8442`), which
-   already has the joins in its mempool. Needs an env-gated
-   external-TP path in `gnostr-pool-server.rs` plus the TP authority
-   pubkey as `template_distribution_config.auth_pk`, and a check that
-   rbitcoin's TP emits the non-standard join in its template. Aligns
-   with rbitcoin as the chain node; does not modify rbitcoin.
-   ATTEMPTED (E3.6): the env-gated path exists
-   (`PLEBLOTTERY_TP_ADDR`), but the sv2-services TP client and
-   rbitcoin's TP fail the handshake — rbitcoin-node.log shows
-   `sv2: connect` then `disconnect` 4 ms later with `sv2_builds: 0`,
-   the client reports `FailedToInitiateConnection`, and the pool
-   service exits (miners then get connection-refused on 3333). The
-   TP-protocol interop between the two implementations must be fixed
-   before this path works; until then the default stays the pool's own
-   TP so mining keeps working.
-2. Keep the pool's own TP but (a) launch its bitcoind with a raised
-   `-datacarriersize` and (b) feed it the joins (direct broadcast or
-   p2p relay from the chain node).
+Once that field is added, the full path is in place: rbitcoin TP →
+template with a FLAG_NONCE join → delegation → `/api/delegation` →
+miner anchor mode → re-root → pool reconstruct-verify → mutated block.
 
 ## The mechanism
 
