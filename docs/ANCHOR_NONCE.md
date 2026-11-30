@@ -45,6 +45,15 @@ Fix options (a template-source decision, not an anchor-mechanism one):
    pubkey as `template_distribution_config.auth_pk`, and a check that
    rbitcoin's TP emits the non-standard join in its template. Aligns
    with rbitcoin as the chain node; does not modify rbitcoin.
+   ATTEMPTED (E3.6): the env-gated path exists
+   (`PLEBLOTTERY_TP_ADDR`), but the sv2-services TP client and
+   rbitcoin's TP fail the handshake — rbitcoin-node.log shows
+   `sv2: connect` then `disconnect` 4 ms later with `sv2_builds: 0`,
+   the client reports `FailedToInitiateConnection`, and the pool
+   service exits (miners then get connection-refused on 3333). The
+   TP-protocol interop between the two implementations must be fixed
+   before this path works; until then the default stays the pool's own
+   TP so mining keeps working.
 2. Keep the pool's own TP but (a) launch its bitcoind with a raised
    `-datacarriersize` and (b) feed it the joins (direct broadcast or
    p2p relay from the chain node).

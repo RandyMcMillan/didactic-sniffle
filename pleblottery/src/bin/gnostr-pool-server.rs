@@ -175,7 +175,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sv2_interval = std::env::var("PLEBLOTTERY_SV2_INTERVAL")
         .ok()
         .and_then(|v| v.parse::<u32>().ok());
-    let (_tp, tp_address) = start_template_provider(sv2_interval);
+    // Template source (E3.6): an external SV2 TP when PLEBLOTTERY_TP_ADDR
+    // is set; otherwise start our own provider, whose isolated bitcoind has
+    // an empty mempool, so jobs are coinbase-only and the anchor delegation
+    // never fires. auth_pk stays unset (unauthenticated), matching the
+    // committed config.
+    //
+    // KNOWN BLOCKER (E3.6): pointing this at rbitcoin-node's TP
+    // (127.0.0.1:8442) does NOT yet work — the sv2-services TP client and
+    // rbitcoin's TP fail the handshake (connect then instant disconnect,
+    // `FailedToInitiateConnection`, sv2_builds stays 0) and the pool
+    // service exits. The path is kept for a compatible external TP; the
+    // rbitcoin-TP interop is a separate fix.
+    let (_tp, tp_address) = match std::env::var("PLEBLOTTERY_TP_ADDR") {
+        Ok(addr) if !addr.trim().is_empty() => {
+            println!("📦 Using external SV2 Template Provider at {addr}");
+            let parsed = addr
+                .parse()
+                .expect("PLEBLOTTERY_TP_ADDR must be host:port");
+            (None, parsed)
+        }
+        _ => {
+            let (tp, addr) = start_template_provider(sv2_interval);
+            (Some(tp), addr)
+        }
+    };
     println!(
         "📦 Upstream SV2 Template Provider running at {}",
         tp_address
