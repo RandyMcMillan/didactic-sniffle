@@ -217,13 +217,22 @@ DASHBOARD        ?= true
 signet-test: GUI ?= true
 GAPS             ?= true
 CLEAN            ?= true
+# value knobs (empty = the flag is absent):
+PROTOCOL         ?=          # --protocol <STRING>: private mesh namespace
+CONNECT          ?=          # --connect <multiaddr>: join a running mesh
+CPU_PERCENT      ?=          # --cpu-percent <N>: cap the grinding CPU
+TX_NOTES         ?=          # --tx-notes <secs>: labeled-flows demo
+# more flag knobs (true/false or bare-flag, same normalization):
+DEBUG_QUORUM     ?= false    # --debug-quorum: fast demo quorum
+NO_MINE          ?= false    # --no-mine: mesh up, no block production
+PUBLIC           ?= false    # --public: join the public IPFS DHT
 
 # flag-knob normalization: $(call flag,--flag,$(VALUE)) -> --flag when
 # VALUE is true/1/yes/--flag, empty otherwise.
 flag = $(if $(filter true 1 yes $(1),$(2)),$(1),)
 
 signet-test:
-	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN))
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(call flag,--coinjoin-spam,$(COINJOIN_SPAM)) $(call flag,--dashboard,$(DASHBOARD)) $(call flag,--gui,$(GUI)) $(call flag,--gaps,$(GAPS)) $(call flag,--clean,$(CLEAN)) $(if $(PROTOCOL),--protocol $(PROTOCOL),) $(if $(CONNECT),--connect $(CONNECT),) $(if $(CPU_PERCENT),--cpu-percent $(CPU_PERCENT),) $(if $(TX_NOTES),--tx-notes $(TX_NOTES),) $(call flag,--debug-quorum,$(DEBUG_QUORUM)) $(call flag,--no-mine,$(NO_MINE)) $(call flag,--public,$(PUBLIC))
 
 # smoke: the per-network end-to-end smoke (scripts/smoke.sh). NET picks
 # the network: regtest (default), signet-custom, signet-global,
