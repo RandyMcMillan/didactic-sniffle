@@ -39,6 +39,54 @@ withholding is self-punishing, and the blocks topic makes a missing
 block visible. Sign a payout leg and double-spend the input → the tx
 never confirms; their own signature locked their own coin.
 
+## The miner's top-up flow
+
+The miner's version of the funding problem is the mirror image of the
+users': their income arrives as **coinbase outputs** — identifiable
+(coinbase position, pool-linked) and huge (their split percentage of
+the subsidy, orders of magnitude over the join window's cap). Every
+coinbase is born over-cap, so a miner has no join-sized utxo until it
+makes one. The top-up is how that happens — and who pays for it is
+where the incentives live.
+
+**Demo (the faucet):** when a drawn miner has nothing in the window,
+miner-hd sends it `A + 25_000` sats — an internal transfer between
+the pool's own wallets, because the pool IS the miners and the mix is
+the product being demonstrated. The loop closes on itself: coinbase →
+miner-hd → top-up → the miner's join leg → the leg fee back to the
+block producer (miner-hd's chain). In the demo, mixing is nearly
+free for the miner — by design, because it is the showroom.
+
+**Real world (two costs, one purchase):** the faucet is gone, and the
+miner pays two real costs to mix its income:
+
+1. **The split cost.** The payout arrives as an *unequal* split leg
+   (the hashrate percentage — an odd amount); a join needs an
+   *equal-A* input. Converting between the shapes is a normal
+   transaction the miner makes for itself against the published
+   window — the self-service top-up. Cost: one ordinary tx fee.
+2. **The leg fee.** The capped join excess — and on mainnet it goes
+   to *whoever mines the block*, not back to the miner. A real,
+   non-recirculating cost, visible and bounded before signing.
+
+What the miner buys with those costs is **income privacy**. Mining
+payouts are the most watched stream on-chain — labeled, tracked, and
+clustered by every chain-analysis firm; an unmixed payout history
+links a miner's entire income to their identity. One join converts an
+identifiable coinbase-descended utxo into an equal-output `A`,
+indistinguishable from every other party's. A bounded, known fee to
+break the link between the coinbase and the spendable coins.
+
+**Why the pool keeps it cheap:** the mix's value is the crowd. Every
+miner who joins deepens the anonymity set for every other party, so
+the pool is incentivized to publish windows and amounts that make the
+miner's conversion cheap — a sane amount ladder and a fee-tracking
+margin. A pool whose miners can't afford to mix has no mix to sell.
+And the pool cannot tax the flow: no coordinator output exists, the
+leg fee is capped in public, and the split that funds the miners is
+recomputed and quorum-attested — the miner verifies the income it is
+about to mix before spending a satoshi mixing it.
+
 ## The pool (the mesh of operators)
 
 **What it wants:** fee revenue and longevity — miners who stay

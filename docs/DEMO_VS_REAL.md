@@ -35,6 +35,7 @@ else moves to the parties and their own wallet software.
 | | Demo | Real world |
 |---|---|---|
 | Party funding | miner-hd faucet: 2.0 BTC stakes at setup, right-sized top-ups (`A + 25_000`) when a party can't match | None. Parties bring utxos from their own activity; a party that can't match splits/consolidates its own coins beforehand — the real top-up is self-service |
+| Miner join funding | miner-hd tops up over-cap coinbase wallets from the pool's own pocket (internal transfer; the fee recirculates) | The miner converts its odd-sized split payout into window-sized utxos itself (one tx fee) and pays the capped leg fee to whoever mines — a real cost, buying income privacy (docs/INCENTIVES.md) |
 | Round amount `A` | Drawn from a 5-step ladder by `sha256(height)` — replayable | A published round parameter (fixed denomination or small set), announced before the round so parties can pre-split |
 | Matching | The pool's `pick_utxo` window `[A + min_fee, A + 50_000]`, smallest-first, over RPC wallets | Each party's wallet matches against the published window; the pool enforces the cap at ACCEPTANCE (reject any leg with excess over cap) instead of at picking |
 | The fee | Excess over `A`, capped; recirculates to the pool through the split | Excess over `A`, capped; goes to **whoever mines** — the pool cannot count on capturing it, which is why no-harvest is structural, not etiquette |
