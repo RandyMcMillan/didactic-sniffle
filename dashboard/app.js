@@ -490,7 +490,10 @@ function poolChain() {
     const seen = Object.keys(state.chains);
     if (seen.length === 1) return seen[0];
     if (seen.length > 1) return "mixed: " + seen.join(", ");
-    return null;
+    // Fall back to the node's own subscription scope (detectChain): the
+    // badge must show the network for EVERY type — regtest, testnet5,
+    // signet, signet-<fp8> — even before the first heartbeat lands.
+    return wireChain || null;
 }
 
 // Foreign-chain guard: chain-scoped topics keep foreign payloads off the
