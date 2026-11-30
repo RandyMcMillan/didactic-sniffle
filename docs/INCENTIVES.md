@@ -65,9 +65,15 @@ miner pays two real costs to mix its income:
    *equal-A* input. Converting between the shapes is a normal
    transaction the miner makes for itself against the published
    window — the self-service top-up. Cost: one ordinary tx fee.
-2. **The leg fee.** The capped join excess — and on mainnet it goes
-   to *whoever mines the block*, not back to the miner. A real,
-   non-recirculating cost, visible and bounded before signing.
+2. **The leg fee.** The capped join excess, collected by the block
+   producer — on mainnet, *whoever that is*: the pool wins only its
+   hashrate share of blocks, and even when it wins, the fee dissolves
+   into the coinbase split for every miner rather than returning to
+   the leg that paid it. Contrast the demo, where the pool mines every
+   block and the excess loops back to miner-hd's own wallets — mixing
+   looks free because, internally, it is. On mainnet the cost is real,
+   final, and external: bounded and visible before signing, but never
+   recirculated.
 
 What the miner buys with those costs is **income privacy**. Mining
 payouts are the most watched stream on-chain — labeled, tracked, and
