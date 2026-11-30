@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="560" viewBox="0 0 880 560" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#00e676"/>
+    </marker>
+  </defs>
+  <rect width="880" height="560" fill="#0d1117"/>
+  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">One join, N parties — SIGHASH_SINGLE index alignment</text>
+  <text x="40" y="74" font-size="13" fill="#8a97a8">each party signs exactly one leg: the shared input set + the output at its own index</text>
+
+  <!-- inputs -->
+  <text x="60" y="118" font-size="14" fill="#58a6ff" font-weight="bold">INPUTS</text>
+  <g font-size="13">
+    <rect x="40" y="132" width="300" height="44" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="56" y="159" fill="#dafbe1">0 · utxo of P1  (v1 ≥ A)</text>
+    <rect x="40" y="188" width="300" height="44" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="56" y="215" fill="#dafbe1">1 · utxo of P2  (v2 ≥ A)</text>
+    <rect x="40" y="244" width="300" height="44" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="56" y="271" fill="#dafbe1">2 · utxo of P3  (v3 ≥ A)</text>
+    <text x="56" y="322" fill="#8a97a8" font-size="18">⋮</text>
+    <rect x="40" y="340" width="300" height="44" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="56" y="367" fill="#dafbe1">n−1 · utxo of Pn (vn ≥ A)</text>
+  </g>
+
+  <!-- outputs -->
+  <text x="570" y="118" font-size="14" fill="#00e676" font-weight="bold">OUTPUTS</text>
+  <g font-size="13">
+    <rect x="530" y="132" width="300" height="44" rx="6" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="546" y="159" fill="#dafbe1">0 · A → P1</text>
+    <rect x="530" y="188" width="300" height="44" rx="6" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="546" y="215" fill="#dafbe1">1 · A → P2</text>
+    <rect x="530" y="244" width="300" height="44" rx="6" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="546" y="271" fill="#dafbe1">2 · A → P3</text>
+    <text x="546" y="322" fill="#8a97a8" font-size="18">⋮</text>
+    <rect x="530" y="340" width="300" height="44" rx="6" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="546" y="367" fill="#dafbe1">n−1 · A → Pn</text>
+    <rect x="530" y="396" width="300" height="44" rx="6" fill="#2a1a0f" stroke="#e6a700" stroke-width="1.5"/>
+    <text x="546" y="423" fill="#dafbe1">n · OP_RETURN (memos), 0</text>
+  </g>
+
+  <!-- alignment arrows -->
+  <g stroke="#00e676" stroke-width="1.5" fill="none">
+    <line x1="340" y1="154" x2="524" y2="154" marker-end="url(#arr)"/>
+    <line x1="340" y1="210" x2="524" y2="210" marker-end="url(#arr)"/>
+    <line x1="340" y1="266" x2="524" y2="266" marker-end="url(#arr)"/>
+    <line x1="340" y1="362" x2="524" y2="362" marker-end="url(#arr)"/>
+  </g>
+  <g font-size="12" fill="#00e676">
+    <text x="393" y="146">sig of P1</text>
+    <text x="393" y="202">sig of P2</text>
+    <text x="393" y="258">sig of P3</text>
+    <text x="393" y="354">sig of Pn</text>
+  </g>
+
+  <!-- binding note -->
+  <rect x="40" y="456" width="800" height="84" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text x="60" y="484" font-size="13" fill="#dafbe1">signature i (SIGHASH_SINGLE) binds:  ALL inputs  +  output i ONLY</text>
+  <text x="60" y="508" font-size="13" fill="#8a97a8">fee = (v1 + … + vn) − N×A → the block producer — no coordinator output,</text>
+  <text x="60" y="528" font-size="13" fill="#8a97a8">no change. Legs capped: v_i − A ≤ LEG_EXCESS_CAP_SATS (fee_within_cap).</text>
+</svg>

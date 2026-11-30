@@ -32,6 +32,8 @@ Authoritative sources:
 
 ## Transaction shape
 
+![One join, N parties — SIGHASH_SINGLE index alignment](assets/coinjoin-single.svg)
+
 ```
                 one join, N parties, round amount A
  ┌────────────────────────────┐   ┌───────────────────────────────┐
@@ -49,6 +51,8 @@ Authoritative sources:
 ```
 
 ## Transaction flow
+
+![The join flow — draw, build keyless, sign per leg, mine](assets/coinjoin-flow.svg)
 
 ```
  deterministic draw at height h      pool (builder)          chain node
@@ -153,6 +157,8 @@ returned Paxos's 20.5 BTC, 2023), coordinator fees are disclosed
 remembered for it.
 
 ## The memo anchor
+
+![The memo anchor — one OP_RETURN, outside every signature](assets/memo-anchor.svg)
 
 The OP_RETURN's payload is the memo section (`src/jobs/memo.rs`):
 the tip hash, an optional plaintext slot (the scenario-1 miner memo

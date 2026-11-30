@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="540" viewBox="0 0 880 540" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#00e676"/>
+    </marker>
+  </defs>
+  <rect width="880" height="540" fill="#0d1117"/>
+  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">The anchor nonce — a gaps miner re-roots without asking anyone</text>
+  <text x="40" y="74" font-size="13" fill="#8a97a8">the memo anchor is the one transaction in the block whose bytes may vary freely</text>
+
+  <!-- cycle arrows -->
+  <g stroke="#00e676" stroke-width="1.5" fill="none">
+    <path d="M 545 165 Q 640 200 655 245" marker-end="url(#a4)"/>
+    <path d="M 655 315 Q 640 360 545 395" marker-end="url(#a4)"/>
+    <path d="M 335 395 Q 240 360 225 315" marker-end="url(#a4)"/>
+    <path d="M 225 245 Q 240 200 335 165" marker-end="url(#a4)"/>
+  </g>
+
+  <!-- nodes -->
+  <g text-anchor="middle">
+    <rect x="325" y="120" width="230" height="50" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="440" y="141" font-size="13" fill="#dafbe1">gap ranges exhausted</text>
+    <text x="440" y="159" font-size="11" fill="#8a97a8">2^32 / coverage hashes done</text>
+
+    <rect x="600" y="255" width="230" height="50" rx="8" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="715" y="276" font-size="13" fill="#dafbe1">increment the anchor nonce</text>
+    <text x="715" y="294" font-size="11" fill="#8a97a8">8 bytes LE, past every leg</text>
+
+    <rect x="325" y="390" width="230" height="50" rx="8" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="440" y="411" font-size="13" fill="#dafbe1">anchor txid changes</text>
+    <text x="440" y="429" font-size="11" fill="#8a97a8">→ the merkle root changes</text>
+
+    <rect x="50" y="255" width="230" height="50" rx="8" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="165" y="276" font-size="13" fill="#dafbe1">gap windows reset</text>
+    <text x="165" y="294" font-size="11" fill="#8a97a8">the sweep resumes at full space</text>
+  </g>
+
+  <!-- center badge -->
+  <circle cx="440" cy="280" r="72" fill="#0f2a1a" stroke="#00e676" stroke-width="2"/>
+  <text x="440" y="270" text-anchor="middle" font-size="13" fill="#00e676" font-weight="bold">no leg signature</text>
+  <text x="440" y="288" text-anchor="middle" font-size="13" fill="#00e676" font-weight="bold">breaks</text>
+  <text x="440" y="308" text-anchor="middle" font-size="10" fill="#8a97a8">zero_tail_irrelevant</text>
+
+  <!-- proof footer -->
+  <rect x="40" y="470" width="800" height="50" rx="8" fill="#161b22" stroke="#30363d"/>
+  <text x="60" y="491" font-size="12" fill="#dafbe1">proven on-chain — block 284: 00000326a2d3686fea3d0b3f75746d1f52032022c16a23c9c679edd5d1633dcf</text>
+  <text x="60" y="509" font-size="12" fill="#8a97a8">the mutated join mined on the active chain; the mempool original was evicted (docs/ANCHOR_NONCE.md)</text>
+</svg>

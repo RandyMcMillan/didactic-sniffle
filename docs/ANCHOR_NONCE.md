@@ -5,6 +5,8 @@ delegation design below (E3). Designer-approved exploration.
 
 ## The mechanism
 
+![The anchor nonce — a gaps miner re-roots without asking anyone](assets/anchor-nonce.svg)
+
 A gaps-only miner (`--gaps`, `nonce_gaps` in
 `miner/src/lib/config.rs`) grinds assigned windows of the 2^32
 header-nonce space. The windows are a per-merkle-root notion: vary

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="500" viewBox="0 0 880 500" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <rect width="880" height="500" fill="#0d1117"/>
+  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">The memo anchor — one OP_RETURN, outside every signature</text>
+  <text x="40" y="74" font-size="13" fill="#8a97a8">the zero-value output at index n, past every leg (segment widths not to scale)</text>
+
+  <!-- whole-bar bracket -->
+  <path d="M40 128 L40 118 L840 118 L840 128" fill="none" stroke="#00e676" stroke-width="1.5"/>
+  <text x="290" y="110" font-size="12" fill="#00e676">no leg signature covers these bytes — GnostrCoinjoin.zero_tail_irrelevant</text>
+
+  <!-- byte bar -->
+  <g font-size="12" text-anchor="middle">
+    <rect x="40" y="140" width="130" height="56" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="105" y="164" fill="#dafbe1">tip hash</text>
+    <text x="105" y="182" fill="#8a97a8">32</text>
+
+    <rect x="170" y="140" width="55" height="56" fill="#161b22" stroke="#8a97a8" stroke-width="1.5"/>
+    <text x="197" y="164" fill="#dafbe1">flags</text>
+    <text x="197" y="182" fill="#8a97a8">1</text>
+
+    <rect x="225" y="140" width="75" height="56" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="262" y="164" fill="#dafbe1">nonce</text>
+    <text x="262" y="182" fill="#8a97a8">8 LE</text>
+
+    <rect x="300" y="140" width="50" height="56" fill="#161b22" stroke="#8a97a8" stroke-width="1.5"/>
+    <text x="325" y="164" fill="#dafbe1">pt len</text>
+    <text x="325" y="182" fill="#8a97a8">1</text>
+
+    <rect x="350" y="140" width="90" height="56" fill="#161b22" stroke="#8a97a8" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="395" y="164" fill="#dafbe1">plaintext</text>
+    <text x="395" y="182" fill="#8a97a8">miner memo</text>
+
+    <rect x="440" y="140" width="55" height="56" fill="#161b22" stroke="#8a97a8" stroke-width="1.5"/>
+    <text x="467" y="164" fill="#dafbe1">count</text>
+    <text x="467" y="182" fill="#8a97a8">1</text>
+
+    <!-- one sealed entry, expanded -->
+    <rect x="495" y="140" width="345" height="56" fill="#0f1a2a" stroke="#58a6ff" stroke-width="1.5"/>
+    <g font-size="11">
+      <rect x="499" y="146" width="66" height="44" fill="#161b22" stroke="#58a6ff"/>
+      <text x="532" y="164" fill="#dafbe1">key-id</text>
+      <text x="532" y="180" fill="#8a97a8">20</text>
+      <rect x="565" y="146" width="66" height="44" fill="#161b22" stroke="#58a6ff"/>
+      <text x="598" y="164" fill="#dafbe1">ephemeral</text>
+      <text x="598" y="180" fill="#8a97a8">33</text>
+      <rect x="631" y="146" width="50" height="44" fill="#161b22" stroke="#58a6ff"/>
+      <text x="656" y="164" fill="#dafbe1">iv</text>
+      <text x="656" y="180" fill="#8a97a8">12</text>
+      <rect x="681" y="146" width="44" height="44" fill="#161b22" stroke="#58a6ff"/>
+      <text x="703" y="164" fill="#dafbe1">len</text>
+      <text x="703" y="180" fill="#8a97a8">2</text>
+      <rect x="725" y="146" width="111" height="44" fill="#161b22" stroke="#58a6ff"/>
+      <text x="780" y="164" fill="#dafbe1">ciphertext+tag</text>
+      <text x="780" y="180" fill="#8a97a8">…</text>
+    </g>
+  </g>
+  <text x="667" y="216" font-size="11" fill="#58a6ff" text-anchor="middle">one sealed entry × N parties — sorted by key-id;</text>
+  <text x="667" y="232" font-size="11" fill="#58a6ff" text-anchor="middle">every coordinator rebuilds identical bytes</text>
+
+  <!-- annotations -->
+  <g font-size="13">
+    <rect x="40" y="248" width="800" height="64" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="60" y="274" fill="#00e676">nonce — the assembler's grind field:</text>
+    <text x="60" y="296" fill="#8a97a8">incrementing it re-roots the merkle tree without invalidating a single leg signature.</text>
+
+    <rect x="40" y="328" width="800" height="64" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="60" y="354" fill="#58a6ff">key-id = hash160(entity pubkey):</text>
+    <text x="60" y="376" fill="#8a97a8">a party spots its entries without trial decryption.</text>
+
+    <rect x="40" y="408" width="800" height="64" rx="8" fill="#161b22" stroke="#30363d"/>
+    <text x="60" y="434" fill="#dafbe1">ciphertext — ECDH(ephemeral, party) → HKDF → AES-256-GCM:</text>
+    <text x="60" y="456" fill="#8a97a8">opens with the party's secret alone (open_memo); the pool memo key never decrypts.</text>
+  </g>
+</svg>

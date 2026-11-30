@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="560" viewBox="0 0 880 560" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#58a6ff"/>
+    </marker>
+  </defs>
+  <rect width="880" height="560" fill="#0d1117"/>
+  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">The join flow — draw, build keyless, sign per leg, mine</text>
+  <text x="40" y="74" font-size="13" fill="#8a97a8">deterministic in the height: every coordinator replays the same economy</text>
+
+  <!-- lanes -->
+  <g font-size="13" font-weight="bold" text-anchor="middle">
+    <text x="140" y="118" fill="#00e676">PARTIES P1..Pn</text>
+    <text x="370" y="118" fill="#58a6ff">POOL (builder)</text>
+    <text x="600" y="118" fill="#e6a700">SIDECAR</text>
+    <text x="790" y="118" fill="#dafbe1">CHAIN NODE</text>
+  </g>
+  <g stroke="#30363d" stroke-width="1.5" stroke-dasharray="4 4">
+    <line x1="140" y1="130" x2="140" y2="520"/>
+    <line x1="370" y1="130" x2="370" y2="520"/>
+    <line x1="600" y1="130" x2="600" y2="520"/>
+    <line x1="790" y1="130" x2="790" y2="520"/>
+  </g>
+
+  <!-- steps -->
+  <g font-size="12" fill="#dafbe1">
+    <line x1="140" y1="165" x2="364" y2="165" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="150" y="157">1 · each party's utxo pick: A + min_fee ≤ v ≤ A + cap</text>
+
+    <rect x="290" y="185" width="160" height="40" rx="6" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>
+    <text x="370" y="201" text-anchor="middle">2 · createrawtransaction</text>
+    <text x="370" y="217" text-anchor="middle" fill="#8a97a8">keyless — no keys here</text>
+
+    <line x1="370" y1="248" x2="146" y2="248" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="150" y="240">3 · unsigned hex</text>
+
+    <rect x="60" y="268" width="160" height="40" rx="6" fill="#0f2a1a" stroke="#00e676" stroke-width="1.5"/>
+    <text x="140" y="284" text-anchor="middle">4 · sign input i ONLY</text>
+    <text x="140" y="300" text-anchor="middle" fill="#8a97a8">SIGHASH_SINGLE</text>
+
+    <line x1="140" y1="331" x2="364" y2="331" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="150" y="323">5 · hex collects one sig per pass</text>
+
+    <line x1="370" y1="374" x2="594" y2="374" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="380" y="366">6 · sendrawtransaction</text>
+
+    <line x1="600" y1="417" x2="784" y2="417" stroke="#58a6ff" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="610" y="409">7 · relay</text>
+
+    <rect x="700" y="437" width="180" height="40" rx="6" fill="#161b22" stroke="#dafbe1" stroke-width="1.5"/>
+    <text x="790" y="453" text-anchor="middle">8 · mempool re-validates</text>
+    <text x="790" y="469" text-anchor="middle" fill="#8a97a8">every leg signature</text>
+
+    <line x1="790" y1="500" x2="376" y2="500" stroke="#00e676" stroke-width="1.5" marker-end="url(#a2)"/>
+    <text x="400" y="492" fill="#00e676">9 · the next block the pool mines carries the join</text>
+  </g>
+</svg>
