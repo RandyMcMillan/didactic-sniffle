@@ -3,6 +3,52 @@
 Status: mechanism PROVEN on-chain (E1), the field shipped (E2), the
 delegation design below (E3). Designer-approved exploration.
 
+## Live verification (E3.6) — status and the template-source blocker
+
+The delegation pipeline is code-complete and verified up to the
+template boundary. What is proven:
+
+- The reconstruction math is locked across the two crates:
+  `pleblottery::delegation` and `cpu_miner_sv2::anchor` assert the
+  SAME hardcoded block root for the same fixture (anchor nonce 42 →
+  `a26abbde2f7d42760c12aae1920f5f341746876f5f2cf173edb3e1fed480301f`),
+  so the miner and the pool cannot drift.
+- `GET /api/delegation` is served by the production pool binary and
+  answers 200 (null with no anchor in the template). Found and fixed
+  in E3.6: `src/bin/gnostr-pool-server.rs` never started the web
+  server (the axum API lived only in the unused `src/main.rs`).
+- The detection runs on every template
+  (`template_distribution_client_handler`): "no FLAG_NONCE anchor in
+  this template's tx set" until a join arrives.
+
+The blocker — the pool's templates do not carry the demo's joins, so
+the delegation never fires live. Evidence from the signet runs
+(27 joins broadcast, 0 delegations):
+
+- The pool consumes templates from its OWN `bitcoin-sv2-tp` bitcoind
+  (started by `start_template_provider` in `gnostr-pool-server.rs`),
+  whose mempool is EMPTY (`getmempoolinfo` size 0) while rbitcoin-node
+  (127.0.0.1:18443) holds the joins. The pool's jobs are therefore
+  coinbase-only.
+- That TP bitcoind also rejects the anchor on policy: the memo section
+  is a ~414-byte OP_RETURN, over Core's default 83-byte
+  `-datacarriersize`; `sendrawtransaction` returns `-26 scriptpubkey`.
+  (rbitcoin-node accepts it — the join is in its mempool — which is
+  why the main-net minter mines the joins but the pool's templates
+  never see them.)
+
+Fix options (a template-source decision, not an anchor-mechanism one):
+
+1. Point the pool at rbitcoin-node's SV2 TP (`127.0.0.1:8442`), which
+   already has the joins in its mempool. Needs an env-gated
+   external-TP path in `gnostr-pool-server.rs` plus the TP authority
+   pubkey as `template_distribution_config.auth_pk`, and a check that
+   rbitcoin's TP emits the non-standard join in its template. Aligns
+   with rbitcoin as the chain node; does not modify rbitcoin.
+2. Keep the pool's own TP but (a) launch its bitcoind with a raised
+   `-datacarriersize` and (b) feed it the joins (direct broadcast or
+   p2p relay from the chain node).
+
 ## The mechanism
 
 ![The anchor nonce — a gaps miner re-roots without asking anyone](assets/anchor-nonce.svg)
