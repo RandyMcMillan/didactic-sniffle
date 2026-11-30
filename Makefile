@@ -83,7 +83,7 @@ help:
 	@echo "                 default (CLEAN=true WIPES it); knobs are env"
 	@echo "                 overrides, e.g. make signet-test GUI=false BLOCK_TIME=30"
 	@echo "  testnet5-test  the testnet5 mining demo (BIP95 draft chain) —"
-	@echo "                 GUI + CLEAN + OPEN on by default; needs make testnet5"
+	@echo "                 GUI + OPEN on by default (CLEAN=true WIPES); needs make testnet5"
 	@echo "  smoke          per-network smoke (NET=regtest|signet-custom|"
 	@echo "                 signet-global|testnet5; testnet5 skips w/o build;"
 	@echo "                 GUI=true boots the Qt wallet mirror)"
@@ -235,11 +235,12 @@ signet-test: CLEAN ?= false   # CLEAN=true WIPES the datadir (opt-in)
 signet-test: OPEN ?= false
 
 # ---- testnet5-test knobs -----------------------------------------------
-# GUI + CLEAN + OPEN on by default (the draft chain's keys are
-# deterministic, so the wipe is safe). --tx-spam/--coinjoin-spam/
-# --tx-notes are regtest/signet only (tx_demo_chains) — absent here.
+# GUI + OPEN on by default; CLEAN=true WIPES the datadir (safe only
+# because the draft chain's keys are deterministic).
+# --tx-spam/--coinjoin-spam/--tx-notes are regtest/signet only
+# (tx_demo_chains) — absent here.
 testnet5-test: GUI ?= true
-testnet5-test: CLEAN ?= true
+testnet5-test: CLEAN ?= false
 testnet5-test: OPEN ?= true
 
 # flag-knob normalization: $(call flag,--flag,$(VALUE)) -> --flag when
