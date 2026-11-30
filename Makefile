@@ -79,7 +79,7 @@ help:
 	@echo "  spec-verbose   same, watching the checker (per-tactic timings)"
 	@echo "  vocab          the vocabulary gate (scripts/vocab-lint.sh)"
 	@echo "  signet-test    the canonical private-signet demo run — full"
-	@echo "                 economy, GUI, gaps miners; keeps the chain by"
+	@echo "                 economy, GUI; keeps the chain by"
 	@echo "                 default (CLEAN=true WIPES it); knobs are env"
 	@echo "                 overrides, e.g. make signet-test GUI=false BLOCK_TIME=30"
 	@echo "  testnet5-test  the testnet5 mining demo (BIP95 draft chain) —"
@@ -208,7 +208,7 @@ vocab:
 LOGGING          ?= debug
 POOLS            ?= 2
 MINERS           ?= 10
-GAPS             ?= true
+GAPS             ?= false   # GAPS=true: miners mine only the gap ranges
 DASHBOARD        ?= true
 # flag knobs (true/false or bare-flag — see `flag` below):
 DEBUG_QUORUM     ?= false    # --debug-quorum: fast demo quorum
