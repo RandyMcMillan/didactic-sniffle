@@ -139,7 +139,7 @@ impl Sv2TemplateDistributionClientHandler
                 "anchor delegation: tx index {} nonce offset {} ({} template txs)",
                 d.tx_index,
                 d.nonce_offset,
-                d.txids.len()
+                d.txids().len()
             ),
             None => info!("no FLAG_NONCE anchor in this template's tx set"),
         }

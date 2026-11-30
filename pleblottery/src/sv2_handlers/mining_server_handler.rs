@@ -79,6 +79,113 @@ pub struct PlebLotteryMiningServerHandler {
     pub bitcoin_network: Option<bitcoin::Network>,
 }
 
+/// The anchor-aware share verdict (E3.4b): the share case feeds the
+/// existing match; a found block goes to pool-side assembly (the TP's
+/// SubmitSolution can't carry a mutated anchor).
+enum AnchorOutcome {
+    Share(Result<ShareValidationResult, ShareValidationError>),
+    Block {
+        template_id: u64,
+        header: bitcoin::blockdata::block::Header,
+        coinbase: Vec<u8>,
+        mutated_anchor: Vec<u8>,
+    },
+}
+
+/// Submit a raw block to the chain node via submitblock RPC (the
+/// pool-side path for an anchor-mutated block — the TP's SubmitSolution
+/// assembles from the original tx set, so the pool submits directly).
+/// True when the node accepts (null result and null error).
+async fn submit_block_rpc(block: &[u8]) -> bool {
+    let hex: String = block.iter().map(|b| format!("{b:02x}")).collect();
+    let body = serde_json::json!({
+        "jsonrpc": "1.0",
+        "id": "pleblottery",
+        "method": "submitblock",
+        "params": [hex],
+    });
+    let res = reqwest::Client::new()
+        .post("http://127.0.0.1:18443")
+        .basic_auth("pleb", Some("pleb"))
+        .json(&body)
+        .send()
+        .await;
+    match res {
+        Ok(r) => match r.json::<serde_json::Value>().await {
+            Ok(v) => v["result"].is_null() && v["error"].is_null(),
+            Err(_) => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// The anchor-aware share verdict (E3.4b): the share case feeds the
+/// existing match; a found block goes to pool-side assembly (the TP's
+/// SubmitSolution can't carry a mutated anchor).
+fn anchor_verdict(
+    delegation: &crate::delegation::AnchorDelegation,
+    channel: &ExtendedChannel<'static>,
+    m: &SubmitSharesExtended<'static>,
+) -> Option<AnchorOutcome> {
+    use bitcoin::blockdata::block::{Header, Version};
+    use bitcoin::hashes::Hash;
+    use bitcoin::{CompactTarget, Target as BitcoinTarget, TxMerkleNode};
+    use sv2_services::roles_logic_sv2::mining_sv2::Target;
+    use sv2_services::roles_logic_sv2::utils::u256_to_block_hash;
+
+    let job = channel.get_active_job()?;
+    if job.get_job_id() != m.job_id {
+        return None;
+    }
+    let chain_tip = channel.get_chain_tip()?;
+    let mut full_extranonce = job.get_extranonce_prefix().clone();
+    full_extranonce.extend_from_slice(m.extranonce.inner_as_ref());
+    let (root, coinbase, mutated_anchor) =
+        crate::delegation::anchor_share_root(
+            job.get_coinbase_tx_prefix().inner_as_ref(),
+            job.get_coinbase_tx_suffix().inner_as_ref(),
+            &full_extranonce,
+            delegation,
+        )?;
+    if !job.version_rolling_allowed() && (m.version & 0x1fffe000) != 0 {
+        return Some(AnchorOutcome::Share(Err(
+            ShareValidationError::VersionRollingNotAllowed,
+        )));
+    }
+    let nbits = chain_tip.nbits();
+    let header = Header {
+        version: Version::from_consensus(m.version as i32),
+        prev_blockhash: u256_to_block_hash(chain_tip.prev_hash()),
+        merkle_root: TxMerkleNode::from_byte_array(root),
+        time: m.ntime,
+        bits: CompactTarget::from_consensus(nbits),
+        nonce: m.nonce,
+    };
+    let hash = header.block_hash();
+    let raw: [u8; 32] = *hash.as_byte_array();
+    let hash_as_target: Target = raw.into();
+    let network_target =
+        BitcoinTarget::from_compact(CompactTarget::from_consensus(nbits));
+    if network_target.is_met_by(hash) {
+        let template_id = match job.get_origin() {
+            sv2_services::roles_logic_sv2::channels::server::jobs::JobOrigin::NewTemplate(t) => t.template_id,
+            _ => 0,
+        };
+        return Some(AnchorOutcome::Block {
+            template_id,
+            header,
+            coinbase,
+            mutated_anchor,
+        });
+    }
+    if hash_as_target <= *channel.get_target() {
+        return Some(AnchorOutcome::Share(Ok(ShareValidationResult::Valid)));
+    }
+    Some(AnchorOutcome::Share(Err(
+        ShareValidationError::DoesNotMeetTarget,
+    )))
+}
+
 impl PlebLotteryMiningServerHandler {
     pub async fn new(
         shared_state: SharedStateHandle,
@@ -1521,8 +1628,73 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         };
 
         let mut extended_channel = extended_channel_arc.write().await;
-        let share_validation_result =
-            extended_channel.validate_share(m.clone());
+        let delegation = self.shared_state.read().await.delegation.clone();
+        let share_validation_result = match delegation
+            .as_ref()
+            .and_then(|d| anchor_verdict(d, &extended_channel, &m))
+        {
+            Some(AnchorOutcome::Share(result)) => result,
+            Some(AnchorOutcome::Block {
+                template_id,
+                header,
+                coinbase,
+                mutated_anchor,
+            }) => {
+                let d = delegation
+                    .as_ref()
+                    .expect("delegation present for the anchor block");
+                // Assemble the block: header + coinbase + template txs
+                // with the mutated anchor at its index. The coinbase
+                // already carries the recomputed witness commitment
+                // (design B), so the block is consensus-valid.
+                let mut block = bitcoin::consensus::serialize(&header);
+                crate::delegation::push_varint(
+                    &mut block,
+                    (d.txs.len() + 1) as u64,
+                );
+                block.extend_from_slice(&coinbase);
+                for (i, tx) in d.txs.iter().enumerate() {
+                    if i == d.tx_index {
+                        block.extend_from_slice(&mutated_anchor);
+                    } else {
+                        block.extend_from_slice(tx);
+                    }
+                }
+                let accepted = submit_block_rpc(&block).await;
+                info!(
+                    "SubmitSharesExtended: 💰 anchor-mutated Block Found (template {}) — submitblock {}",
+                    template_id,
+                    if accepted { "ACCEPTED" } else { "REJECTED" }
+                );
+                {
+                    let mut state = self.shared_state.write().await;
+                    state.blocks_found += 1;
+                }
+                let share_accounting = extended_channel.get_share_accounting();
+                return Ok(Sv2ServerOutcome::TriggerNewEvent(Box::new(
+                    Sv2ServerEvent::SendMessagesToClient(Box::new(
+                        Sv2MessagesToClient {
+                            client_id,
+                            messages: vec![AnyMessage::Mining(
+                                Mining::SubmitSharesSuccess(
+                                    SubmitSharesSuccess {
+                                        channel_id: m.channel_id,
+                                        last_sequence_number: share_accounting
+                                            .get_last_share_sequence_number(),
+                                        new_submits_accepted_count:
+                                            share_accounting
+                                                .get_shares_accepted(),
+                                        new_shares_sum: share_accounting
+                                            .get_share_work_sum(),
+                                    },
+                                ),
+                            )],
+                        },
+                    )),
+                )));
+            }
+            None => extended_channel.validate_share(m.clone()),
+        };
 
         match share_validation_result {
             Ok(ShareValidationResult::Valid) => {

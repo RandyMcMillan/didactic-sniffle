@@ -35,14 +35,20 @@ pub struct AnchorDelegation {
     pub tx_index: usize,
     /// The anchor tx's full witness-encoded bytes (as the TP sent them).
     pub tx_bytes: Vec<u8>,
-    /// Every template tx's txid (internal byte order), in list order —
-    /// the block tree is rebuilt from these plus the coinbase at
-    /// verification time (the coinbase is per-job, so the block root is
-    /// reconstructed, not stored).
-    pub txids: Vec<[u8; 32]>,
+    /// Every template tx's full witness-encoded bytes, in list order —
+    /// needed for the wtxids (the witness-commitment recomputation, and
+    /// block assembly). txids are derived.
+    pub txs: Vec<Vec<u8>>,
     /// Byte offset of the 8-byte little-endian nonce field within
     /// `tx_bytes`.
     pub nonce_offset: usize,
+}
+
+impl AnchorDelegation {
+    /// The template txids (internal byte order), in list order.
+    pub fn txids(&self) -> Vec<[u8; 32]> {
+        self.txs.iter().map(|b| txid_of(b).unwrap_or([0; 32])).collect()
+    }
 }
 
 /// Find the delegated anchor in a template's witness-encoded tx set.
@@ -51,14 +57,10 @@ pub struct AnchorDelegation {
 pub fn detect_delegation(txs: &[Vec<u8>]) -> Option<AnchorDelegation> {
     for (tx_index, tx_bytes) in txs.iter().enumerate() {
         if let Some(nonce_offset) = memo_nonce_offset(tx_bytes) {
-            let txids: Vec<[u8; 32]> = txs
-                .iter()
-                .map(|b| txid_of(b))
-                .collect::<Option<Vec<_>>>()?;
             return Some(AnchorDelegation {
                 tx_index,
                 tx_bytes: tx_bytes.clone(),
-                txids,
+                txs: txs.to_vec(),
                 nonce_offset,
             });
         }
@@ -136,24 +138,92 @@ pub fn anchor_share_root(
     }
     let (cb_part, anchor_nonce) =
         full_extranonce.split_at(full_extranonce.len() - 8);
+    // The mutated anchor (the share's nonce at the delegation offset).
+    let mut mutated_anchor = delegation.tx_bytes.clone();
+    mutated_anchor[delegation.nonce_offset..delegation.nonce_offset + 8]
+        .copy_from_slice(anchor_nonce);
+    let mutated_txid = txid_of(&mutated_anchor)?;
+    let mutated_wtxid = wtxid_of(&mutated_anchor);
+    // Design B: the anchor is segwit, so mutating it changes its wtxid
+    // and the coinbase's witness commitment goes stale — recompute it.
+    // Witness merkle root over [0x00..00 (coinbase), ...template wtxids
+    // with the mutated anchor at its index].
+    let mut wtxids: Vec<[u8; 32]> =
+        Vec::with_capacity(delegation.txs.len() + 1);
+    wtxids.push([0u8; 32]);
+    for (i, tx) in delegation.txs.iter().enumerate() {
+        wtxids.push(if i == delegation.tx_index {
+            mutated_wtxid
+        } else {
+            wtxid_of(tx)
+        });
+    }
+    let commitment = witness_commitment(&merkle_root(&wtxids));
+    // Rebuild the coinbase (prefix + coinbase part + suffix) with the new
+    // witness commitment.
     let mut coinbase = Vec::with_capacity(
         coinbase_prefix.len() + cb_part.len() + coinbase_suffix.len(),
     );
     coinbase.extend_from_slice(coinbase_prefix);
     coinbase.extend_from_slice(cb_part);
     coinbase.extend_from_slice(coinbase_suffix);
+    let coinbase = replace_witness_commitment(&coinbase, &commitment)?;
     let coinbase_txid = txid_of(&coinbase)?;
-    let mut mutated_anchor = delegation.tx_bytes.clone();
-    mutated_anchor[delegation.nonce_offset..delegation.nonce_offset + 8]
-        .copy_from_slice(anchor_nonce);
-    let mutated_txid = txid_of(&mutated_anchor)?;
     let root = block_root(
         coinbase_txid,
-        &delegation.txids,
+        &delegation.txids(),
         delegation.tx_index,
         mutated_txid,
     );
     Some((root, coinbase, mutated_anchor))
+}
+
+/// The wtxid of a witness-encoded transaction: sha256d of the full
+/// witness serialization (the bytes as the TP sent them).
+fn wtxid_of(tx_bytes: &[u8]) -> [u8; 32] {
+    sha256d::Hash::hash(tx_bytes).to_byte_array()
+}
+
+/// A Bitcoin varint, appended to `out`.
+pub fn push_varint(out: &mut Vec<u8>, n: u64) {
+    if n < 0xfd {
+        out.push(n as u8);
+    } else if n <= 0xffff {
+        out.push(0xfd);
+        out.extend_from_slice(&(n as u16).to_le_bytes());
+    } else if n <= 0xffff_ffff {
+        out.push(0xfe);
+        out.extend_from_slice(&(n as u32).to_le_bytes());
+    } else {
+        out.push(0xff);
+        out.extend_from_slice(&n.to_le_bytes());
+    }
+}
+
+/// The BIP141 witness commitment: sha256d(witness_merkle_root ||
+/// reserved_value), where the reserved value is 32 zero bytes.
+fn witness_commitment(wmerkle_root: &[u8; 32]) -> [u8; 32] {
+    let mut buf = [0u8; 64];
+    buf[..32].copy_from_slice(wmerkle_root);
+    sha256d::Hash::hash(&buf).to_byte_array()
+}
+
+/// Replace the coinbase's witness-commitment output's 32-byte hash with
+/// `commitment`. The output's script is OP_RETURN PUSH36 aa21a9ed<32B>;
+/// the magic is searched from the end (the commitment is the last
+/// output). None when the coinbase has no witness-commitment output.
+fn replace_witness_commitment(
+    coinbase: &[u8],
+    commitment: &[u8; 32],
+) -> Option<Vec<u8>> {
+    const MAGIC: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+    let pos = coinbase
+        .windows(MAGIC.len())
+        .rposition(|w| w == MAGIC)?;
+    let start = pos + MAGIC.len();
+    let mut out = coinbase.to_vec();
+    out[start..start + 32].copy_from_slice(commitment);
+    Some(out)
 }
 
 /// The memo-section nonce's byte offset within the serialized tx, when
@@ -374,21 +444,21 @@ mod tests {
         // Unmutated: block_root equals the independently-built tree over
         // [coinbase, ...txids].
         let expected = merkle_root(
-            &[&[cb][..], &d.txids[..]].concat(),
+            &[&[cb][..], &d.txids()[..]].concat(),
         );
-        assert_eq!(block_root(cb, &d.txids, d.tx_index, d.txids[d.tx_index]), expected);
+        assert_eq!(block_root(cb, &d.txids(), d.tx_index, d.txids()[d.tx_index]), expected);
         // Mutated anchor: the root changes, and matches a tree built with
         // the mutated leaf in the anchor's place.
         let mutated = [0xbb; 32];
         let mut leaves = vec![cb];
-        leaves.extend_from_slice(&d.txids);
+        leaves.extend_from_slice(&d.txids());
         leaves[1 + d.tx_index] = mutated;
         assert_eq!(
-            block_root(cb, &d.txids, d.tx_index, mutated),
+            block_root(cb, &d.txids(), d.tx_index, mutated),
             merkle_root(&leaves),
         );
         assert_ne!(
-            block_root(cb, &d.txids, d.tx_index, mutated),
+            block_root(cb, &d.txids(), d.tx_index, mutated),
             expected,
             "a mutated anchor must change the block root"
         );
@@ -399,6 +469,10 @@ mod tests {
     fn coinbase_parts(extranonce: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let mut script = b"height-and-pool-tag".to_vec();
         script.extend_from_slice(extranonce);
+        // The witness-commitment output (OP_RETURN aa21a9ed<32B>) — a
+        // placeholder commitment that design B recomputes.
+        let mut wc_spk = vec![0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+        wc_spk.extend_from_slice(&[0x55; 32]);
         let tx = Transaction {
             version: Version::TWO,
             lock_time: LockTime::ZERO,
@@ -411,12 +485,18 @@ mod tests {
                 sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
                 witness: Witness::new(),
             }],
-            output: vec![TxOut {
-                value: Amount::from_sat(5_000_000_000),
-                script_pubkey: ScriptBuf::new_p2wpkh(
-                    &bitcoin::WPubkeyHash::from_byte_array([7; 20]),
-                ),
-            }],
+            output: vec![
+                TxOut {
+                    value: Amount::from_sat(5_000_000_000),
+                    script_pubkey: ScriptBuf::new_p2wpkh(
+                        &bitcoin::WPubkeyHash::from_byte_array([7; 20]),
+                    ),
+                },
+                TxOut {
+                    value: Amount::from_sat(0),
+                    script_pubkey: ScriptBuf::from(wc_spk),
+                },
+            ],
         };
         let full = bitcoin::consensus::serialize(&tx);
         // Split around the extranonce: prefix ends where the extranonce
@@ -441,7 +521,7 @@ mod tests {
         // the coinbase commits only the coinbase part (the anchor nonce
         // lives in the anchor tx, not the coinbase).
         let cb_part = b"pool-prefix";
-        let (prefix, suffix, coinbase_full) = coinbase_parts(cb_part);
+        let (prefix, suffix, _coinbase_full) = coinbase_parts(cb_part);
         let mut full_extranonce = cb_part.to_vec();
         full_extranonce.extend_from_slice(&anchor_nonce.to_le_bytes());
         let (root, coinbase, mutated_anchor) = anchor_share_root(
@@ -451,20 +531,39 @@ mod tests {
             &d,
         )
         .expect("reconstruction succeeds");
-        // The rebuilt coinbase is byte-identical to the original.
-        assert_eq!(coinbase, coinbase_full);
         // The anchor carries the share's nonce at the delegation offset.
         assert_eq!(
             &mutated_anchor[d.nonce_offset..d.nonce_offset + 8],
             &anchor_nonce.to_le_bytes()
         );
-        // The root matches block_root with the rebuilt coinbase txid and
-        // the mutated anchor txid.
+        // Design B: the rebuilt coinbase carries the RECOMPUTED witness
+        // commitment — witness_commitment(merkle_root of [0x00..00,
+        // ...template wtxids with the mutated anchor]).
+        let mut wtxids = vec![[0u8; 32]];
+        for (i, tx) in d.txs.iter().enumerate() {
+            wtxids.push(if i == d.tx_index {
+                wtxid_of(&mutated_anchor)
+            } else {
+                wtxid_of(tx)
+            });
+        }
+        let expected_commitment = witness_commitment(&merkle_root(&wtxids));
+        let pos = coinbase
+            .windows(6)
+            .rposition(|w| w == [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed])
+            .expect("witness commitment in the rebuilt coinbase");
+        assert_eq!(
+            &coinbase[pos + 6..pos + 6 + 32],
+            &expected_commitment,
+            "the witness commitment is recomputed for the mutated anchor"
+        );
+        // The root matches block_root with the rebuilt (new-commitment)
+        // coinbase txid and the mutated anchor txid.
         let cb_txid = txid_of(&coinbase).unwrap();
         let a_txid = txid_of(&mutated_anchor).unwrap();
         assert_eq!(
             root,
-            block_root(cb_txid, &d.txids, d.tx_index, a_txid)
+            block_root(cb_txid, &d.txids(), d.tx_index, a_txid)
         );
         // A short extranonce is invalid.
         assert!(anchor_share_root(&prefix, &suffix, &[1, 2, 3], &d).is_none());
