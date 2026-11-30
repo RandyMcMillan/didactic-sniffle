@@ -79,9 +79,9 @@ help:
 	@echo "  spec-verbose   same, watching the checker (per-tactic timings)"
 	@echo "  vocab          the vocabulary gate (scripts/vocab-lint.sh)"
 	@echo "  signet-test    the canonical private-signet demo run — full"
-	@echo "                 economy, GUI, gaps miners, --clean (WIPES the"
-	@echo "                 chain); knobs are env overrides, e.g."
-	@echo "                 make signet-test CLEAN= GUI= BLOCK_TIME=30"
+	@echo "                 economy, GUI, gaps miners; keeps the chain by"
+	@echo "                 default (CLEAN=true WIPES it); knobs are env"
+	@echo "                 overrides, e.g. make signet-test GUI=false BLOCK_TIME=30"
 	@echo "  smoke          per-network smoke (NET=regtest|signet-custom|"
 	@echo "                 signet-global|testnet5; testnet5 skips w/o build;"
 	@echo "                 GUI=true boots the Qt wallet mirror)"
@@ -188,14 +188,15 @@ vocab:
 
 # signet-test: the canonical private-signet demo run — the full economy
 # (CoinJoins with sealed memos, tx spam, dashboard, Qt GUI, gaps-only
-# miners) on a fresh chain (--clean WIPES the custom-signet datadir;
-# the deterministic test keys make that safe on test networks ONLY).
-# Every knob is an env override. Flag knobs accept BOTH conventions:
-# boolean (GUI=true / GUI=false) and the bare-flag form (GUI=--gui /
-# GUI= empty) — true/1/yes/--flag enable, anything else disables:
+# miners). The chain PERSISTS by default; CLEAN=true wipes the
+# custom-signet datadir first (safe only because the test keys are
+# deterministic — never on a network you care about). Every knob is an
+# env override. Flag knobs accept BOTH conventions: boolean
+# (GUI=true / GUI=false) and the bare-flag form (GUI=--gui / GUI=
+# empty) — true/1/yes/--flag enable, anything else disables:
 #
-#   make signet-test                          the canonical command
-#   make signet-test CLEAN=                   keep the existing chain
+#   make signet-test                          the canonical command (keeps chain)
+#   make signet-test CLEAN=true               fresh chain (WIPES the datadir)
 #   make signet-test GUI=false                headless (no Qt)
 #   make signet-test POOLS=4 MINERS=20        bigger mesh
 #   make signet-test BLOCK_TIME=30            30s blocks (E1 race window)
@@ -216,7 +217,7 @@ COINJOIN_SPAM    ?= true
 DASHBOARD        ?= true
 signet-test: GUI ?= true
 GAPS             ?= true
-CLEAN            ?= true
+CLEAN            ?= false   # CLEAN=true WIPES the datadir (opt-in)
 # value knobs (empty = the flag is absent):
 PROTOCOL         ?=          # --protocol <STRING>: private mesh namespace
 CONNECT          ?=          # --connect <multiaddr>: join a running mesh
