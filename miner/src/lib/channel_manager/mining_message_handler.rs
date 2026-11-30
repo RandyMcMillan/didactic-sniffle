@@ -260,6 +260,7 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
                 self.cancellation_token.clone(),
                 self.share_publisher.clone(),
                 self.delegation_url.clone(),
+                self.anchor_reroot_hashes,
             ),
         );
 
@@ -912,6 +913,7 @@ mod tests {
             CancellationToken::new(),
             None,
             None,
+            0,
         );
         (handler, receiver)
     }

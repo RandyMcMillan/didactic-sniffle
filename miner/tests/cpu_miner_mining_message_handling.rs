@@ -70,6 +70,7 @@ async fn test_mining_client_group_job_reaches_only_its_members() {
         nonce_gaps: None,
         ipfs_api: None,
         delegation_url: None,
+            anchor_reroot_hashes: 0,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -212,6 +213,7 @@ async fn test_mining_client_set_group_channel_regroups() {
         nonce_gaps: None,
         ipfs_api: None,
         delegation_url: None,
+            anchor_reroot_hashes: 0,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -373,6 +375,7 @@ async fn test_mining_client_refuses_an_extended_job_when_standard_jobs_are_requi
         nonce_gaps: None,
         ipfs_api: None,
         delegation_url: None,
+            anchor_reroot_hashes: 0,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -432,6 +435,7 @@ async fn test_mining_client_refuses_set_group_channel_when_standard_jobs_are_req
         nonce_gaps: None,
         ipfs_api: None,
         delegation_url: None,
+            anchor_reroot_hashes: 0,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,
@@ -490,6 +494,7 @@ async fn test_mining_client_open_channel_error_keeps_running() {
         nonce_gaps: None,
         ipfs_api: None,
         delegation_url: None,
+            anchor_reroot_hashes: 0,
         shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
             .to_string(),
         miner_id: None,

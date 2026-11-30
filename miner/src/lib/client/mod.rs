@@ -90,6 +90,7 @@ impl Sv2CpuMiner {
             self.cancellation_token.clone(),
             self.config.share_publisher(),
             self.config.delegation_url.clone(),
+            self.config.anchor_reroot_hashes,
         );
 
         channel_manager

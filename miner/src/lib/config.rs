@@ -62,6 +62,13 @@ pub struct Sv2CpuMinerConfig {
     /// re-root the block. Unset: no anchor grinding.
     #[serde(default)]
     pub delegation_url: Option<String>,
+    /// Re-root the anchor nonce every N hashes even without a nonce-space
+    /// wrap (0 = re-root only on wrap). Real mining leaves this 0 — a wrap
+    /// is the natural re-root — but fast-block demos set it short so the
+    /// re-root is observable: a CPU miner wraps a wide nonce space far
+    /// slower than a 1-second block cadence. Only affects anchor mode.
+    #[serde(default)]
+    pub anchor_reroot_hashes: u64,
     /// Pubsub topic share announcements are published on. Defaults to the
     /// build-time gnostr-pool topic; the orchestrator overrides it (e.g. a
     /// chain-scoped namespace) so gossip follows the mesh it joins.
@@ -240,6 +247,7 @@ mod tests {
             nonce_gaps: None,
             ipfs_api: None,
             delegation_url: None,
+            anchor_reroot_hashes: 0,
             shares_topic: default_shares_topic(),
             miner_id: None,
             nominal_hashrate_multiplier: 1.0,

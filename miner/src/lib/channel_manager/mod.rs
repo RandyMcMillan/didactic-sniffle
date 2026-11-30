@@ -33,6 +33,7 @@ pub struct ChannelManager {
     requires_standard_jobs: bool,
     share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
     delegation_url: Option<String>,
+    anchor_reroot_hashes: u64,
     extended_channels: HashMap<u32, ExtendedChannelMiner>,
     standard_channels: HashMap<u32, StandardChannelMiner>,
     group_channels: HashMap<u32, GroupChannel>,
@@ -53,6 +54,7 @@ impl ChannelManager {
         cancellation_token: CancellationToken,
         share_publisher: Option<crate::ipfs_publisher::SharePublisher>,
         delegation_url: Option<String>,
+        anchor_reroot_hashes: u64,
     ) -> Self {
         Self {
             user_identity,
@@ -64,6 +66,7 @@ impl ChannelManager {
             requires_standard_jobs,
             share_publisher,
             delegation_url,
+            anchor_reroot_hashes,
             extended_channels: HashMap::new(),
             standard_channels: HashMap::new(),
             group_channels: HashMap::new(),

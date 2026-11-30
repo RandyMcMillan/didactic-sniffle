@@ -44,6 +44,8 @@ pub struct ExtendedChannelMiner {
     /// The pool's anchor-delegation endpoint (E3.5); unset means no
     /// anchor grinding.
     delegation_url: Option<String>,
+    /// Scheduled re-root interval in hashes (0 = wrap-only); see config.
+    anchor_reroot_hashes: u64,
     /// Per-channel share sequence, shared by every mining task of this
     /// channel. Anchor-carved shares bypass `validate_share` (its root
     /// math is the standard one and would reject them), so the accounting
@@ -62,6 +64,7 @@ impl ExtendedChannelMiner {
         global_cancellation_token: CancellationToken,
         share_publisher: Option<SharePublisher>,
         delegation_url: Option<String>,
+        anchor_reroot_hashes: u64,
     ) -> Self {
         let miner_cancellation_token = CancellationToken::new();
         let single_submit_cancellation_token = if single_submit {
@@ -80,6 +83,7 @@ impl ExtendedChannelMiner {
             nonce_partition,
             share_publisher,
             delegation_url,
+            anchor_reroot_hashes,
             share_sequence: std::sync::Arc::new(
                 std::sync::atomic::AtomicU32::new(0),
             ),
@@ -136,6 +140,7 @@ impl ExtendedChannelMiner {
                 self.single_submit_cancellation_token.clone();
             let share_publisher = self.share_publisher.clone();
             let delegation_url = self.delegation_url.clone();
+            let anchor_reroot_hashes = self.anchor_reroot_hashes;
             let share_sequence = self.share_sequence.clone();
 
             tokio::spawn(async move {
@@ -150,6 +155,7 @@ impl ExtendedChannelMiner {
                     nonce_partition,
                     share_publisher,
                     delegation_url,
+                    anchor_reroot_hashes,
                     share_sequence,
                 )
                 .await;
@@ -186,6 +192,7 @@ impl ExtendedChannelMiner {
             self.single_submit_cancellation_token.clone();
         let share_publisher = self.share_publisher.clone();
         let delegation_url = self.delegation_url.clone();
+        let anchor_reroot_hashes = self.anchor_reroot_hashes;
         let share_sequence = self.share_sequence.clone();
 
         tokio::spawn(async move {
@@ -200,6 +207,7 @@ impl ExtendedChannelMiner {
                 nonce_partition,
                 share_publisher,
                 delegation_url,
+                anchor_reroot_hashes,
                 share_sequence,
             )
             .await;
@@ -276,6 +284,7 @@ async fn mine_job(
     nonce_partition: NoncePartition,
     share_publisher: Option<SharePublisher>,
     delegation_url: Option<String>,
+    anchor_reroot_hashes: u64,
     share_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 ) {
     if let Some(ref single_submit_cancellation_token) =
@@ -369,6 +378,9 @@ async fn mine_job(
         }
     }
     let mut anchor_nonce: u64 = 0;
+    // Hashes since the last anchor re-root; the scheduled re-root
+    // (anchor_reroot_hashes > 0) fires on this, the natural one on wrap.
+    let mut hashes_since_reroot: u64 = 0;
 
     let mut full_extranonce =
         [active_job.extranonce_prefix.clone(), extranonce.clone()].concat();
@@ -536,8 +548,12 @@ async fn mine_job(
                 // nonce, recompute the block root (design B), and the same
                 // ntime serves a fresh 2^32 header-nonce space.
                 let next = nonce_partition.next(nonce);
-                if anchor_delegation.is_some() && next <= nonce {
+                hashes_since_reroot += 1;
+                let scheduled = anchor_reroot_hashes > 0
+                    && hashes_since_reroot >= anchor_reroot_hashes;
+                if anchor_delegation.is_some() && (next <= nonce || scheduled) {
                     anchor_nonce = anchor_nonce.wrapping_add(1);
+                    hashes_since_reroot = 0;
                     let n = extranonce_size;
                     extranonce[n - 8..]
                         .copy_from_slice(&anchor_nonce.to_le_bytes());
@@ -614,6 +630,7 @@ mod tests {
             CancellationToken::new(),
             None,
             None,
+            0,
         );
         miner
             .on_new_extended_mining_job(NewExtendedMiningJobOwned {
@@ -724,6 +741,7 @@ mod tests {
             CancellationToken::new(),
             None,
             None,
+            0,
         );
 
         let poison = catch_unwind(AssertUnwindSafe(|| {
