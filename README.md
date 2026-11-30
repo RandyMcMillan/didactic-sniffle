@@ -40,6 +40,59 @@ active chain (block 284):
 
 ![The anchor nonce — a gaps miner re-roots without asking anyone](docs/assets/anchor-nonce.svg)
 
+## Network topology
+
+![Network topology — one coordinator boots the mesh in-process](docs/assets/mesh-topology.svg)
+
+One coordinator process boots the whole mesh in-process — no `ipfs`
+binary is ever spawned:
+
+- the chain node (`rbitcoin-node`; chain RPC 18443, SV2 template
+  provider 8442)
+- the wallet sidecar (in-tree Core `bitcoind`, wallet RPC 18643) and
+  optionally a Qt GUI node (18543)
+- N pool nodes — each an in-process Kubo host (C FFI) with its
+  `gnostr-hashrate` (share recompute + attestations) and
+  `gnostr-time-sync` (BFT clock) sidecars
+- the SV2 pool server (`gnostr-pool-server`, miners connect on 3333)
+  and the CPU miners
+- the dashboard (8199) — technically a peer: it subscribes to the
+  same topics the pools publish, and the browser talks to the
+  same-origin Kubo CoreAPI (loopback only)
+
+Peering: mDNS on a LAN; `--connect <multiaddr>` joins a running mesh
+from elsewhere; `--public` joins the public IPFS DHT with hole
+punching. Ports are fixed localhost, so only one cluster runs at a
+time.
+
+## Protocol messaging
+
+Everything mesh-wide rides six chain-scoped GossipSub topics — the
+bitcoin network is part of every name, so a regtest mesh and a
+signet mesh on one LAN join disjoint topic sets and cannot exchange
+data:
+
+| Topic | Carries |
+|---|---|
+| `gnostr-pool/templates/v1/<chain>` | block templates |
+| `gnostr-pool/shares/v1/<chain>` | miner shares — the pool recomputes every PoW |
+| `gnostr-pool/blocks/v1/<chain>` | found blocks |
+| `gnostr-pool/control/v1/<chain>` | heartbeats, payout legs, audit anchors, the BFT clock |
+| `gnostr-pool/mempool/v1/<chain>` | the classified mempool feed, every 2s |
+| `gnostr-pool/hashrate/v1/<chain>` | BFT-timed hashrate attestations — the quorum's input |
+
+The wire identity (topics, protocol id, agent suffix) is generated
+at build time from `gnostr-pool/Cargo.toml` — never hand-edited.
+`--protocol <STRING>` derives a private, segregated namespace from
+the string's SHA-256; the string itself never appears on the wire.
+Payloads are chain-tagged (`"chain":"regtest"`) so consumers drop
+foreign-chain messages defensively.
+
+Mining itself is Stratum V2: `cpu_miner_sv2` → `gnostr-pool-server`
+(3333) → the SV2 template provider (8442) on the chain node. The
+CoinJoin API (8200) is the public submission door for externally
+built joins ([docs/COINJOIN_API.md](docs/COINJOIN_API.md)).
+
 ## Quick start
 
 Prereqs: Rust (edition 2021), Go ≥ 1.21 (builds the Kubo FFI
