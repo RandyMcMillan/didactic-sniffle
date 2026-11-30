@@ -48,7 +48,7 @@ ELAN_BIN      := $(HOME)/.elan/bin
 
 .PHONY: all help core core-checkout gui install-gui rbitcoin clean-core \
         clean-gui testnet5 testnet5-checkout clean-testnet5 spec \
-        spec-verbose
+        spec-verbose vocab signet-test
 
 # Bare `make` prints the target list (designer ask); building stays an
 # explicit choice.
@@ -66,6 +66,11 @@ help:
 	@echo "                 required for --chain testnet5 --gui"
 	@echo "  spec           regenerate + machine-check the Lean 4 specs"
 	@echo "  spec-verbose   same, watching the checker (per-tactic timings)"
+	@echo "  vocab          the vocabulary gate (scripts/vocab-lint.sh)"
+	@echo "  signet-test    the canonical private-signet demo run — full"
+	@echo "                 economy, GUI, gaps miners, --clean (WIPES the"
+	@echo "                 chain); knobs are env overrides, e.g."
+	@echo "                 make signet-test CLEAN= GUI= BLOCK_TIME=30"
 	@echo "  all            rbitcoin + core"
 	@echo "  clean-core     remove the Core build trees"
 	@echo "  clean-gui      remove the GUI build tree"
@@ -163,6 +168,36 @@ spec:
 # pre-commit hook (git config core.hooksPath .githooks).
 vocab:
 	scripts/vocab-lint.sh
+
+# signet-test: the canonical private-signet demo run — the full economy
+# (CoinJoins with sealed memos, tx spam, dashboard, Qt GUI, gaps-only
+# miners) on a fresh chain (--clean WIPES the custom-signet datadir;
+# the deterministic test keys make that safe on test networks ONLY).
+# Every knob is an env override; flag knobs default to the flag and
+# drop out when set empty:
+#
+#   make signet-test                          the canonical command
+#   make signet-test CLEAN=                   keep the existing chain
+#   make signet-test GUI=                     headless (no Qt)
+#   make signet-test POOLS=4 MINERS=20        bigger mesh
+#   make signet-test BLOCK_TIME=30            30s blocks (E1 race window)
+#
+# Needs bin/bitcoin-qt for the GUI (make install-gui) unless GUI=.
+LOGGING          ?= debug
+POOLS            ?= 2
+MINERS           ?= 10
+CHAIN            ?= signet
+SIGNETCHALLENGE  ?= 51
+BLOCK_TIME       ?= 1
+TX_SPAM          ?= 1
+COINJOIN_SPAM    ?= --coinjoin-spam
+DASHBOARD        ?= --dashboard
+GUI              ?= --gui
+GAPS             ?= --gaps
+CLEAN            ?= --clean
+
+signet-test:
+	cargo run -- --logging $(LOGGING) --pools $(POOLS) --miners $(MINERS) --chain $(CHAIN) --signetchallenge $(SIGNETCHALLENGE) --signet-block-time $(BLOCK_TIME) --tx-spam $(TX_SPAM) $(COINJOIN_SPAM) $(DASHBOARD) $(GUI) $(GAPS) $(CLEAN)
 
 spec-verbose:
 	@for m in spec/lean/*.lean; do \
