@@ -38,7 +38,7 @@ impl PlebLotteryService {
         let cancellation_token = CancellationToken::new();
 
         let mining_server_handler = PlebLotteryMiningServerHandler::new(
-            shared_state,
+            shared_state.clone(),
             mining_server_config.coinbase_output_script,
             mining_server_config.coinbase_tag,
             mining_server_config.share_batch_size,
@@ -60,6 +60,7 @@ impl PlebLotteryService {
                     .expect("Template distribution config must be set")
                     .coinbase_output_constraints
                     .1,
+                shared_state.clone(),
             );
 
         let (server_service, sibling_server_io) =

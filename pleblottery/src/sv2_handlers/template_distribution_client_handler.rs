@@ -20,17 +20,20 @@ pub struct PlebLotteryTemplateDistributionClientHandler {
     current_height: Arc<RwLock<u64>>,
     coinbase_output_max_additional_size: u32,
     coinbase_output_max_additional_sigops: u16,
+    shared_state: crate::state::SharedStateHandle,
 }
 
 impl PlebLotteryTemplateDistributionClientHandler {
     pub fn new(
         coinbase_output_max_additional_size: u32,
         coinbase_output_max_additional_sigops: u16,
+        shared_state: crate::state::SharedStateHandle,
     ) -> Self {
         Self {
             current_height: Arc::new(RwLock::new(0)),
             coinbase_output_max_additional_size,
             coinbase_output_max_additional_sigops,
+            shared_state,
         }
     }
 }
@@ -73,12 +76,23 @@ impl Sv2TemplateDistributionClientHandler
             }
         }
 
+        let template_id = template.template_id;
         let outcome = Sv2ClientOutcome::TriggerNewEvent(Box::new(
-            Sv2ClientEvent::SendEventToSiblingServerService(Box::new(
-                Sv2ServerEvent::MiningTrigger(
-                    MiningServerTrigger::NewTemplate(template),
+            Sv2ClientEvent::MultipleEvents(Box::new(vec![
+                // Forward the template to the mining server (job creation).
+                Sv2ClientEvent::SendEventToSiblingServerService(Box::new(
+                    Sv2ServerEvent::MiningTrigger(
+                        MiningServerTrigger::NewTemplate(template),
+                    ),
+                )),
+                // And request the full transaction set: the anchor-nonce
+                // delegation (E3) is detected from it when it arrives.
+                Sv2ClientEvent::TemplateDistributionTrigger(
+                    TemplateDistributionClientTrigger::TransactionDataNeeded(
+                        template_id,
+                    ),
                 ),
-            )),
+            ])),
         ));
         Ok(outcome)
     }
@@ -103,10 +117,33 @@ impl Sv2TemplateDistributionClientHandler
 
     async fn handle_request_transaction_data_success(
         &self,
-        _transaction_data: RequestTransactionDataSuccess<'static>,
+        transaction_data: RequestTransactionDataSuccess<'static>,
     ) -> Result<Sv2ClientOutcome<'static>, Sv2ClientEventError> {
-        error!("Received unexpected RequestTransactionDataSuccess");
-        Err(Sv2ClientEventError::UnsupportedMessage)
+        // The full witness-encoded tx set for the latest template. Detect
+        // the anchor-nonce delegation (E3): the join whose memo section
+        // carries FLAG_NONCE. Stored in shared state for job creation and
+        // share verification; absent when the template has no such join.
+        let txs: Vec<Vec<u8>> = transaction_data
+            .transaction_list
+            .into_inner()
+            .into_iter()
+            .map(|b| b.to_vec())
+            .collect();
+        let delegation = crate::delegation::detect_delegation(&txs);
+        {
+            let mut state = self.shared_state.write().await;
+            state.delegation = delegation.clone();
+        }
+        match &delegation {
+            Some(d) => info!(
+                "anchor delegation: tx index {} nonce offset {} ({} path siblings)",
+                d.tx_index,
+                d.nonce_offset,
+                d.merkle_path.len()
+            ),
+            None => info!("no FLAG_NONCE anchor in this template's tx set"),
+        }
+        Ok(Sv2ClientOutcome::Ok)
     }
 
     async fn handle_request_transaction_data_error(

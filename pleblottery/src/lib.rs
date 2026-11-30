@@ -2,6 +2,7 @@ pub mod cli;
 pub mod coinbase;
 pub mod coinbase_spec;
 pub mod config;
+pub mod delegation;
 pub mod regtest;
 pub mod service;
 pub mod share_dag;

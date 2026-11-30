@@ -13,6 +13,10 @@ use crate::sv2_handlers::mining_server_handler::PleblotteryMiningClient;
 pub struct SharedState {
     pub latest_template: Option<NewTemplate<'static>>,
     pub latest_prev_hash: Option<SetNewPrevHash<'static>>,
+    /// The anchor-nonce delegation for the latest template (E3): set
+    /// when the TP's transaction data arrives and a FLAG_NONCE memo
+    /// anchor is detected; job creation and share verification read it.
+    pub delegation: Option<crate::delegation::AnchorDelegation>,
     pub total_clients: u32,
     pub total_shares_submitted: u64,
     pub best_share: f64,
