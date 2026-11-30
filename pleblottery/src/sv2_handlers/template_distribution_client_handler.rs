@@ -136,10 +136,10 @@ impl Sv2TemplateDistributionClientHandler
         }
         match &delegation {
             Some(d) => info!(
-                "anchor delegation: tx index {} nonce offset {} ({} path siblings)",
+                "anchor delegation: tx index {} nonce offset {} ({} template txs)",
                 d.tx_index,
                 d.nonce_offset,
-                d.merkle_path.len()
+                d.txids.len()
             ),
             None => info!("no FLAG_NONCE anchor in this template's tx set"),
         }

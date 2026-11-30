@@ -28,17 +28,18 @@ const FLAG_NONCE: u8 = 4;
 /// The nonce's offset inside the memo payload: tip(32) + flags(1).
 const NONCE_PAYLOAD_OFFSET: usize = 33;
 
-/// What the pool records about a delegated anchor (E3.3).
+/// What the pool records about a delegated anchor (E3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorDelegation {
     /// Index of the anchor tx in the template's transaction list.
     pub tx_index: usize,
     /// The anchor tx's full witness-encoded bytes (as the TP sent them).
     pub tx_bytes: Vec<u8>,
-    /// Sibling hashes from the anchor's leaf to the merkle root,
-    /// deepest first — recompute the root after a nonce bump by hashing
-    /// the (mutated) txid up this path.
-    pub merkle_path: Vec<[u8; 32]>,
+    /// Every template tx's txid (internal byte order), in list order —
+    /// the block tree is rebuilt from these plus the coinbase at
+    /// verification time (the coinbase is per-job, so the block root is
+    /// reconstructed, not stored).
+    pub txids: Vec<[u8; 32]>,
     /// Byte offset of the 8-byte little-endian nonce field within
     /// `tx_bytes`.
     pub nonce_offset: usize,
@@ -54,11 +55,10 @@ pub fn detect_delegation(txs: &[Vec<u8>]) -> Option<AnchorDelegation> {
                 .iter()
                 .map(|b| txid_of(b))
                 .collect::<Option<Vec<_>>>()?;
-            let merkle_path = merkle_path(&txids, tx_index);
             return Some(AnchorDelegation {
                 tx_index,
                 tx_bytes: tx_bytes.clone(),
-                merkle_path,
+                txids,
                 nonce_offset,
             });
         }
@@ -71,6 +71,50 @@ pub fn detect_delegation(txs: &[Vec<u8>]) -> Option<AnchorDelegation> {
 fn txid_of(tx_bytes: &[u8]) -> Option<[u8; 32]> {
     let tx: Transaction = bitcoin::consensus::deserialize(tx_bytes).ok()?;
     Some(tx.compute_txid().to_byte_array())
+}
+
+/// The block merkle root with the anchor replaced by a mutated txid:
+/// rebuild the tree over [coinbase_txid, ...template txids] where the
+/// anchor's leaf is `mutated_anchor_txid`. This is the pool's
+/// share-verification basis (E3): the miner bumped the anchor nonce,
+/// the anchor txid changed, and the root must follow — verified by
+/// reconstruction, never by trusting the share's root.
+pub fn block_root(
+    coinbase_txid: [u8; 32],
+    txids: &[[u8; 32]],
+    anchor_index: usize,
+    mutated_anchor_txid: [u8; 32],
+) -> [u8; 32] {
+    let mut leaves = Vec::with_capacity(txids.len() + 1);
+    leaves.push(coinbase_txid);
+    for (i, txid) in txids.iter().enumerate() {
+        leaves.push(if i == anchor_index {
+            mutated_anchor_txid
+        } else {
+            *txid
+        });
+    }
+    merkle_root(&leaves)
+}
+
+/// The consensus merkle root of a leaf list: pair adjacent, duplicate
+/// the last on odd levels, sha256d each pair, repeat to one.
+pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+    let mut layer: Vec<[u8; 32]> = leaves.to_vec();
+    while layer.len() > 1 {
+        if layer.len() % 2 == 1 {
+            layer.push(*layer.last().unwrap());
+        }
+        let mut next = Vec::with_capacity(layer.len() / 2);
+        for pair in layer.chunks(2) {
+            let mut buf = [0u8; 64];
+            buf[..32].copy_from_slice(&pair[0]);
+            buf[32..].copy_from_slice(&pair[1]);
+            next.push(sha256d::Hash::hash(&buf).to_byte_array());
+        }
+        layer = next;
+    }
+    layer[0]
 }
 
 /// The memo-section nonce's byte offset within the serialized tx, when
@@ -176,59 +220,6 @@ fn opreturn_payload(script: &[u8]) -> Option<&[u8]> {
         }
         _ => None,
     }
-}
-
-/// The merkle path (sibling hashes, deepest first) for the leaf at
-/// `index` in a txid list. Consensus shape: pair adjacent, duplicate
-/// the last on odd levels, sha256d each pair.
-fn merkle_path(txids: &[[u8; 32]], index: usize) -> Vec<[u8; 32]> {
-    let mut path = Vec::new();
-    let mut layer: Vec<[u8; 32]> = txids.to_vec();
-    let mut i = index;
-    while layer.len() > 1 {
-        if layer.len() % 2 == 1 {
-            layer.push(*layer.last().unwrap());
-        }
-        let sibling = if i % 2 == 0 { i + 1 } else { i - 1 };
-        path.push(layer[sibling]);
-        let mut next = Vec::with_capacity(layer.len() / 2);
-        for pair in layer.chunks(2) {
-            let mut buf = [0u8; 64];
-            buf[..32].copy_from_slice(&pair[0]);
-            buf[32..].copy_from_slice(&pair[1]);
-            next.push(sha256d::Hash::hash(&buf).to_byte_array());
-        }
-        layer = next;
-        i /= 2;
-    }
-    path
-}
-
-/// Recompute the merkle root from a (possibly mutated) leaf txid, its
-/// index, and a path from `merkle_path` — the pool's share-verification
-/// half (E3.4): the miner bumped the anchor nonce, the txid changed,
-/// and the root must follow. Sidedness comes from the index parity per
-/// level (even leaf hashes left, odd hashes right).
-pub fn root_from_path(
-    leaf: [u8; 32],
-    index: usize,
-    path: &[[u8; 32]],
-) -> [u8; 32] {
-    let mut h = leaf;
-    let mut idx = index;
-    for sibling in path {
-        let mut buf = [0u8; 64];
-        if idx % 2 == 0 {
-            buf[..32].copy_from_slice(&h);
-            buf[32..].copy_from_slice(sibling);
-        } else {
-            buf[..32].copy_from_slice(sibling);
-            buf[32..].copy_from_slice(&h);
-        }
-        h = sha256d::Hash::hash(&buf).to_byte_array();
-        idx /= 2;
-    }
-    h
 }
 
 #[cfg(test)]
@@ -338,34 +329,30 @@ mod tests {
     }
 
     #[test]
-    fn merkle_path_recomputes_the_root() {
+    fn block_root_reconstructs_with_and_without_mutation() {
         let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
         let d = detect_delegation(&txs).unwrap();
-        let txids: Vec<[u8; 32]> = txs
-            .iter()
-            .map(|b| txid_of(b).unwrap())
-            .collect();
-        // Full tree root, computed independently.
-        let root = {
-            let mut layer = txids.clone();
-            while layer.len() > 1 {
-                if layer.len() % 2 == 1 {
-                    layer.push(*layer.last().unwrap());
-                }
-                let mut next = Vec::new();
-                for pair in layer.chunks(2) {
-                    let mut buf = [0u8; 64];
-                    buf[..32].copy_from_slice(&pair[0]);
-                    buf[32..].copy_from_slice(&pair[1]);
-                    next.push(sha256d::Hash::hash(&buf).to_byte_array());
-                }
-                layer = next;
-            }
-            layer[0]
-        };
-        // The anchor is index 1 (odd): sibling on the left at level 0.
-        let leaf = txids[1];
-        let h = root_from_path(leaf, 1, &d.merkle_path);
-        assert_eq!(h, root, "the path recomputes the block root");
+        let cb = [0xaa; 32];
+        // Unmutated: block_root equals the independently-built tree over
+        // [coinbase, ...txids].
+        let expected = merkle_root(
+            &[&[cb][..], &d.txids[..]].concat(),
+        );
+        assert_eq!(block_root(cb, &d.txids, d.tx_index, d.txids[d.tx_index]), expected);
+        // Mutated anchor: the root changes, and matches a tree built with
+        // the mutated leaf in the anchor's place.
+        let mutated = [0xbb; 32];
+        let mut leaves = vec![cb];
+        leaves.extend_from_slice(&d.txids);
+        leaves[1 + d.tx_index] = mutated;
+        assert_eq!(
+            block_root(cb, &d.txids, d.tx_index, mutated),
+            merkle_root(&leaves),
+        );
+        assert_ne!(
+            block_root(cb, &d.txids, d.tx_index, mutated),
+            expected,
+            "a mutated anchor must change the block root"
+        );
     }
 }
