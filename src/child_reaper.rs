@@ -1,8 +1,8 @@
 //! Child-process reaper: a global registry of every child PID the caller
 //! has tracked, so everything spawned dies with the parent (SIGTERM first,
-//! matching the process-group cleanup contract of the coordinator binary).
+//! matching the process-group cleanup contract of the orchestrator binary).
 //!
-//! Extracted from `gnostr-pool-coordinator`; generic enough for any
+//! Extracted from `gnostr-pool-orchestrator`; generic enough for any
 //! long-running process that spawns children it must outlive.
 
 use std::process::Child;

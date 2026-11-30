@@ -1,6 +1,6 @@
 //! pleblottery pool server launcher + Template Provider peering.
 //!
-//! Extracted from `gnostr-pool-coordinator`. Builds the pool server, injects
+//! Extracted from `gnostr-pool-orchestrator`. Builds the pool server, injects
 //! the consensus coinbase split and an optional payout override via a
 //! generated config copy (the committed config.toml stays untouched), tracks
 //! the real process, and waits for the sv2 listen line. `peer_tp_bitcoind`
@@ -18,13 +18,13 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The coordinator keeps the pool server log at the checkout root.
+/// The orchestrator keeps the pool server log at the checkout root.
 fn log_path() -> PathBuf {
     root().join("pool_server.log")
 }
 
 /// The sv2 downstream listen port the pool server binds (pleblottery
-/// `config.toml` `listening_port = 3333`). The coordinator's listener
+/// `config.toml` `listening_port = 3333`). The orchestrator's listener
 /// watchdog probes this; a copy here avoids importing pleblottery's
 /// config parser for one constant — keep the two in sync.
 pub const SV2_LISTEN_PORT: u16 = 3333;
@@ -64,7 +64,7 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
         let tip = btc(&["getbestblockhash"]).unwrap_or_default();
         // While the chain node syncs, the heartbeat is a SYNC line:
         // both nodes' blocks/headers and the sidecar's peer count, so
-        // the climb is visible from the coordinator terminal instead
+        // the climb is visible from the orchestrator terminal instead
         // of tailing two debug.logs (the designer's ask). Core's own
         // per-block UpdateTip lines stay in data-wallet/<chain>/
         // debug.log; rbitcoin's chunk lines follow --logging via
@@ -149,7 +149,7 @@ pub fn start_pool_server(
         envs.push(("PLEBLOTTERY_IPFS_API".into(), format!("127.0.0.1:{api}")));
     }
     // The share DAG collects share announcements from the pool node's pubsub;
-    // the coordinator passes its (possibly chain-scoped) shares topic so the
+    // the orchestrator passes its (possibly chain-scoped) shares topic so the
     // collector follows the mesh this server belongs to.
     envs.push(("PLEBLOTTERY_SHARES_TOPIC".into(), shares_topic.into()));
     // Consensus-split coinbase: start_reward_split rewrites this file from

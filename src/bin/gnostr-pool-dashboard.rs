@@ -4,7 +4,7 @@
 //! Thin wrapper over `gnostr_pool_ffi::dashboard`: the module owns the node
 //! lifecycle (repo init/heal, pool-topic subscriptions, heartbeat, asset
 //! mount, API bind). This binary handles `-V`, the env knobs, the optional
-//! coordinator dial, and the park-forever loop.
+//! orchestrator dial, and the park-forever loop.
 //!
 //! The dashboard is plain HTML/JS mounted at /dashboard/ and talks to the
 //! same-origin Kubo CoreAPI (/api/v0/...) this node exposes. No CDN, no npm,
@@ -12,7 +12,7 @@
 //!
 //! Env:
 //!   POOL_DASHBOARD_REPO  repo path (default: temp dir; repo is reused across runs)
-//!   POOL_COORDINATOR     multiaddr of the pool coordinator to connect to,
+//!   POOL_COORDINATOR     multiaddr of the pool orchestrator to connect to,
 //!                        e.g. /ip4/127.0.0.1/tcp/4101/p2p/<peer-id>
 //!   POOL_DASHBOARD_PORT  API/dashboard port (default: 8199, non-default per
 //!                        repo policy)
@@ -46,7 +46,7 @@ fn main() {
     let assets =
         std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/dashboard"));
 
-    // The chain the coordinator mines (empty when standalone): topics are
+    // The chain the orchestrator mines (empty when standalone): topics are
     // chain-scoped, so the dashboard joins exactly the mesh it belongs to.
     let chain = std::env::var("POOL_DASHBOARD_CHAIN").unwrap_or_default();
     let topics = std::env::var("POOL_DASHBOARD_PROTOCOL_KEY")
@@ -75,10 +75,10 @@ fn main() {
     };
     println!("peer id: {:?}", dash.peer_id());
 
-    // Join the pool swarm if a coordinator address is given.
+    // Join the pool swarm if a orchestrator address is given.
     if let Ok(coord) = std::env::var("POOL_COORDINATOR") {
         if dash.connect(&coord) {
-            println!("connected to coordinator: {coord}");
+            println!("connected to orchestrator: {coord}");
         } else {
             eprintln!(
                 "warning: connect to {coord} failed: {:?}",

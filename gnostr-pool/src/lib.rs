@@ -158,7 +158,7 @@ impl PoolConfig {
 pub const PROTO_ID: &str = env!("GNOSTR_POOL_PROTO_ID");
 /// Share CID announcements: one message per submitted share.
 pub const TOPIC_SHARES: &str = env!("GNOSTR_POOL_TOPIC_SHARES");
-/// Block template announcements from the coordinator.
+/// Block template announcements from the orchestrator.
 pub const TOPIC_TEMPLATES: &str = env!("GNOSTR_POOL_TOPIC_TEMPLATES");
 /// Winning block announcements.
 pub const TOPIC_BLOCKS: &str = env!("GNOSTR_POOL_TOPIC_BLOCKS");

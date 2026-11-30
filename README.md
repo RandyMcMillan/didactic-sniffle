@@ -19,8 +19,8 @@ dashboard renders only pool-verified figures. The trust model:
 
 **2. A CoinJoin you can check.** Each party signs exactly one leg —
 its own input paired with its own equal output at the same index
-(SIGHASH_SINGLE); the pool only assembles and mines. No coordinator
-key, no coordinator output, no change: the excess is the fee, capped
+(SIGHASH_SINGLE); the pool only assembles and mines. No orchestrator
+key, no orchestrator output, no change: the excess is the fee, capped
 per leg so a far-above utxo is a mistake, never a join. The contract
 is machine-checked in Lean 4 (11 spec modules, no `sorry`) with
 real-cryptography parity tests, and compared against every known
@@ -42,9 +42,9 @@ active chain (block 284):
 
 ## Network topology
 
-![Network topology — one coordinator boots the mesh in-process](docs/assets/mesh-topology.svg)
+![Network topology — one orchestrator boots the mesh in-process](docs/assets/mesh-topology.svg)
 
-One coordinator process boots the whole mesh in-process — no `ipfs`
+One orchestrator process boots the whole mesh in-process — no `ipfs`
 binary is ever spawned. In the demo every node below runs on one
 machine as a simulation; in the real flow the pool nodes are
 **independent operators scattered across the world**, peering over
@@ -112,13 +112,13 @@ cargo build
 Run the headless demo mesh (regtest):
 
 ```
-cargo run --bin gnostr-pool-coordinator -- --pools 5
+cargo run --bin gnostr-pool-orchestrator -- --pools 5
 ```
 
 Plus the dashboard on http://127.0.0.1:8199/dashboard/:
 
 ```
-cargo run --bin gnostr-pool-coordinator -- --pools 5 --dashboard --debug-quorum
+cargo run --bin gnostr-pool-orchestrator -- --pools 5 --dashboard --debug-quorum
 ```
 
 The full economy on a private signet (CoinJoins with sealed memos,
@@ -176,7 +176,7 @@ cargo test --test ffi_mesh -- --ignored
 ## Repository layout
 
 - `src/` — the orchestrator library (one module per concern) and the
-  `gnostr-pool-coordinator` binary
+  `gnostr-pool-orchestrator` binary
 - `gnostr-pool/`, `miner/`, `pleblottery/` — the SV2 bridge, CPU
   miner, and pool server
 - `rbitcoin/` — the in-tree Rust Bitcoin chain node (own workspace)

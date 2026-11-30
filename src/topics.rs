@@ -208,7 +208,7 @@ pub struct MeshTopics {
     pub key: Option<String>,
     pub proto_id: String,
     /// Private transaction channel (`Some` only with a custom protocol):
-    /// raw-tx payloads a wallet publishes; the coordinator's tx bridge
+    /// raw-tx payloads a wallet publishes; the orchestrator's tx bridge
     /// forwards them into rbitcoin. No default public form — the default
     /// mesh has no transaction topic.
     pub transactions: Option<String>,

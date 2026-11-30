@@ -1,6 +1,6 @@
 //! Process-wide runtime paths and flags for the demo orchestrator.
 //!
-//! Extracted from `gnostr-pool-coordinator`: the demo keeps all mutable
+//! Extracted from `gnostr-pool-orchestrator`: the demo keeps all mutable
 //! runtime state in one hidden tree and derives every path from it, so the
 //! whole run is relocatable and `--clean` has exactly one tree to wipe.
 //!

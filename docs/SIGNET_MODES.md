@@ -152,7 +152,7 @@ address + URL printed at boot.
 
 rbitcoin became a submodule at v0.9.2 (the old in-tree fork state
 lives in rbitcoin's `stash@{0}`/`stash@{1}` — reference only; nothing
-needs re-applying: every flag the coordinator passes is accepted and
+needs re-applying: every flag the orchestrator passes is accepted and
 every RPC the stack uses exists). Facts established against the
 running node and source:
 

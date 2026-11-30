@@ -135,13 +135,13 @@ because the accounting is provably fair.
 ## The parties (external joiners, when the mix opens)
 
 **What they want:** the equal-output mix at a bounded, known cost —
-without being robbed by the coordinator.
+without being robbed by the assembler.
 
 **Why the design pays it:**
 
 - The cost is the leg excess, **capped and visible before signing** —
-  never a surprise, never a percentage the coordinator invented.
-- The worst the coordinator can do is refuse — the party's utxo never
+  never a surprise, never a percentage the assembler invented.
+- The worst the assembler can do is refuse — the party's utxo never
   moves without their signature, so a failed round costs them nothing
   but time.
 - The mix itself is the standard equal-output shape every observer

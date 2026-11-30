@@ -2,7 +2,7 @@
 # nonce-bench.sh — A/B benchmark: full-nonce miners vs limited-nonce (gaps) miners.
 #
 # For each scenario in --scenarios, the script boots a fresh cluster
-# (gnostr-pool-coordinator --clean), samples chain height and wallet balances
+# (gnostr-pool-orchestrator --clean), samples chain height and wallet balances
 # every --sample-interval seconds, then shuts the cluster down with SIGINT
 # and reports:
 #
@@ -15,12 +15,12 @@
 #
 # Scenarios:
 #   full   every miner hashes the entire 32-bit nonce range
-#   gaps   every miner hashes only the gap ranges (the coordinator's preset
+#   gaps   every miner hashes only the gap ranges (the orchestrator's preset
 #          'example' preset, ~1.5e9 nonces ≈ 35% of the space)
-#   mixed  even miners full range, odd miners gaps (the coordinator's --mixed)
+#   mixed  even miners full range, odd miners gaps (the orchestrator's --mixed)
 #
 # Only one bench can run at a time: the cluster uses fixed localhost ports
-# (chain 18443, Qt 18543, wallet sidecar 18643). A stale coordinator from an
+# (chain 18443, Qt 18543, wallet sidecar 18643). A stale orchestrator from an
 # earlier run makes every RPC lie, so we refuse to start if one is alive.
 #
 # Usage:
@@ -90,13 +90,13 @@ case "$SECONDS_RUN" in ''|*[!0-9]*) echo "--seconds must be a positive integer" 
 # ---------------------------------------------------------------------------
 # preflight
 # ---------------------------------------------------------------------------
-if pgrep -f gnostr-pool-coordinator >/dev/null 2>&1; then
-    echo "error: a gnostr-pool-coordinator is already running — ports 18443/18543/18643" >&2
+if pgrep -f gnostr-pool-orchestrator >/dev/null 2>&1; then
+    echo "error: a gnostr-pool-orchestrator is already running — ports 18443/18543/18643" >&2
     echo "are cluster-wide constants; stop it before benchmarking." >&2
     exit 1
 fi
 # The cluster's RPC ports are fixed constants (src/chain.rs), and a stale
-# sidecar whose RPC is wedged makes the coordinator's bitcoin-cli attach
+# sidecar whose RPC is wedged makes the orchestrator's bitcoin-cli attach
 # calls block forever — refuse to start unless all three are free.
 for p in 18443 18543 18643; do
     if lsof -nP -iTCP:"$p" -sTCP:LISTEN 2>/dev/null | grep -q LISTEN; then
@@ -108,11 +108,11 @@ done
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
     echo "== build =="
-    cargo build --bin gnostr-pool-coordinator || exit 1
+    cargo build --bin gnostr-pool-orchestrator || exit 1
 fi
 BIN="$(cargo metadata --no-deps --format-version 1 \
-    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/gnostr-pool-coordinator"
-[ -x "$BIN" ] || { echo "coordinator binary missing: $BIN" >&2; exit 1; }
+    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/gnostr-pool-orchestrator"
+[ -x "$BIN" ] || { echo "orchestrator binary missing: $BIN" >&2; exit 1; }
 
 # curl is the only RPC client we need (same plumbing as examples/realworld.rs).
 curl -s --version >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
@@ -186,14 +186,14 @@ run_scenario() {
 
     # Per-run Qt + wallet sidecar datadirs: the defaults (./data-qt,
     # ./data-wallet) are repo-global, so a crashed run would leak state into
-    # the next scenario's --clean. The coordinator honors both env overrides.
+    # the next scenario's --clean. The orchestrator honors both env overrides.
     export BITCOIN_QT_DATADIR="$run_dir/data-qt"
     export BITCOIN_WALLET_DATADIR="$run_dir/data-wallet"
 
     "$BIN" "${args[@]}" >"$log" 2>&1 &
     local coord_pid=$!
 
-    # Wait for the chain node, then for the coordinator's "Pool is live"
+    # Wait for the chain node, then for the orchestrator's "Pool is live"
     # marker: the bootstrap funding pre-mine (101 blocks to miner-hd) happens
     # BEFORE that line, so anchoring the window there excludes setup noise.
     h0=""
@@ -201,14 +201,14 @@ run_scenario() {
         h=$(rpc 18443 getblockcount) || true
         if [ -n "$h" ]; then h0="$h"; break; fi
         sleep 2
-        kill -0 "$coord_pid" 2>/dev/null || { echo "coordinator died; see $log" >&2; tail -20 "$log" >&2; return 1; }
+        kill -0 "$coord_pid" 2>/dev/null || { echo "orchestrator died; see $log" >&2; tail -20 "$log" >&2; return 1; }
     done
     [ -n "$h0" ] || { echo "chain node never answered; see $log" >&2; kill -INT "$coord_pid" 2>/dev/null; return 1; }
 
     local live=0
     for _ in $(seq 1 120); do
         if grep -q 'Pool is live' "$log" 2>/dev/null; then live=1; break; fi
-        kill -0 "$coord_pid" 2>/dev/null || { echo "coordinator exited before 'Pool is live'; see $log" >&2; tail -20 "$log" >&2; return 1; }
+        kill -0 "$coord_pid" 2>/dev/null || { echo "orchestrator exited before 'Pool is live'; see $log" >&2; tail -20 "$log" >&2; return 1; }
         sleep 2
     done
     [ "$live" -eq 1 ] || { echo "timed out waiting for 'Pool is live' (240s); see $log" >&2; kill -INT "$coord_pid" 2>/dev/null; return 1; }
@@ -232,7 +232,7 @@ run_scenario() {
     local h="$h0" last_h="$h0"
     while [ "$elapsed" -lt "$SECONDS_RUN" ]; do
         sleep "$SAMPLE_INTERVAL"
-        kill -0 "$coord_pid" 2>/dev/null || { echo "   (coordinator exited early at ${elapsed}s)"; break; }
+        kill -0 "$coord_pid" 2>/dev/null || { echo "   (orchestrator exited early at ${elapsed}s)"; break; }
         elapsed=$((elapsed + SAMPLE_INTERVAL))
 
         h=$(rpc 18443 getblockcount)
@@ -274,7 +274,7 @@ run_scenario() {
     unset BITCOIN_QT_DATADIR BITCOIN_WALLET_DATADIR
 
     # Straggler sweep: any sidecar still holding this run's datadir after
-    # SIGINT is orphaned (the coordinator normally reaps its children).
+    # SIGINT is orphaned (the orchestrator normally reaps its children).
     # Killing by datadir keeps user-owned bitcoin processes untouched.
     pkill -f "datadir=$run_dir" 2>/dev/null
     for _ in $(seq 1 10); do
@@ -312,7 +312,7 @@ echo "scenarios: $SCENARIOS"
 for scenario in $SCENARIOS; do
     run_scenario "$scenario" || echo "scenario $scenario FAILED (continuing)"
     # make sure nothing lingers before the next --clean boot
-    pkill -f gnostr-pool-coordinator 2>/dev/null
+    pkill -f gnostr-pool-orchestrator 2>/dev/null
     sleep 3
 done
 

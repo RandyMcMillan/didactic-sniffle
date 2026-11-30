@@ -1,5 +1,5 @@
 //! Minimal Kubo CoreAPI HTTP client: one bounded POST helper shared by the
-//! coordinator-side binaries. (Streaming pubsub lives in
+//! orchestrator-side binaries. (Streaming pubsub lives in
 //! [`crate::pubsub`]; this is the request/response half.)
 
 use crate::util::run;

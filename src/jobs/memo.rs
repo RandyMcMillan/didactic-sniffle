@@ -24,7 +24,7 @@
 //!
 //! Determinism: entries are sorted by key-id and every envelope is a
 //! `jobs::sealed::seal_deterministic` over (pool memo key, tip,
-//! window, recipient, plaintext), so every coordinator rebuilds the
+//! window, recipient, plaintext), so every orchestrator rebuilds the
 //! identical payload — the mesh replays ONE economy, not N.
 //!
 //! Confidentiality: an entry opens with the recipient's secret key
@@ -86,7 +86,7 @@ pub struct MemoSection {
 
 /// Build the payload. `memos` pairs each recipient pubkey with its
 /// plaintext; entries are canonically sorted by key-id so every
-/// coordinator emits identical bytes regardless of party order.
+/// orchestrator emits identical bytes regardless of party order.
 /// `nonce` reserves the assembler's grind field (the pool writes 0;
 /// a delegated miner increments it).
 pub fn build_section(
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn every_coordinator_rebuilds_identical_bytes() {
+    fn every_orchestrator_rebuilds_identical_bytes() {
         let parties = three_parties();
         let forward: Vec<(PublicKey, Vec<u8>)> = parties
             .iter()

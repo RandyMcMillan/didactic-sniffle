@@ -6,7 +6,7 @@ Evolve the existing Stratum V2 (Sv2) mining stack in this repository (kubo FFI,
 `sv2-cpu-miner`, `pleblottery`) into a decentralized, IPFS-backed mining pool
 where shares, block templates, and payout accounting are content-addressed,
 gossiped over libp2p/IPFS PubSub, and verifiable without trusting a single
-coordinator.
+orchestrator.
 
 ## 2. Current Assets in Repo
 
@@ -24,7 +24,7 @@ coordinator.
               +--------+---------+
                        |
               +--------v---------+
-              |  pleblottery     |  <-- Sv2 Template Provider + Pool Coordinator
+              |  pleblottery     |  <-- Sv2 Template Provider + Pool Orchestrator
               |  (pool_server)   |
               |  + IPFS node     |  (kubo FFI / embedded)
               +--------+---------+
@@ -47,7 +47,7 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 
 ### 4.1 IPFS Node Lifecycle (Rust FFI bridge)
 - Expose kubo start/stop/config via `kubo-ffi` (Go side) + Rust wrappers.
-- Each pool participant (coordinator + miners) runs an IPFS node (or connects to a shared one).
+- Each pool participant (orchestrator + miners) runs an IPFS node (or connects to a shared one).
 - Config: bootstrap peers, PubSub topics, pinning policy.
 
 ### 4.2 Content-Addressed Sharechain
@@ -58,16 +58,16 @@ Block template storage: immutable Merkle DAGs pinned across nodes.
 - PPLNS window = traversal of last N shares from tip.
 
 ### 4.3 Block Template Distribution
-- Coordinator builds block template (via Bitcoin Core `getblocktemplate`).
+- Orchestrator builds block template (via Bitcoin Core `getblocktemplate`).
 - Batch transactions into Merkle DAG chunks; pin across pool nodes.
 - Broadcast lightweight message: `{template_cid, merkle_root, prev_hash, ...}` on topic `gnostr-pool/templates/v1`.
 - Miners fetch transaction chunks via Bitswap using CID; construct coinbase (Stratum V2 job negotiation).
-- Reduces coordinator bandwidth; tamper-proof via content addressing.
+- Reduces orchestrator bandwidth; tamper-proof via content addressing.
 
 ### 4.4 Decentralized Payout Accounting (PPLNS)
 - Maintain share DAG in IPFS; payout = proportional to shares in window.
 - Proof of inclusion = Merkle path against IPFS-stored share DAG.
-- Coordinator (or any peer) can recompute payouts from CID tip; no trusted DB.
+- Orchestrator (or any peer) can recompute payouts from CID tip; no trusted DB.
 
 ### 4.5 Censorship-Resistant Block Publishing
 - On valid block found, flood block payload + signature over PubSub mesh.
@@ -131,7 +131,7 @@ implementation uses the Marzullo selection the surrounding text describes
       messages once Phase 1/2 payloads carry timestamps.
 
 ### Phase 2 — Content-Addressed Block Templates (2-3 weeks)
-- [ ] Coordinator: `getblocktemplate` -> chunk transactions -> Merkle DAG -> pin -> publish template CID.
+- [ ] Orchestrator: `getblocktemplate` -> chunk transactions -> Merkle DAG -> pin -> publish template CID.
 - [ ] Miners: fetch template by CID, construct job (Stratum V2 `NewMiningJob`).
 - [ ] Bandwidth benchmark vs raw template push.
 
@@ -143,7 +143,7 @@ implementation uses the Marzullo selection the surrounding text describes
 ### Phase 4 — Block Publishing & Censorship Resistance (1-2 weeks)
 - [ ] On block found, publish block CID + signature to `blocks/v1`.
 - [ ] Subscribers push to local bitcoind; optional relay to multiple peers.
-- [ ] Test eclipse resistance (disconnect coordinator, miners still submit).
+- [ ] Test eclipse resistance (disconnect orchestrator, miners still submit).
 
 ### Phase 5 — Hardening & Conformance (ongoing)
 - [ ] NAT traversal testing (UPnP/NAT-PMP per AGENTS.md AutoTLS notes).
@@ -171,7 +171,7 @@ implementation uses the Marzullo selection the surrounding text describes
 ## 9. Success Criteria
 
 - Multi-miner regtest run where shares propagate only via CIDs/PubSub.
-- Block template fetch by CID reduces coordinator bandwidth measurably.
+- Block template fetch by CID reduces orchestrator bandwidth measurably.
 - Payouts recomputable from IPFS share DAG tip by any peer.
 - Winning block published over PubSub and accepted by independent nodes.
 - All new config options documented in `docs/config.md`.

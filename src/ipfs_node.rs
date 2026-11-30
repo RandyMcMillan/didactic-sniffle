@@ -2,7 +2,7 @@
 //! repo with the pool's config pinned, start the in-process node, and reap
 //! daemons left behind by dead runs.
 //!
-//! Extracted from `gnostr-pool-coordinator`. The port bases are the demo's
+//! Extracted from `gnostr-pool-orchestrator`. The port bases are the demo's
 //! single source of truth for mesh addressing; `claim_and_start` is
 //! retry-safe against port races with concurrent runs.
 
@@ -22,7 +22,7 @@ pub const POOL_MAX_INDEX: u16 = 60;
 pub const MINER_MAX_INDEX: u16 = 99;
 
 /// The pool's wire identity, generated from the pool-bridge crate's Cargo
-/// metadata by this crate's build.rs (same source the coordinator uses).
+/// metadata by this crate's build.rs (same source the orchestrator uses).
 /// The chain is appended at runtime (`gnostr/pool/v1/regtest`) so identify
 /// and /api/v0/id reveal which bitcoin network a node belongs to.
 const AGENT_SUFFIX: &str = env!("GNOSTR_POOL_AGENT_SUFFIX");
@@ -336,7 +336,7 @@ pub fn claim_and_start(
 }
 
 /// Runtime dir default for callers that keep repos next to the checkout
-/// (the coordinator's `ipfs_home()`): hidden, outside the vendored ./ipfs
+/// (the orchestrator's `ipfs_home()`): hidden, outside the vendored ./ipfs
 /// source tree so a wipe of this dir never touches source.
 pub fn default_home() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(".gnostr/pool/.ipfs")

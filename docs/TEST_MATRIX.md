@@ -20,7 +20,7 @@ real SIGHASH_SINGLE signature.
 
   cargo test --lib jobs::payout::tests::payout_set_visual_proof -- --nocapture
 
-- live: regtest + signet + testnet5 (every coordinator computes the
+- live: regtest + signet + testnet5 (every orchestrator computes the
   same legs from the same split).
 
 ## Audit anchor (`src/jobs/audit.rs`)
@@ -119,13 +119,13 @@ zero-fee anchor tx → mined → txid read back with getrawtransaction.
 
 ## Economy scenarios (--coinjoin-spam)
 
-Per-block, deterministic in the height (every coordinator replays the
+Per-block, deterministic in the height (every orchestrator replays the
 same story). Columns: **public** = verifiable by anyone with chain
 access; **private** = verifiable only by the pool/entities.
 
 - cmd:
 
-  cargo run --bin gnostr-pool-coordinator -- --chain signet --signetchallenge 51 --signet-block-time 30 --miners 5 --dashboard --tx-spam 1 --coinjoin-spam --gui
+  cargo run --bin gnostr-pool-orchestrator -- --chain signet --signetchallenge 51 --signet-block-time 30 --miners 5 --dashboard --tx-spam 1 --coinjoin-spam --gui
 
 | # | Scenario | Public proof | Private proof |
 |---|----------|--------------|---------------|
@@ -157,11 +157,11 @@ right.
 
 | # | Attack | Detection (unit-tested) | Live behavior |
 |---|--------|-------------------------|---------------|
-| A1 | Reorder the payout outputs | Every SIGHASH_SINGLE signature fails against the reordered sighash — input *i* binds output *i* (`byzantine_reorder_breaks_every_leg_signature`) | Cross-coordinator commitment mismatch: the split is not verified and mining holds |
+| A1 | Reorder the payout outputs | Every SIGHASH_SINGLE signature fails against the reordered sighash — input *i* binds output *i* (`byzantine_reorder_breaks_every_leg_signature`) | Cross-orchestrator commitment mismatch: the split is not verified and mining holds |
 | A2 | Tamper one payout amount | Exactly that leg's signature fails; the other legs still verify — the binding is per-output (`byzantine_amount_tamper_breaks_only_that_leg`) | Same commitment-mismatch path |
 | A3 | Forge / bit-flip a leg signature | `verify_der` fails (`byzantine_signature_tamper_fails`) | The CoinJoin tx is invalid; the pool's mempool rejects it loud |
 | A4 | Replay a sealed record into the next window | GCM authentication fails — the window is authenticated data (`sealed_record_replay_into_next_window_fails`, `wrong_window_fails_gcm_auth`) | The entity's owner sees the tamper on open, not silently stale data |
-| A5 | Inflate a pool's `.scores` file | The scores digest changes → the window commitment diverges from honest coordinators | The 2f+1 quorum excludes the lie; the split does not verify |
+| A5 | Inflate a pool's `.scores` file | The scores digest changes → the window commitment diverges from honest orchestrators | The 2f+1 quorum excludes the lie; the split does not verify |
 | A6 | Double-spend a CoinJoin input between signing and mining | — | rbitcoin rejects the tx; the join never lands; honest parties re-spend next block |
 | A7 | Withhold a CoinJoin signature | — | The tx stays incomplete and is never submitted; the join aborts |
 | A8 | Redirect one party's output in an economy join after signing | That leg's SIGHASH_SINGLE signature fails while every other leg still verifies — the binding is per-leg (`coinjoin_spec`: `tampering_with_one_leg_leaves_the_other_signatures_valid`, `redirecting_an_output_invalidates_the_join`) | The join is invalid; the mempool rejects it; the block never carries it |
@@ -173,7 +173,7 @@ right.
 - known adversarial gap (documented, not yet closed): the JSONL trail
   is de-duplicated by commitment but not CHAINED — each record
   commits to its own window, not to the previous record, so a
-  coordinator rewriting history between two honest checkpoints is not
+  orchestrator rewriting history between two honest checkpoints is not
   yet detectable from the trail alone. Chaining (each record carries
   the previous commitment) is the tracked fix.
 

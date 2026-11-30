@@ -8,7 +8,7 @@
     </marker>
   </defs>
   <rect width="880" height="640" fill="#0d1117"/>
-  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">Network topology — one coordinator boots the mesh in-process</text>
+  <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">Network topology — one orchestrator boots the mesh in-process</text>
   <text x="40" y="74" font-size="13" fill="#8a97a8">no ipfs binary is ever spawned; every node is an in-process Kubo host on the GossipSub mesh</text>
 
   <!-- the topic cloud -->

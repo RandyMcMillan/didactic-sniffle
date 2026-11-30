@@ -17,7 +17,7 @@
 //!
 //!   * the pool control topic (chain-scoped: `gnostr-pool/control/v1/
 //!     <chain>`, `--chain` selects the network, default regtest) — every
-//!     pool node, coordinator and dashboard publishes a
+//!     pool node, orchestrator and dashboard publishes a
 //!     `{"type":"health","pool":"pool-1@abcd…","peer":"12D3…","chain":"regtest","ts":…}`
 //!     heartbeat every 5 s. agent-chat subscribes to it, so `/pools` shows
 //!     the live mesh graph — pools on this machine AND on other LAN
@@ -160,7 +160,7 @@ struct Args {
     connects: Vec<String>,
     public: bool,
     repo: String,
-    /// Bitcoin network whose control topic we join (coordinator heartbeats
+    /// Bitcoin network whose control topic we join (orchestrator heartbeats
     /// are chain-scoped: gnostr-pool/control/v1/<chain>).
     chain: String,
     /// Publish this text instead of opening the prompt, then exit.
@@ -273,7 +273,7 @@ fn whoami() -> String {
     format!("{user}@{host}")
 }
 
-/// A pool / coordinator / dashboard seen via its control-topic heartbeat.
+/// A pool / orchestrator / dashboard seen via its control-topic heartbeat.
 struct PoolSeen {
     peer: String,
     /// Bitcoin network the pool mines on (heartbeat "chain" field).

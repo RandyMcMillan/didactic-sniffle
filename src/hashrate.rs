@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 // Generated from the pool-bridge crate's Cargo metadata (build.rs) so they
 // can never drift from the compiled pool identity.
-/// Build-time default topics; the coordinator passes its derived mesh
+/// Build-time default topics; the orchestrator passes its derived mesh
 /// topics via `--control-topic` / `--hashrate-topic`.
 pub const DEFAULT_CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 /// Measurement shares travel on their own topic so the share-DAG collector
@@ -467,7 +467,7 @@ pub fn run_verifier(args: &HashrateConfig) {
     // Chain tagged on every attestation payload.
     let chain = args.chain.as_str();
     // Latest attested score per miner name; rewritten to the `<name>.scores`
-    // sidecar file so the coordinator can aggregate the pools' verified
+    // sidecar file so the orchestrator can aggregate the pools' verified
     // rates into the reward split.
     let mut latest: HashMap<String, serde_json::Value> = HashMap::new();
     let scores_path = args
@@ -681,7 +681,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                 }),
             );
         }
-        // Publish the latest scores for the coordinator's reward split.
+        // Publish the latest scores for the orchestrator's reward split.
         if !latest.is_empty() {
             latest.retain(|_, e| {
                 system_unix() - e["ts"].as_f64().unwrap_or(0.0) < 600.0

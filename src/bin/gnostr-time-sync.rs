@@ -37,7 +37,7 @@ struct Args {
     /// Write the clock state JSON here after every sync round.
     #[arg(long)]
     clock_file: PathBuf,
-    /// Control topic override (coordinator passes its derived mesh topics).
+    /// Control topic override (orchestrator passes its derived mesh topics).
     /// Falls back to the build-time topic.
     #[arg(long)]
     control_topic: Option<String>,

@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 TARGET=$(cargo metadata --no-deps --format-version 1 \
   | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-BIN="$TARGET/debug/gnostr-pool-coordinator"
+BIN="$TARGET/debug/gnostr-pool-orchestrator"
 CLI=rbitcoin/third_party/bitcoin/build/bin/bitcoin-cli
 [ -x "$CLI" ] || CLI=bitcoin-cli
 AUTH="-rpcuser=pleb -rpcpassword=pleb"
@@ -19,7 +19,7 @@ chain() { "$CLI" -regtest $AUTH -rpcport=18443 "$@"; }
 JSONL=.gnostr/pool/.ipfs/payout-audit.jsonl
 
 echo "== build =="
-cargo build --bin gnostr-pool-coordinator
+cargo build --bin gnostr-pool-orchestrator
 
 rm -f "$JSONL"
 

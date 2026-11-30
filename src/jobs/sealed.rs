@@ -108,10 +108,10 @@ fn derive_key(
 }
 
 /// DETERMINISTIC seal for the coinjoin memo anchors (docs/COINJOIN.md):
-/// every coordinator rebuilds the identical join transaction per
+/// every orchestrator rebuilds the identical join transaction per
 /// height, so the ciphertext must reproduce byte-for-byte — `seal`'s
 /// OsRng ephemeral would fork the economy into one transaction per
-/// coordinator. The ephemeral secret and IV are HKDF-derived over the
+/// orchestrator. The ephemeral secret and IV are HKDF-derived over the
 /// pool memo key, the tip, the recipient, and the PLAINTEXT HASH:
 /// identical inputs reproduce identical ciphertext (same
 /// key+nonce+plaintext — safe), and a distinct plaintext yields a
@@ -360,7 +360,7 @@ mod tests {
         let (_, pk) = keypair();
         let a = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"memo").unwrap();
         let b = seal_deterministic(&MEMO_KEY, &pk, 9, &TIP, b"memo").unwrap();
-        assert_eq!(a, b, "every coordinator must rebuild the same bytes");
+        assert_eq!(a, b, "every orchestrator must rebuild the same bytes");
     }
 
     #[test]

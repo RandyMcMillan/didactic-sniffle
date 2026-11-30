@@ -184,7 +184,7 @@ only by that party:
 - **Determinism**: the ephemeral secret and IV are HKDF-derived over
   the pool memo key, the tip, the recipient, and the plaintext hash —
   identical inputs reproduce identical ciphertext, so every
-  coordinator rebuilds the same transaction and the mesh replays ONE
+  orchestrator rebuilds the same transaction and the mesh replays ONE
   economy. A distinct plaintext yields a distinct nonce (no GCM
   nonce reuse). The pool memo key is a parameter; the demo default
   is documented non-secret (same status as `pleb`/`pleb`), which
@@ -247,7 +247,7 @@ What SINGLE costs — the honest list:
   outputs. The SET of all signatures plus the balance clause pins it
   (`theft_impossible`), but each signer must still inspect the full
   proposed transaction — amount, fee, own index — BEFORE signing. The
-  demo economy gets this by deterministic rebuild: every coordinator
+  demo economy gets this by deterministic rebuild: every orchestrator
   constructs the identical tx, and any tamper shows as a commitment
   mismatch.
 - **Appended zero-value outputs are tolerated.** Outputs beyond the

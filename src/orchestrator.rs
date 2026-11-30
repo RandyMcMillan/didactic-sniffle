@@ -1,7 +1,7 @@
-//! Demo orchestration: the coordinator's per-mode boot sequences plus the
+//! Demo orchestration: the orchestrator's per-mode boot sequences plus the
 //! composition root.
 //!
-//! Extracted from `gnostr-pool-coordinator`. `run()` is the whole demo: it
+//! Extracted from `gnostr-pool-orchestrator`. `run()` is the whole demo: it
 //! parses Args, sets globals, installs the child reaper, boots the chain,
 //! then dispatches — `connect_only` boots a single miner node that joins a
 //! running mesh through the given peer, and `cluster_mesh` + the mining
@@ -452,7 +452,7 @@ pub fn start_mining_stack(
     // The audit trail (jobs pipeline, P4): each new verified split
     // becomes signed legs + an OP_RETURN anchor, gossiped on the
     // control topic and appended to payout-audit.jsonl — both
-    // coordinators compute identical artifacts for the same window.
+    // orchestrators compute identical artifacts for the same window.
     if let Some(api) = first_pool_api {
         crate::jobs::wiring::start(crate::jobs::wiring::TrailConfig {
             home: paths::ipfs_home(),

@@ -158,7 +158,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Initialize tracing/logging. RUST_LOG controls verbosity
     // (e.g. RUST_LOG=debug); unset defaults to info, matching the
-    // coordinator's --logging default.
+    // orchestrator's --logging default.
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -170,7 +170,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 1. Start the upstream SV2 Template Provider server dynamically. The
     // template interval defaults to 20s; PLEBLOTTERY_SV2_INTERVAL overrides
-    // it (the coordinator sets 2s with --debug-quorum so the pool picks up
+    // it (the orchestrator sets 2s with --debug-quorum so the pool picks up
     // the first verified split immediately).
     let sv2_interval = std::env::var("PLEBLOTTERY_SV2_INTERVAL")
         .ok()
@@ -209,7 +209,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Phase 1 of GNOSTR_POOL_PLAN.md: collect shares gossiped on the shares
     // pubsub topic into the share DAG. PLEBLOTTERY_IPFS_API (host:port)
     // overrides the config file's ipfs_api; PLEBLOTTERY_SHARES_TOPIC overrides
-    // the topic (the coordinator passes its chain-scoped namespace).
+    // the topic (the orchestrator passes its chain-scoped namespace).
     let ipfs_api = std::env::var("PLEBLOTTERY_IPFS_API")
         .ok()
         .or_else(|| config.ipfs_api.clone());

@@ -3,7 +3,7 @@
 //! the OP_RETURN anchor, the JSONL record, and the cross-machine
 //! commitment. The orchestrator wiring (watching the reward files,
 //! gossiping the artifacts, appending the trail) is slice 3b; keeping
-//! the driver pure means both coordinators provably agree on every
+//! the driver pure means both orchestrators provably agree on every
 //! byte for the same window.
 
 use bitcoin::script::ScriptBuf;
@@ -19,7 +19,7 @@ pub struct AuditInput {
     pub chain: String,
     /// The window this split covers: the caller picks the epoch (e.g.
     /// the consensus-window start or the block height bucket); both
-    /// coordinators must pick the same way.
+    /// orchestrators must pick the same way.
     pub window: u64,
     /// Block tip hash (64 hex) the split was computed against.
     pub tip: String,
@@ -94,7 +94,7 @@ fn canonical_split_digest(accounts: &[(String, String, u64)]) -> [u8; 32] {
 
 /// One leg as gossip JSON (fixed key order — the same bytes every time).
 /// `sighash_all` is included: it is the whole-set digest both
-/// coordinators must agree on, and entity records round-trip through
+/// orchestrators must agree on, and entity records round-trip through
 /// this form (entity::open_record parses it back).
 pub fn leg_json(leg: &PayoutLeg) -> String {
     format!(

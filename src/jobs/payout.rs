@@ -2,10 +2,10 @@
 //! per-miner CoinJoin-style legs. Determinism is the contract — same
 //! accounts, same amounts, same window seed, and the same provisional
 //! input script produce byte-identical legs on every machine, so both
-//! coordinators compute the same payout set independently and the mesh
+//! orchestrators compute the same payout set independently and the mesh
 //! can cross-check them.
 //!
-//! Slice 1 is builder + tests only; the coordinator wiring (enqueue on
+//! Slice 1 is builder + tests only; the orchestrator wiring (enqueue on
 //! the jobs Pool after the verified split, gossip the legs) lands with
 //! the audit anchor.
 
@@ -24,7 +24,7 @@ pub struct PayoutLeg {
     /// Compressed pubkey hex of the leg's signing key.
     pub pubkey: String,
     /// The whole-set digest (SIGHASH_ALL) — identical on every leg of
-    /// one payout set; both coordinators must agree on it.
+    /// one payout set; both orchestrators must agree on it.
     pub sighash_all: String,
     /// The leg's own SIGHASH_SINGLE digest (binds output at input_index).
     pub sighash_single: String,
@@ -236,7 +236,7 @@ mod tests {
         digest
     }
 
-    /// Byzantine output reorder: a coordinator that pays the same
+    /// Byzantine output reorder: a orchestrator that pays the same
     /// miners in a different order produces a DIFFERENT whole-set
     /// sighash, and every carried SIGHASH_SINGLE signature fails
     /// against it — input i binds output i, so reordering breaks the
@@ -277,7 +277,7 @@ mod tests {
 
     /// Byzantine amount tamper: SIGHASH_SINGLE binds input i to output
     /// i ONLY — so tampering output i breaks exactly leg i's
-    /// signature, and the other leg still verifies. A coordinator
+    /// signature, and the other leg still verifies. A orchestrator
     /// cannot move value under any single miner's nose.
     #[test]
     fn byzantine_amount_tamper_breaks_only_that_leg() {

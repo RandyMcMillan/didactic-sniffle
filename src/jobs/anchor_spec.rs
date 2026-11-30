@@ -1,7 +1,7 @@
 //! Lean 4 verification spec for the audit trail's determinism contract
 //! (`jobs::audit`, `jobs::entity`, `jobs::wiring` —
 //! docs/DECENTRALIZED_MINING_STRATEGY.md "Auditing the split: the
-//! anchor trail"): **same state, same bytes, on every coordinator** —
+//! anchor trail"): **same state, same bytes, on every orchestrator** —
 //! and its soundness converse, **equal commitments imply equal states**
 //! (up to SHA-256 collision resistance).
 //!
@@ -20,7 +20,7 @@
 //!     punctuation of `audit::anchor_commitment`'s format string) is
 //!     injective on well-formed records: a decoder that inverts it
 //!     exists. This is the direction that makes cross-machine
-//!     commitment comparison sound — two coordinators with equal
+//!     commitment comparison sound — two orchestrators with equal
 //!     commitments computed them from the same (chain, window, scores,
 //!     split, entities, tip).
 //!

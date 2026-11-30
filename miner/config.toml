@@ -80,7 +80,7 @@ nonce_stride = 1
 
 # Pubsub topic the share announcements are published on. Defaults to the
 # build-time gnostr-pool topic (gnostr-pool/shares/v1); the gnostr-pool
-# coordinator overrides it (e.g. a chain-scoped namespace) so gossip follows
+# orchestrator overrides it (e.g. a chain-scoped namespace) so gossip follows
 # the mesh it joins.
 # shares_topic = "gnostr-pool/shares/v1"
 

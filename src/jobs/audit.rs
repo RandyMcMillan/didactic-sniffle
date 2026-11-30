@@ -7,7 +7,7 @@
 //! * the **anchor record** — the full JSON line for
 //!   `.gnostr/pool/payout-audit.jsonl`: window, chain, tip, both digests,
 //!   and the anchor script hex. Canonical (fixed key order, integers
-//!   only) so both coordinators hash and reproduce it identically.
+//!   only) so both orchestrators hash and reproduce it identically.
 
 use bitcoin::opcodes::all::OP_RETURN;
 use bitcoin::script::{Builder, PushBytes, ScriptBuf};
@@ -69,7 +69,7 @@ pub fn anchor_script(anchor: &Anchor) -> Result<ScriptBuf, String> {
 /// The canonical JSONL record for one anchor — the persistence and
 /// gossip form. Fixed key order; the only variable strings are hashes
 /// and the tip (64-hex each), so the record is reproducible byte for
-/// byte on every coordinator that saw the same window.
+/// byte on every orchestrator that saw the same window.
 pub fn anchor_record(anchor: &Anchor, chain: &str, tip: &str) -> String {
     format!(
         "{{\"chain\":\"{chain}\",\"window\":{},\"scores_digest\":\"{}\",\
@@ -85,11 +85,11 @@ pub fn anchor_record(anchor: &Anchor, chain: &str, tip: &str) -> String {
     )
 }
 
-/// The digest a coordinator commits to when cross-checking anchors
+/// The digest a orchestrator commits to when cross-checking anchors
 /// across the mesh: SHA-256 over the canonical record WITHOUT the
 /// anchor script field (both sides derive the script from the same
 /// state; committing to it would be circular). Covers the entity root:
-/// two coordinators must agree on every per-entity record hash, not
+/// two orchestrators must agree on every per-entity record hash, not
 /// just the pooled scores/split.
 pub fn anchor_commitment(anchor: &Anchor, chain: &str, tip: &str) -> [u8; 32] {
     let canonical = format!(

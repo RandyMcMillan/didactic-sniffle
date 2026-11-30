@@ -43,7 +43,7 @@ the `tproxy` role binary.
 ## Phases
 
 - **A1 — config and launch**: `--stratum-asic[=PORT]` (default off)
-  on the coordinator; launch tProxy as a sidecar with chain-scoped
+  on the orchestrator; launch tProxy as a sidecar with chain-scoped
   ports (SV1 listen + SV2 upstream to the pool server), same pattern
   as the hashrate/time-sync sidecars. Pure builder argv + test, the
   established shape. No ASIC needed to land it.

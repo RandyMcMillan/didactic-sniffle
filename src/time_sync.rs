@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 // Heartbeat topic, generated from the pool-bridge crate's Cargo metadata
 // (build.rs) so it can never drift from the compiled pool identity.
-/// Build-time default; the coordinator passes its derived mesh topic via
+/// Build-time default; the orchestrator passes its derived mesh topic via
 /// `--control-topic`.
 pub const DEFAULT_CONTROL_TOPIC: &str = env!("GNOSTR_POOL_TOPIC_CONTROL");
 /// Base accuracy bound (seconds) for a fresh sample; grows with staleness.

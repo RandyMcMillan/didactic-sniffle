@@ -54,7 +54,7 @@
     </g>
   </g>
   <text x="667" y="216" font-size="11" fill="#58a6ff" text-anchor="middle">one sealed entry × N parties — sorted by key-id;</text>
-  <text x="667" y="232" font-size="11" fill="#58a6ff" text-anchor="middle">every coordinator rebuilds identical bytes</text>
+  <text x="667" y="232" font-size="11" fill="#58a6ff" text-anchor="middle">every orchestrator rebuilds identical bytes</text>
 
   <!-- annotations -->
   <g font-size="13">

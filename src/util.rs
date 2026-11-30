@@ -1,5 +1,5 @@
 //! Small process/net helpers and CLI spec parsers shared by the
-//! coordinator-side binaries. Extracted from `gnostr-pool-coordinator`.
+//! orchestrator-side binaries. Extracted from `gnostr-pool-orchestrator`.
 
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub fn run_diagnosed(cmd: &str, args: &[&str]) -> Result<String, String> {
 /// spawn, so every run's log (and the dashboard of what a smoke actually
 /// exercised) records exactly which build of each sidecar took part. The
 /// sidecar's own stdout goes to a log file; this line goes to the
-/// coordinator's stdout unconditionally — it is diagnostics, not chatter, so
+/// orchestrator's stdout unconditionally — it is diagnostics, not chatter, so
 /// there is no quiet flag. `version_flag` is usually "-V"; bitcoin-qt wants
 /// "-version". A sidecar that cannot answer is reported as such rather than
 /// silently skipped — a missing version line means either the binary is

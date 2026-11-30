@@ -9,7 +9,7 @@
 //!
 //! Determinism is the consensus contract: `group_legs`, `record_json`,
 //! `record_digest`, and `entities_root` are pure functions of the legs,
-//! so both coordinators root identical hashes for the same window. The
+//! so both orchestrators root identical hashes for the same window. The
 //! sealed envelope is NOT part of the root (ephemeral keys are random
 //! per seal) — it rides alongside as private transport.
 //!
@@ -87,7 +87,7 @@ pub fn record_digest(record: &EntityRecord) -> [u8; 32] {
 }
 
 /// The window's entity root: SHA-256 over the sorted
-/// `entity:hex-digest` lines — canonical, so both coordinators agree.
+/// `entity:hex-digest` lines — canonical, so both orchestrators agree.
 pub fn entities_root(records: &[EntityRecord]) -> [u8; 32] {
     let mut lines: Vec<String> = records
         .iter()

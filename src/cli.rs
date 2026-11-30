@@ -1,6 +1,6 @@
 //! CLI flags and stderr logging for the demo orchestrator.
 //!
-//! Extracted from `gnostr-pool-coordinator`: this binary's flags are the
+//! Extracted from `gnostr-pool-orchestrator`: this binary's flags are the
 //! canonical demo interface, and the `log` facade is backed by a tiny
 //! stderr logger (no env_logger dependency). Every line is stamped with the
 //! short build hash from build.rs so a debug capture is self-describing.
@@ -279,7 +279,7 @@ impl log::Log for StderrLogger {
     fn log(&self, rec: &log::Record) {
         // Stamp every line with the short build hash so a debug capture is
         // self-describing: any log line identifies the commit that built it.
-        // Once the coordinator knows its network, the mesh scope rides
+        // Once the orchestrator knows its network, the mesh scope rides
         // along (designer ask): regtest / testnet5 / signet /
         // signet-<fp8> — a captured line names its network too.
         // Wrap at the terminal width, capped at the repo's 80-column
@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn signetchallenge_defaults_to_core_and_validates() {
         use clap::Parser;
-        let args = Args::try_parse_from(["gnostr-pool-coordinator"]).unwrap();
+        let args = Args::try_parse_from(["gnostr-pool-orchestrator"]).unwrap();
         assert_eq!(
             args.signetchallenge,
             crate::chain::SIGNET_CHALLENGE_DEFAULT

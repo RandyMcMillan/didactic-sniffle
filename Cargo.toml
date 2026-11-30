@@ -4,7 +4,7 @@ version = "0.5.21"
 edition = "2021"
 description = "Safe Rust bindings to the Kubo C FFI layer"
 license = "MIT OR Apache-2.0"
-default-run = "gnostr-pool-coordinator"
+default-run = "gnostr-pool-orchestrator"
 
 [dependencies]
 # Orchestrator binary (src/main.rs): CLI parsing, JSON for RPC/payloads,
@@ -57,7 +57,7 @@ gnostr-pool = { path = "./gnostr-pool", package = "gnostr-pool" }
 # build.rs invokes `go build` to produce libkubo_ffi.a
 
 # ---------------------------------------------------------------------------
-# Workspace: the coordinator stack builds as one unit — ffi crate, pool
+# Workspace: the orchestrator stack builds as one unit — ffi crate, pool
 # bridge, pleblottery pool server, sv2 cpu miner. rbitcoin stays its own
 # workspace (own AGENTS.md, own release cadence); ipfs/ is Go, built by
 # build.rs. Patch tables live here because cargo only honors [patch] at the

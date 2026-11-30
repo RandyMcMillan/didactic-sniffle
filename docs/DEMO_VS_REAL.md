@@ -25,8 +25,8 @@ else moves to the parties and their own wallet software.
 
 | | Demo | Real world |
 |---|---|---|
-| Parties | alice..erin + `miner-N@…` — deterministic test-vector wallets the coordinator drives over RPC | External parties with their own wallets; the pool never holds a party key |
-| Who builds the join | `build_join` in the coordinator | Anyone — assembly is permissionless (`owners_suffice`); the pool offers `/v1/submit` as one door |
+| Parties | alice..erin + `miner-N@…` — deterministic test-vector wallets the orchestrator drives over RPC | External parties with their own wallets; the pool never holds a party key |
+| Who builds the join | `build_join` in the orchestrator | Anyone — assembly is permissionless (`owners_suffice`); the pool offers `/v1/submit` as one door |
 | Who signs | `signrawtransactionwithwallet` on the pool's own sidecar wallets | The party's own wallet, signing only its own input SIGHASH_SINGLE after inspecting the full proposal (the cost-#1 discipline) |
 | Who mines | The pool, every block (private chain) | Whoever finds the block — the pool is one miner among many |
 
@@ -44,7 +44,7 @@ else moves to the parties and their own wallet software.
 
 | | Demo | Real world |
 |---|---|---|
-| "Inspection" | Deterministic rebuild: every coordinator constructs the identical tx; tamper = commitment mismatch | The party's wallet inspects before signing: round amount, own index, input set, resulting fee. Wallets sign ALL by default — SINGLE signing with pre-sign review is the integration work (PSBT with the sighash type set) |
+| "Inspection" | Deterministic rebuild: every orchestrator constructs the identical tx; tamper = commitment mismatch | The party's wallet inspects before signing: round amount, own index, input set, resulting fee. Wallets sign ALL by default — SINGLE signing with pre-sign review is the integration work (PSBT with the sighash type set) |
 | Conflict handling | Deterministic rebuild next block; refusal classification stops futile re-sends | Real mempool: BIP125 replacement rules, fee bumping, competing transactions |
 | The memos | Placeholder content `{v, party, height, amount_sats, note}` sealed to pool-resolved pubkeys; the demo pool memo key is public | Content per the designer's spec (payout proofs, join receipts); sealed to the parties' own submitted pubkeys; the pool memo key is a real per-deployment secret |
 | Privacy | Pool sees everything (it IS every party); labels everywhere — the point is a public, verifiable economy | Pool sees only the legs submitted to it — still coordinator-grade linkage (it assembles), never the parties' whole wallets. Observer-grade mix is the same equal-output shape. Coordinator-blindness stays a WabiSabi/CoinShuffle layer on top |

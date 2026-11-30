@@ -2,7 +2,7 @@
 //! (`chain::aggregate_rates`, docs/DECENTRALIZED_MINING_STRATEGY.md —
 //! "Topology and fault budget": with 3 pools, f = 1).
 //!
-//! The coordinator aggregates the pools' attested hash rates per miner
+//! The orchestrator aggregates the pools' attested hash rates per miner
 //! by taking the MEDIAN across pools. The fault budget claimed in prose
 //! becomes theorems here, stated over the order-theoretic median
 //! (`IsMedian`: at least half the attestations are ≤ m and at least half
@@ -22,7 +22,7 @@
 //! Model vs production: rates are f64 in production; the theorems are
 //! pure order theory (their proofs use only ≤ reasoning), stated over
 //! Nat and carrying to any linear order — f64 rates under the
-//! coordinator's total_cmp sort are such an order. The property tests
+//! orchestrator's total_cmp sort are such an order. The property tests
 //! below demonstrate the theorems on the production index rule and show
 //! the bound is tight: with only a bare MINORITY of honest attestations
 //! the Byzantine side does move the median.

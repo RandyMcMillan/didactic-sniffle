@@ -10,7 +10,7 @@ use pleblottery::web::server::start_web_server;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // RUST_LOG controls verbosity (e.g. RUST_LOG=debug); unset defaults
-    // to info, matching the coordinator's --logging default.
+    // to info, matching the orchestrator's --logging default.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

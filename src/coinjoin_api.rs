@@ -1,5 +1,5 @@
 //! The pool's public/private CoinJoin API: a tiny std-only HTTP server
-//! next to the coordinator, plus the shared feed cache it reads.
+//! next to the orchestrator, plus the shared feed cache it reads.
 //!
 //! Streaming is NOT re-invented here: the chain-scoped pubsub topics
 //! (`gnostr-pool/mempool/v1/<chain>` and friends) already give every

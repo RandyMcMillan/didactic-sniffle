@@ -6,7 +6,7 @@
 //!
 //! Determinism rule: identical inputs produce identical bytes on every
 //! run and every machine — the whole point of the payout/audit pipeline
-//! is that both coordinators compute the same anchors independently.
+//! is that both orchestrators compute the same anchors independently.
 
 use bitcoin::amount::Amount;
 use bitcoin::hashes::sha256;
@@ -56,7 +56,7 @@ impl JobKey {
     }
 
     /// Verify a DER signature against this public key (used by tests
-    /// and by the cross-check path on the peer coordinator).
+    /// and by the cross-check path on the peer orchestrator).
     pub fn verify_der(&self, digest: &[u8; 32], der: &[u8]) -> bool {
         let secp = Secp256k1::new();
         let Ok(sig) = secp256k1::ecdsa::Signature::from_der(der) else {
@@ -101,7 +101,7 @@ impl SighashFlag {
 ///
 /// `script_pubkey` is the locking script of the input being spent — the
 /// sighash commits to it; for the pool's legs this is the pool's
-/// provisional input script and identical on both coordinators.
+/// provisional input script and identical on both orchestrators.
 pub fn payout_sighash(
     input_index: usize,
     num_inputs: usize,

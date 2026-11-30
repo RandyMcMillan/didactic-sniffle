@@ -40,7 +40,7 @@ struct Args {
     /// consensus clock, which windows and arrivals are measured against.
     #[arg(long)]
     clock_file: PathBuf,
-    /// Control topic override (coordinator passes its derived mesh topics).
+    /// Control topic override (orchestrator passes its derived mesh topics).
     /// Falls back to the build-time topic.
     #[arg(long)]
     control_topic: Option<String>,
@@ -49,7 +49,7 @@ struct Args {
     hashrate_topic: Option<String>,
 
     /// Bitcoin network this mesh mines on; tagged on attestations. Empty
-    /// when run standalone (coordinator passes its --chain).
+    /// when run standalone (orchestrator passes its --chain).
     #[arg(long, default_value = "")]
     chain: String,
 

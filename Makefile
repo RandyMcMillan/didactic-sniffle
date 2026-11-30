@@ -13,7 +13,7 @@
 # testnet5:    build the BIP95 draft build (testnet5/ submodule: bitcoind,
 #              bitcoin-cli, bitcoin-gui) — REQUIRED binaries for
 #              `--chain testnet5 --gui` (stock Core v32 dies on the unknown
-#              chain), plus the coordinator and rbitcoin-node.
+#              chain), plus the orchestrator and rbitcoin-node.
 # spec:        regenerate the Lean 4 verification modules under spec/lean/
 #              and machine-check them (scripts/verify-spec.sh; needs
 #              elan/Lean — the proof check skips cleanly without it).
@@ -141,8 +141,8 @@ testnet5: testnet5-checkout rbitcoin
 		-DENABLE_ZMQ=OFF -DWITH_BDB=OFF \
 		-DCMAKE_PREFIX_PATH=$(QT_PREFIX)
 	cmake --build $(T5_BUILD) --parallel --target bitcoind bitcoin-cli bitcoin-gui
-	cargo build --bin gnostr-pool-coordinator
-	@echo "testnet5 binaries: $(T5_BUILD)/bin (run: cargo run --bin gnostr-pool-coordinator -- --chain testnet5 --gui --dashboard --debug-quorum)"
+	cargo build --bin gnostr-pool-orchestrator
+	@echo "testnet5 binaries: $(T5_BUILD)/bin (run: cargo run --bin gnostr-pool-orchestrator -- --chain testnet5 --gui --dashboard --debug-quorum)"
 
 clean-testnet5:
 	rm -rf $(T5_BUILD)

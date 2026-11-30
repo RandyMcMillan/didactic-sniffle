@@ -1,4 +1,4 @@
-//! Phase 0 verification: two kubo-ffi nodes (coordinator + miner) with
+//! Phase 0 verification: two kubo-ffi nodes (orchestrator + miner) with
 //! PubSub enabled, connected over loopback. Proves:
 //!  - share announcements gossip via CIDs on `gnostr-pool/shares/v1`
 //!  - DAG-CBOR blocks are put on one node and fetched by CID from the other
@@ -49,18 +49,18 @@ async fn connect(a: &PoolNode, b: &PoolNode) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn phase0_pubsub_and_dag_roundtrip() {
-    let coordinator = PoolNode::start_with_config(
-        &temp_repo("coordinator"),
+    let orchestrator = PoolNode::start_with_config(
+        &temp_repo("orchestrator"),
         &test_repo_config(),
     )
     .await
-    .expect("coordinator node");
+    .expect("orchestrator node");
     let miner =
         PoolNode::start_with_config(&temp_repo("miner"), &test_repo_config())
             .await
             .expect("miner node");
 
-    connect(&miner, &coordinator).await;
+    connect(&miner, &orchestrator).await;
 
     // Miner listens for share announcements.
     let mut rx = miner
@@ -80,7 +80,7 @@ async fn phase0_pubsub_and_dag_roundtrip() {
     // asynchronous in GossipSub).
     let received = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            coordinator
+            orchestrator
                 .publish(TOPIC_SHARES, &announcement)
                 .await
                 .expect("publish");
@@ -96,13 +96,13 @@ async fn phase0_pubsub_and_dag_roundtrip() {
 
     assert_eq!(received, announcement);
 
-    // DAG-CBOR put on coordinator, fetch by CID from miner (Bitswap).
+    // DAG-CBOR put on orchestrator, fetch by CID from miner (Bitswap).
     // Valid CBOR: {"hello": "world"} — the pinner must be able to walk it.
     let share_cbor = vec![
         0xa1, 0x65, b'h', b'e', b'l', b'l', b'o', 0x65, b'w', b'o', b'r', b'l',
         b'd',
     ];
-    let cid = coordinator
+    let cid = orchestrator
         .dag_put("dag-cbor", &share_cbor, true)
         .await
         .expect("dag put");

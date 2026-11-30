@@ -6,7 +6,7 @@
 //!
 //! Used by the `gnostr-pool-dashboard` binary (src/bin/gnostr-pool-dashboard.rs),
 //! which the orchestrator spawns as a child process when `--dashboard` is
-//! passed; the binary handles `-V`, repo/port env vars, and the coordinator
+//! passed; the binary handles `-V`, repo/port env vars, and the orchestrator
 //! dial, then parks on the returned [`Dashboard`] — dropping it stops the
 //! heartbeat and the node.
 //!
@@ -218,7 +218,7 @@ fn heal_agent_suffix(repo: &Path, chain: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// Dashboard cluster launcher (extracted from gnostr-pool-coordinator)
+// Dashboard cluster launcher (extracted from gnostr-pool-orchestrator)
 // ---------------------------------------------------------------------------
 
 use crate::child_reaper::track;
@@ -297,7 +297,7 @@ pub fn start(
         // Kill only a dashboard whose owner is dead — the same rule as
         // ipfs_node::reap_orphans: a live owner is never touched.
         // Otherwise we would murder a healthy dashboard owned by another
-        // live coordinator on this box; a live-owned agent mismatch
+        // live orchestrator on this box; a live-owned agent mismatch
         // (different --chain/--protocol run) attaches with a warning
         // instead.
         let mut owned_alive = false;

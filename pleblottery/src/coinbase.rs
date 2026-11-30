@@ -2,13 +2,13 @@
 //!
 //! When `PLEBLOTTERY_COINBASE_OUTPUTS` points at a JSON file of weighted
 //! miner addresses — `{"outputs": [{"miner", "address", "weight"}, ...]}`
-//! with INTEGER weights (the coordinator writes milli-H/s from the pools'
+//! with INTEGER weights (the orchestrator writes milli-H/s from the pools'
 //! verified `hashrate-score` attestations) — every coinbase pays each
 //! miner its exact integer ratio of `coinbase_tx_value_remaining`. The
 //! file is re-read on EVERY call, so a running pool follows new
 //! attestations without a restart. Fractional, negative, or non-finite
 //! weights are not the wire format: such entries are skipped like any
-//! other bad entry (the coordinator and the pool server ship together).
+//! other bad entry (the orchestrator and the pool server ship together).
 //!
 //! Quorum rule: while split mode is configured but no verified weights
 //! exist yet (no file, bad file, nobody attested), the pool must NOT mine:

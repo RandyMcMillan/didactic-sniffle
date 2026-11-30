@@ -1,8 +1,8 @@
-//! Worker-pool task coordinator for pool jobs: payout-leg signing and
+//! Worker-pool task orchestrator for pool jobs: payout-leg signing and
 //! audit anchoring (plan P1: the pool itself; real cryptography lands
 //! in `jobs::crypto` at P2, payout/audit builders at P4).
 //!
-//! Ported from the toy coordinator sketch (toy_coordinator_v2.rs) with
+//! Ported from the toy orchestrator sketch (toy_coordinator_v2.rs) with
 //! the simulation layer removed: the queue, worker lifecycle, stats,
 //! and shutdown are real; task *execution* is stubbed until the crypto
 //! phases land. The design notes on the toy's bugs apply here: results

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 TARGET=$(cargo metadata --no-deps --format-version 1 \
   | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
-BIN="$TARGET/debug/gnostr-pool-coordinator"
+BIN="$TARGET/debug/gnostr-pool-orchestrator"
 CLI=rbitcoin/third_party/bitcoin/build/bin/bitcoin-cli
 [ -x "$CLI" ] || CLI=bitcoin-cli
 AUTH="-rpcuser=pleb -rpcpassword=pleb"
@@ -15,7 +15,7 @@ chain() { "$CLI" -regtest $AUTH -rpcport=18443 "$@"; }
 wallet() { "$CLI" -regtest $AUTH -rpcport=18643 -rpcwallet=miner-hd "$@"; }
 
 echo "== build =="
-cargo build --bin gnostr-pool-coordinator
+cargo build --bin gnostr-pool-orchestrator
 
 echo "== boot: --clean --miners 1 --tx-spam 2 =="
 "$BIN" --clean --miners 1 --tx-spam 2 >smoke-run.log 2>&1 &

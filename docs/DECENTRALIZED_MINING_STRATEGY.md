@@ -89,7 +89,7 @@ binds output *i* by a real SIGHASH_SINGLE signature), and the window's
 scores and split are committed into an OP_RETURN anchor —
 `OP_RETURN <window:8> <scores:32> <split:32>`, 76 bytes, inside Core's
 80-byte standardness envelope. Same state, same bytes, on every
-coordinator: the SHA-256 commitment over the canonical record lets one
+orchestrator: the SHA-256 commitment over the canonical record lets one
 machine prove to another that it computed the same split from the same
 attestations. Records append to `payout-audit.jsonl` (de-duplicated by
 commitment) and gossip on the control topic.
@@ -98,7 +98,7 @@ The on-chain form is deliberate and cheap for a miner: a zero-fee
 anchor transaction can only be included by the pool that FINDS the
 block — zero-fee transactions do not relay, so block inclusion is
 exactly the miner's privilege. The pool exercises that privilege
-end to end: every node the coordinator launches admits fee 0
+end to end: every node the orchestrator launches admits fee 0
 (rbitcoin-node with `--min-relay-tx-fee 0`, the Core-shaped wallet
 and Qt nodes with `-minrelaytxfee=0`), and with `GNOSTR_ANCHOR_SUBMIT=1`
 the watcher submits one anchor per found block to the pool node's own
@@ -113,7 +113,7 @@ OP_RETURN `data` output (Core's `{"data":[...]}` array form): the
 pool transports ciphertext; only the entity reads its proof. The
 aggregation itself references hashes, never payloads: the window
 commitment covers the root of the sorted per-entity record digests,
-so two coordinators prove they sealed the same records without
+so two orchestrators prove they sealed the same records without
 revealing them. The on-chain script stays 76 bytes regardless — the
 entity root lives in the JSONL record and the cross-machine
 commitment, not in the OP_RETURN.
@@ -132,14 +132,14 @@ fault model; adding pools raises `f` as `(pools − 1) / 2`.
   negotiation, verification, and scoring protocol.
 - `docs/BFT_TIME.md` — the BFT clock consensus the windows are anchored to.
 - **Live**: `gnostr-hashrate` (`--role miner|verifier`) runs the protocol
-  against the real mesh. The coordinator starts the miner role on every miner node
+  against the real mesh. The orchestrator starts the miner role on every miner node
   and a verifier on every pool node; measurement shares travel on
   `gnostr-pool/hashrate/v1`, and pools gossip `hashrate-score` attestations
   on the control topic, which the dashboard renders as pool-verified H/s.
   The live verifier is stricter than the PoC: shares must meet the protocol
   target bits (not the claimed bits) and must arrive within the window plus
   grace on the verifier's own consensus clock (no backdated timestamps).
-- **Live payout**: the coordinator aggregates the pools' attested scores
+- **Live payout**: the orchestrator aggregates the pools' attested scores
   (median per miner across pools) and writes
   `.gnostr/pool/.ipfs/coinbase-outputs.json` as INTEGER milli-H/s
   weights; the pool server re-reads that file on every template and pays

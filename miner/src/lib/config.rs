@@ -56,7 +56,7 @@ pub struct Sv2CpuMinerConfig {
     #[serde(default)]
     pub ipfs_api: Option<String>,
     /// Pubsub topic share announcements are published on. Defaults to the
-    /// build-time gnostr-pool topic; the coordinator overrides it (e.g. a
+    /// build-time gnostr-pool topic; the orchestrator overrides it (e.g. a
     /// chain-scoped namespace) so gossip follows the mesh it joins.
     #[serde(default = "default_shares_topic")]
     pub shares_topic: String,

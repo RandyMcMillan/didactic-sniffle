@@ -2,10 +2,10 @@
 //! Core wallet sidecar, the --gui Qt node, the --tx-spam filler, the
 //! reward-account wallets, and the consensus-driven coinbase split.
 //!
-//! Extracted from `gnostr-pool-coordinator`. Network/RPC settings are
+//! Extracted from `gnostr-pool-orchestrator`. Network/RPC settings are
 //! hardcoded (no conf file) so every checkout on every machine runs the
 //! nodes identically; the chain, ports and auth never drift. The datadir
-//! and the IPFS runtime home are caller parameters — the coordinator passes
+//! and the IPFS runtime home are caller parameters — the orchestrator passes
 //! its `datadir()` and `ipfs_home()`.
 
 use crate::child_reaper::track;
@@ -196,7 +196,7 @@ fn rbitcoin_node_argv(
     let mut argv: Vec<String> = network_argv(net, signet_block_time, challenge);
     // The node's own sync detail (headers chunks, ibd accepted counts,
     // per-peer lines) lands in rbitcoin-node.log; follow the
-    // coordinator's verbosity so --logging debug/trace shows it there.
+    // orchestrator's verbosity so --logging debug/trace shows it there.
     if let Some(level) = log_level {
         argv.push("--log-level".into());
         argv.push(level.into());
@@ -317,7 +317,7 @@ fn core_node_argv(
         format!("-port={p2p_port}"),
         format!("-rpcport={rpc_port}"),
     ];
-    // Follow the coordinator's verbosity (parameter, not a global):
+    // Follow the orchestrator's verbosity (parameter, not a global):
     // -debug=net shows the actual getheaders/headers/block p2p traffic
     // — the sync-verification view — and -loglevel raises the default
     // categories. Noisy by design while functionality is verified.
@@ -498,7 +498,7 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The coordinator keeps the pool server log at the checkout root.
+/// The orchestrator keeps the pool server log at the checkout root.
 fn log_path() -> PathBuf {
     root().join("pool_server.log")
 }
@@ -809,14 +809,14 @@ pub fn clean_chain_state(
     println!("--clean: resetting chain, mesh state and logs...");
     // Stop sibling runs first — they own the miners, pool server and
     // daemons we are about to kill, and a live owner would keep racing the
-    // reset. Exclude ourselves, and match ONLY the coordinator binary:
+    // reset. Exclude ourselves, and match ONLY the orchestrator binary:
     // the old bare 'gnostr-pool' pattern also matched anything merely
     // CONTAINING the string — a concurrent `cargo test` (the test
     // binaries live under .../gnostr-pool-ffi/...) was SIGTERM'd
     // mid-run by a sibling's --clean, observed live.
     let self_pid = std::process::id().to_string();
     if let Some(pids) =
-        util::run("pgrep", &["-f", "gnostr-pool-coordinator"])
+        util::run("pgrep", &["-f", "gnostr-pool-orchestrator"])
     {
         for pid in pids.lines() {
             let pid = pid.trim();
@@ -1115,7 +1115,7 @@ pub fn ensure_chain_node(
         let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
             .expect("create rbitcoin-node.log");
         let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok();
-        // Follow the coordinator's verbosity (a parameter, not a
+        // Follow the orchestrator's verbosity (a parameter, not a
         // global read, inside the argv builder).
         let node_log = match log::max_level() {
             log::LevelFilter::Trace => Some("trace"),
@@ -1169,7 +1169,7 @@ pub fn ensure_chain_node(
         eprintln!(
             "error: the chain node on rpc {RPC_PORT} is '{chain}', but \
              --chain {} was requested. Refusing to run against the \
-             wrong network.\n\x20       Stop the other coordinator (or \
+             wrong network.\n\x20       Stop the other orchestrator (or \
              its rbitcoin-node), or give this run its own store with \
              --datadir ./data/{}.",
             net.as_str(),
@@ -1237,7 +1237,7 @@ pub fn ensure_chain_node(
 /// The in-tree testnet5 repo ships a reference conf (community bootstrap
 /// peer tn5.21m.dev, network section). On testnet5 the GUI and the wallet
 /// sidecar load it; explicit argv passed after `-conf` still wins on every
-/// duplicate key (rpcuser, rpcport, datadir, port), so the coordinator's
+/// duplicate key (rpcuser, rpcport, datadir, port), so the orchestrator's
 /// ports and credentials are unaffected.
 fn testnet5_example_conf() -> Option<String> {
     let conf = root().join("testnet5/bitcoin.example-testnet5.conf");
@@ -2027,7 +2027,7 @@ pub fn start_signet_minter(secs: u16, net: ChainNet) {
 /// most blocks, casual users drop in and out, so the per-block joins
 /// vary in membership like real ones. They are normal wallets too:
 /// they pay each other and consolidate utxos (see the economy tick in
-/// start_coinjoin_spam). Same keys on every coordinator, in the
+/// start_coinjoin_spam). Same keys on every orchestrator, in the
 /// sidecar AND the Qt GUI; nothing is lost on a wipe.
 pub const DEMO_PARTY_WALLETS: [(&str, &str, u8); 5] = [
     ("alice", "9", 80),
@@ -2038,7 +2038,7 @@ pub const DEMO_PARTY_WALLETS: [(&str, &str, u8); 5] = [
 ];
 
 /// Per-user behavior draws: deterministic from (height, name, purpose),
-/// so every coordinator simulates the SAME economy for a chain and a
+/// so every orchestrator simulates the SAME economy for a chain and a
 /// given height always replays identically. Returns 0..=255.
 ///
 /// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): every `draw`-derived
@@ -2356,7 +2356,7 @@ pub fn start_coinjoin_spam(chain: &str) {
 }
 
 /// One block of the demo economy. All activity is deterministic in
-/// the height (see the draw helpers), so every coordinator replays
+/// the height (see the draw helpers), so every orchestrator replays
 /// the same economy and the GUI tells a coherent story: varying
 /// CoinJoin membership and sizes, normal users paying each other,
 /// and occasional utxo consolidations. Joins pay their excess
@@ -2476,7 +2476,7 @@ fn economy_tick(height: u64, tip: &str) {
 /// DEMO SCAFFOLDING (docs/DEMO_VS_REAL.md): this whole driver — the
 /// scenario draw, the RPC wallets, the faucet top-up — is the test
 /// harness. The DESIGN is the transaction shape it produces (see
-/// build_join): SIGHASH_SINGLE legs, index alignment, no coordinator
+/// build_join): SIGHASH_SINGLE legs, index alignment, no orchestrator
 /// output, excess-is-fee, the leg cap, the anchor outside every
 /// signature. In the real flow the pool publishes the round and
 /// accepts legs; it does not drive the parties.
@@ -2814,7 +2814,7 @@ fn short_name(wallet: &str) -> String {
 
 /// Miner-to-miner memos ride the miner-scenario join's OP_RETURN after
 /// the 32-byte tip report: "<from>-><to>: <phrase>", deterministic in
-/// the height so every coordinator writes the same memo. Realistic
+/// the height so every orchestrator writes the same memo. Realistic
 /// chatter — the public column of the matrix can read them with
 /// getrawtransaction; the private meaning is pool-internal.
 const MINER_MEMOS: [&str; 6] = [
@@ -3184,7 +3184,7 @@ pub fn start_gui(
             }
         }
     }
-    // Wait for the GUI's RPC (the coordinator creates the miner-N reward
+    // Wait for the GUI's RPC (the orchestrator creates the miner-N reward
     // wallets on it via ensure_reward_accounts), and peer it onto the main
     // node's chain so it sees the pool's blocks.
     for _ in 0..90 {
@@ -4208,7 +4208,7 @@ mod tests {
     }
 
     /// RPC method contract with the rbitcoin source: every method the
-    /// coordinator sends to the chain node must appear in rbitcoin's
+    /// orchestrator sends to the chain node must appear in rbitcoin's
     /// dispatch (methods/mod.rs). A rename upstream is a SILENT
     /// feature death here — rpc() maps method-not-found to None and
     /// callers just see "node not answering" — so the strings are
@@ -4241,7 +4241,7 @@ mod tests {
             assert!(
                 src.contains(&format!("\"{m}\"")),
                 "rbitcoin's dispatch no longer names {m} — the \
-                 coordinator calls it"
+                 orchestrator calls it"
             );
         }
     }

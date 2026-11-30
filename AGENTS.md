@@ -54,7 +54,7 @@ and a Core `bitcoind` wallet sidecar.
   real Bitcoin crypto, signed payout legs, OP_RETURN anchors, the audit
   trail watcher, and the Slipstream-class submission core),
   `child_reaper`, `paths`, `util`.
-- `src/bin/` — thin CLIs over the library: `gnostr-pool-coordinator` (the
+- `src/bin/` — thin CLIs over the library: `gnostr-pool-orchestrator` (the
   demo orchestrator; clap name `gnostr-pool`), `gnostr-pool-dashboard`,
   `gnostr-hashrate`, `gnostr-time-sync`. A binary is a one-line call into
   the library so everything is testable and reusable.
@@ -93,7 +93,7 @@ agent suffix `gnostr/pool/v1`) are generated at build time from
 `gnostr-pool/Cargo.toml` (`[package] name` + `[package.metadata.pool]
 protocol`) by both `build.rs` files. Never hand-edit these strings in
 code; change the Cargo metadata. The runtime default topics come from the
-`GNOSTR_POOL_*` env vars; `--protocol <STRING>` on the coordinator derives
+`GNOSTR_POOL_*` env vars; `--protocol <STRING>` on the orchestrator derives
 a private, segregated namespace from the SHA-256 of the string (the string
 itself never appears on the wire).
 
@@ -105,7 +105,7 @@ A regtest mesh and a testnet5 mesh on one LAN join disjoint gossipsub
 topic sets and cannot exchange data; data feeds and attestations also tag
 their payloads (`"chain":"regtest"`) so consumers drop foreign-chain
 messages defensively. An empty chain keeps the unscoped legacy form. The
-coordinator passes `--chain`; child processes (dashboard, hashrate sidecar,
+orchestrator passes `--chain`; child processes (dashboard, hashrate sidecar,
 cpu miner, pool server) receive the scoped topics/suffix from it.
 
 Gotcha: the vendored kubo fork overrides `AgentVersion` with its own
@@ -130,7 +130,7 @@ the Makefile hands cmake its prefix).
 - `make gui` / `make install-gui` — bitcoin-qt, copied into `./bin`.
 - `make rbitcoin` — the rbitcoin-node + rbitcoin-cli binaries.
 - `make testnet5` — the BIP95 draft build (bitcoind, bitcoin-cli,
-  bitcoin-gui) plus the coordinator; REQUIRED for `--chain testnet5 --gui`.
+  bitcoin-gui) plus the orchestrator; REQUIRED for `--chain testnet5 --gui`.
 - `make spec` / `make spec-verbose` — regenerate and machine-check the
   Lean 4 spec modules under `spec/lean/` (verbose adds per-tactic
   timings); needs elan/Lean, and the proof check skips cleanly without
@@ -141,10 +141,10 @@ Binaries land in `rbitcoin/third_party/bitcoin/build{,-gui}/bin/`,
 
 ## Running the demo
 
-- `cargo run --bin gnostr-pool-coordinator -- --pools 5` — headless mesh.
-- `cargo run --bin gnostr-pool-coordinator -- --pools 5 --dashboard --debug-quorum` — plus the dashboard on http://127.0.0.1:8199.
-- `cargo run --bin gnostr-pool-coordinator -- --connect <multiaddr-or-peer-id>` — single miner joining a running mesh.
-- `cargo run --bin gnostr-pool-coordinator -- --pools 2 --chain testnet5 --gui` — testnet5 (needs `make testnet5`).
+- `cargo run --bin gnostr-pool-orchestrator -- --pools 5` — headless mesh.
+- `cargo run --bin gnostr-pool-orchestrator -- --pools 5 --dashboard --debug-quorum` — plus the dashboard on http://127.0.0.1:8199.
+- `cargo run --bin gnostr-pool-orchestrator -- --connect <multiaddr-or-peer-id>` — single miner joining a running mesh.
+- `cargo run --bin gnostr-pool-orchestrator -- --pools 2 --chain testnet5 --gui` — testnet5 (needs `make testnet5`).
 
 Fixed localhost ports (hardcoded in `src/chain.rs` so checkouts never
 drift): chain RPC 18443, Qt GUI 18543, wallet sidecar 18643, SV2 template
@@ -153,7 +153,7 @@ provider 127.0.0.1:8442, dashboard 8199. RPC user/password are `pleb`/
 shared between networks); mesh runtime state lives in `./.gnostr/`
 (gitignored; per-node kubo repos, nonce/share/clock sidecar files,
 `ipfs-nodes.log`); `pool_server.log` and the node logs land at the
-checkout root. Only one cluster runs at a time — a stale coordinator makes
+checkout root. Only one cluster runs at a time — a stale orchestrator makes
 every RPC probe lie, and the scripts refuse to start in that state.
 
 ## Testing
@@ -211,7 +211,7 @@ the git notes on 24021a7f1.
   (`--logging debug ... 2>&1 | head -2` must show the build-hash line).
 
 Real-cluster changes additionally get a timed smoke run
-(`timeout -s INT <N> cargo run --bin gnostr-pool-coordinator -- ...`) with
+(`timeout -s INT <N> cargo run --bin gnostr-pool-orchestrator -- ...`) with
 SIGINT child reaping verified (no stray processes afterwards —
 `scripts/status.sh`).
 
@@ -236,7 +236,7 @@ SIGINT child reaping verified (no stray processes afterwards —
   quorum pipeline always wins the CPU.
 - Never truncate or ellipsis identifiers (CIDs, hashes, peer IDs, commit
   SHAs) for display — show the full value and let the UI wrap. The
-  coordinator's mining-status line prints the tip hash IN FULL so the
+  orchestrator's mining-status line prints the tip hash IN FULL so the
   height is provably live; keep that property.
 - Comments, doc comments, commit messages, and this file are English.
 - Demo scaffolding is tagged in doc comments: `DEMO SCAFFOLDING` marks
@@ -367,7 +367,7 @@ no server: GossipSub pubsub over in-process Kubo FFI nodes.
 - Scripting: `--say "text" --linger 15` publishes once and exits;
   `--cmd pools|peers|whoami --json` prints one machine-readable result.
   stdout is parse-safe in `--json` mode (diagnostics go to stderr).
-- `/pools` lists every pool/coordinator/dashboard seen via control-topic
+- `/pools` lists every pool/orchestrator/dashboard seen via control-topic
   heartbeats, each with the chain it mines on — the same mesh graph the
   dashboard draws, reachable from a script.
 - IMPORTANT when driving it from automation: the process exits when stdin
@@ -391,4 +391,4 @@ no server: GossipSub pubsub over in-process Kubo FFI nodes.
   `chain::start_gui`, `pool_server` docs).
 - The cluster uses fixed localhost ports, so only one bench/cluster runs
   at a time; `scripts/nonce-bench.sh` refuses to start if a stale
-  coordinator is alive.
+  orchestrator is alive.

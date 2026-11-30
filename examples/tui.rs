@@ -10,7 +10,7 @@
 //! outputs, and every OP_RETURN decoded (the audit anchor's window +
 //! digests, the miner memos, the per-block tip report).
 //!
-//! Run it next to a coordinator:
+//! Run it next to a orchestrator:
 //!
 //! cargo run --example tui -- signet
 //!

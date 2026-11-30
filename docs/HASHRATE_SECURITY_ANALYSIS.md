@@ -20,7 +20,7 @@ re-verify each share (PoW recompute, protocol target, arrival bound
 on the pool's BFT clock, per-window nonce dedupe —
 `hashrate.rs::verify_share`) → each pool attests
 `hashrate-score` per closed window AND writes a LOCAL
-`<pool>.scores` file → the coordinator's `start_reward_split`
+`<pool>.scores` file → the orchestrator's `start_reward_split`
 (chain.rs:3056) reads ONLY its own pools' local files, medians per
 miner (`aggregate_rates`), and writes integer milli-H/s weights →
 the pool server pays the split.
@@ -81,17 +81,17 @@ many peer IDs: the sample set is sybil-floodable and the f-model
   so its arrival bounds diverge from the miners' schedules — honest
   shares get rejected (griefing), or a colluding miner's late shares
   get accepted by the shifted pool. That pool's attestation then
-  diverges from the coordinator's other pools and the per-miner
-  MEDIAN rejects it — **provided the coordinator runs ≥3 pools**
+  diverges from the orchestrator's other pools and the per-miner
+  MEDIAN rejects it — **provided the orchestrator runs ≥3 pools**
   (median of 2 is a mean: one shifted pool moves the money — F4).
-- Single-coordinator topology (today's demo, pools in-process on one
+- Single-orchestrator topology (today's demo, pools in-process on one
   machine) blunts this: all pools share the same heartbeat view and
   shift together. The attack has teeth exactly in the multi-operator
   federation the project is heading toward.
 
 Mitigations, in order of leverage:
 1. Weight/limit clock samples to heartbeats from KNOWN pool/miner
-   identities (the coordinator knows its own nodes' peer IDs; a
+   identities (the orchestrator knows its own nodes' peer IDs; a
    federation publishes its member set), or cap samples per /16 and
    scale f with the sample count. Spec-able in Lean (the Marzullo
    coverage theorem already exists — extend it to weighted samples).
@@ -112,7 +112,7 @@ older than K windows (spec-able: freshness is arithmetic).
 
 ## F3 — BY DESIGN, but do not extend it silently: the trust root
 
-The split's inputs are the coordinator's OWN pools' local files —
+The split's inputs are the orchestrator's OWN pools' local files —
 NOT gossip. Gossiped `hashrate-score` attestations are UNSIGNED and
 taken at face value by the DASHBOARD (display only). This is correct
 today: forging gossip can deface the dashboard but cannot move the
@@ -124,7 +124,7 @@ load-bearing warning of this document.
 
 ## F4 — MINOR: quorum width
 
-The per-miner median runs over the coordinator's pools. Median of 2
+The per-miner median runs over the orchestrator's pools. Median of 2
 is a mean: one faulty/shifted pool moves the result. Run ≥3 pools for
 1-fault tolerance, ≥2f+1 for f (the demo defaults of 2–3 pools are
 fine for a demo; a federation needs the arithmetic in its config

@@ -7,14 +7,14 @@
 //!
 //! Determinism notes (the cross-machine contract):
 //! * `window` is the newest attestation window across the pools'
-//!   `.scores` files — both coordinators read the same attestations.
+//!   `.scores` files — both orchestrators read the same attestations.
 //! * amounts are each entry's integer weight share of
 //!   `PAYOUT_SUBSIDY_SATS`, floored via u128 — the audit basis, not the
 //!   pool server's fee-inclusive coinbase. Same proportioning as the
 //!   coinbase itself (machine-checked: spec/lean/GnostrCoinbase.lean),
-//!   so the legs mirror the split's ratios on every coordinator.
+//!   so the legs mirror the split's ratios on every orchestrator.
 //! * `tip` is whatever the chain node answers; if a block lands
-//!   between two coordinators' polls, their records differ for that
+//!   between two orchestrators' polls, their records differ for that
 //!   window — steady-state tips agree, which is when the trail is
 //!   meaningful.
 
@@ -26,10 +26,10 @@ use super::MAX_OP_RETURN_PAYLOAD;
 
 /// The audit-basis subsidy: weights from the split file scale to this.
 /// The pool server's real coinbase adds fees; the trail commits to the
-/// deterministic part both coordinators can recompute.
+/// deterministic part both orchestrators can recompute.
 pub const PAYOUT_SUBSIDY_SATS: u64 = 5_000_000_000;
 
-/// The provisional pool-input locking script every coordinator shares;
+/// The provisional pool-input locking script every orchestrator shares;
 /// part of the sighash, so it must never vary run to run.
 fn prevout_script() -> bitcoin::script::ScriptBuf {
     use bitcoin::script::{Builder, PushBytes};
@@ -554,12 +554,12 @@ fn record_line(run: &CollectedRun) -> String {
 }
 
 /// Split file (`coinbase_outputs.json`) -> (miner, address, sats).
-/// The wire weights are integers (milli-H/s from the coordinator); each
+/// The wire weights are integers (milli-H/s from the orchestrator); each
 /// entry's audit amount is its exact integer share of
 /// PAYOUT_SUBSIDY_SATS — floor(weight * subsidy / total_weight) via a
 /// u128 intermediate, the same proportioning the coinbase itself uses
 /// (machine-checked: spec/lean/GnostrCoinbase.lean), so the audit legs
-/// mirror the split's ratios deterministically on every coordinator.
+/// mirror the split's ratios deterministically on every orchestrator.
 /// Zero weights and zero-flooring entries drop out (as in the coinbase);
 /// unlike the coinbase there is no remainder rule — the legs are
 /// evidence, not money.
@@ -712,7 +712,7 @@ mod tests {
 
     #[test]
     fn split_accounts_milli_hps_weights_keep_the_ratio() {
-        // Regression: the coordinator writes milli-H/s integer weights
+        // Regression: the orchestrator writes milli-H/s integer weights
         // (e.g. 225_000_000), not normalized ratios — the amounts must
         // still be proportional shares of the subsidy, never
         // weight * subsidy.

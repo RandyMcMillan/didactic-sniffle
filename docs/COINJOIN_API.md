@@ -1,7 +1,7 @@
 # The gnostr-pool CoinJoin API
 
 The pool's public/private surface for decentralized CoinJoins: a
-small REST server next to the coordinator, plus the chain-scoped
+small REST server next to the orchestrator, plus the chain-scoped
 pubsub topics as the live streaming channel. Same contract
 discipline as [rbitcoin.space](https://rbitcoin.space)'s API
 (allow-listed routes, honest 404/405/400, JSON everywhere) — see
@@ -13,7 +13,7 @@ discipline as [rbitcoin.space](https://rbitcoin.space)'s API
 http://127.0.0.1:8200
 ```
 
-One API per coordinator (it reads the coordinator's own mempool
+One API per orchestrator (it reads the orchestrator's own mempool
 feed cache and submits through the pool's own node). Loopback only.
 
 ## Streaming: the pubsub topics (the WebSocket-class channel)

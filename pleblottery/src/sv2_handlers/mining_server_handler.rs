@@ -1819,7 +1819,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
         let coinbase_output_script = self.coinbase_output_script.clone();
         let coinbase_output_value = template.coinbase_tx_value_remaining;
         // Consensus split: one output per miner, proportional to the pools'
-        // verified hash-rate attestations, when the coordinator's split file
+        // verified hash-rate attestations, when the orchestrator's split file
         // is configured; otherwise the single configured output.
         let coinbase_tx_outputs = coinbase::split_outputs(
             coinbase_output_value,

@@ -2,7 +2,7 @@
 //! heartbeats, pool-topic subscriptions, public-DHT discovery, and the
 //! time-sync / hash-rate sidecar process launches.
 //!
-//! Extracted from `gnostr-pool-coordinator`. Functions that publish chain
+//! Extracted from `gnostr-pool-orchestrator`. Functions that publish chain
 //! data (mempool/template feeds, reward split) live with the chain module —
 //! they need the node's JSON-RPC, not just its pubsub handle.
 
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The pool's wire identity, generated from the pool-bridge crate's Cargo
-/// metadata by this crate's build.rs (same source the coordinator uses).
+/// metadata by this crate's build.rs (same source the orchestrator uses).
 /// Mesh topics are runtime values now (`topics::MeshTopics`): the default
 /// comes from these env vars; `--protocol <STRING>` derives a private,
 /// segregated namespace instead.
@@ -803,12 +803,12 @@ mod tests {
             classify_tx(&entry(1, &[50.0], Some(&anchor_hex))),
             "anchor"
         );
-        // CoinJoin: 3 parties in, equal 0.001 outs + coordinator + opreturn.
+        // CoinJoin: 3 parties in, equal 0.001 outs + orchestrator + opreturn.
         assert_eq!(
             classify_tx(&entry(3, &[0.001, 0.001, 0.001, 0.002], None)),
             "coinjoin"
         );
-        // Two equal outs is NOT enough without a coordinator/change seat.
+        // Two equal outs is NOT enough without a orchestrator/change seat.
         assert_ne!(classify_tx(&entry(2, &[0.001, 0.001], None)), "coinjoin");
         // Consolidation: many in, one out.
         assert_eq!(classify_tx(&entry(6, &[0.004], None)), "consolidation");
@@ -944,7 +944,7 @@ mod tests {
     /// binary's `--help`. A flag the binary does not have kills the
     /// sidecar at startup with "unexpected argument" — and because the
     /// failure lands in a per-node log file, the whole function silently
-    /// never runs. That is exactly the d12cf758b bug: the coordinator
+    /// never runs. That is exactly the d12cf758b bug: the orchestrator
     /// passed --hashrate-topic to gnostr-time-sync (which has no such
     /// flag), no BFT clock ever appeared, and the verified quorum could
     /// not assemble.

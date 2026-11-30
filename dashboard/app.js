@@ -33,7 +33,7 @@ const TOPIC_COLORS = {
 };
 
 // The chain component of our own agent string
-// The chain this dashboard's node is wired for. The coordinator joined
+// The chain this dashboard's node is wired for. The orchestrator joined
 // the node to the chain-scoped topics at spawn (Dashboard::start), so
 // the node's OWN subscription list is the source of truth — NOT the
 // agent string: the vendored kubo fork overrides AgentVersion with its
@@ -2419,7 +2419,7 @@ if (VIEW === "local") {
 // Open the pubsub/sub streams for this view. The streams must join the
 // CHAIN-SCOPED topics (the mesh speaks gnostr-pool/<kind>/v1/<chain>), so
 // the chain is learned first — from our own agent string, which the
-// coordinator stamped when it spawned this node; a pubsub/sub on the
+// orchestrator stamped when it spawned this node; a pubsub/sub on the
 // legacy unscoped name would join the node to a topic the mesh never
 // uses. fetchSelf resolves before any stream opens.
 function startStreams() {

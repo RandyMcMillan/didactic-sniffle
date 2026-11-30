@@ -6,7 +6,7 @@
   </defs>
   <rect width="880" height="560" fill="#0d1117"/>
   <text x="40" y="48" font-size="22" fill="#dafbe1" font-weight="bold">The join flow — draw, build keyless, sign per leg, mine</text>
-  <text x="40" y="74" font-size="13" fill="#8a97a8">deterministic in the height: every coordinator replays the same economy</text>
+  <text x="40" y="74" font-size="13" fill="#8a97a8">deterministic in the height: every orchestrator replays the same economy</text>
 
   <!-- lanes -->
   <g font-size="13" font-weight="bold" text-anchor="middle">

@@ -2,7 +2,7 @@
 //! multiaddr (retrying), or resolve a bare peer ID by probing the demo's
 //! loopback pool/miner swarm port ranges.
 //!
-//! Extracted from `gnostr-pool-coordinator`.
+//! Extracted from `gnostr-pool-orchestrator`.
 
 use crate::ipfs_node::{
     MINER_MAX_INDEX, MINER_SWARM_BASE, POOL_MAX_INDEX, POOL_SWARM_BASE,

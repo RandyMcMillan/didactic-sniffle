@@ -3,7 +3,7 @@
 //! env vars and a generated config copy, track the process, and forward its
 //! output while counting submitted shares into the heartbeat sidecar file.
 //!
-//! Extracted from `gnostr-pool-coordinator`.
+//! Extracted from `gnostr-pool-orchestrator`.
 
 use crate::child_reaper::track;
 use crate::util;
