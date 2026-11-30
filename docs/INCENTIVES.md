@@ -95,6 +95,20 @@ about to mix before spending a satoshi mixing it.
 
 ## The pool (the mesh of operators)
 
+**"The pool" is not a company or a datacenter.** It is the mesh
+itself: independent pool nodes run by independent operators scattered
+across the world, gossiping over GossipSub with no central server —
+the demo's `--pools N` simulates them on one machine; the real flow
+is N operators on N machines. This dispersion is why the BFT layer
+exists at all: a 2f+1 quorum and a BFT clock are Byzantine-fault-
+tolerance primitives, and you only need those among mutually
+distrusting strangers. It is also why no single entity can censor,
+skim, or see everything: assembly is permissionless (any node can
+build a join), mining is independent (any node plus its miners can
+find the block), and the linkage knowledge is as dispersed as the
+assembly — the node that assembled a join sees its legs; no one sees
+them all.
+
 **What it wants:** fee revenue and longevity — miners who stay
 because the accounting is provably fair.
 

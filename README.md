@@ -45,7 +45,11 @@ active chain (block 284):
 ![Network topology — one coordinator boots the mesh in-process](docs/assets/mesh-topology.svg)
 
 One coordinator process boots the whole mesh in-process — no `ipfs`
-binary is ever spawned:
+binary is ever spawned. In the demo every node below runs on one
+machine as a simulation; in the real flow the pool nodes are
+**independent operators scattered across the world**, peering over
+the same topics — there is no central server, which is exactly why
+the 2f+1 quorum and the BFT clock exist:
 
 - the chain node (`rbitcoin-node`; chain RPC 18443, SV2 template
   provider 8442)
