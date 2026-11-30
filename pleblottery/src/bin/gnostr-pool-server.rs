@@ -229,6 +229,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 3. Initialize and start PlebLottery Service
+    // The web server serves the pool dashboard API and — critically for
+    // E3.5 — the anchor-delegation endpoint the delegated gaps miners
+    // fetch (GET /api/delegation). It shares the mining service's state,
+    // so it must run in THIS binary (src/main.rs's web server is a
+    // different, unused entrypoint).
+    {
+        let web_config = config.web_config.clone();
+        let web_state = shared_state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = pleblottery::web::server::start_web_server(
+                &web_config, web_state,
+            )
+            .await
+            {
+                eprintln!("⚠️ Web server failed: {e}");
+            }
+        });
+    }
+
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
         config.template_distribution_config.clone(),
