@@ -169,9 +169,13 @@ every RPC probe lie, and the scripts refuse to start in that state.
 - `cargo test -p gnostr-pool` / `-p cpu_miner_sv2` — the pool bridge and
   miner integration tests (`gnostr-pool/tests/phase0.rs`,
   `miner/tests/`).
-- `scripts/smoke.sh` — end-to-end headless smoke: fresh `--clean` boot,
-  balance/height checks, teardown, leftover-process check. Exits nonzero
-  on any failed check.
+- `scripts/smoke.sh [regtest|signet-custom|signet-global|testnet5]` —
+  end-to-end smoke per network type: fresh `--clean` boot, then
+  per-network checks (regtest/custom-signet: height + balance;
+  global-signet: public peers + headers advancing during IBD;
+  testnet5: the mining pipeline, SKIPping loudly without the
+  testnet5 build), teardown, leftover-process check. Exits nonzero
+  on any failed check. `make smoke NET=<name>` runs it.
 - `scripts/realworld-test.sh` — acceptance probe against a DEPLOYED
   cluster (drives `examples/realworld.rs`); remote target via
   `REALWORLD_BASE` / `REALWORLD_CHAIN` / `REALWORLD_WALLET`.
