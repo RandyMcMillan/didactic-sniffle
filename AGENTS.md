@@ -13,7 +13,8 @@ GossipSub pubsub — templates, shares, heartbeats, mempool snapshots — with
 no central server. A pool-verified hash-rate measurement (no self-reported
 numbers; every share's PoW is recomputed) is the accounting basis for the
 consensus-driven coinbase split, and a BFT clock-sync protocol keeps the
-mesh on one logical time. There is no README; the design specs live in
+mesh on one logical time. The README is the front door (the three
+proof pillars, quick start, doc map); the design specs live in
 `docs/BFT_TIME.md` (clock consensus), `docs/COINJOIN.md` (the
 SIGHASH_SINGLE join construction — each party signs its own leg, the
 pool only assembles and mines), `docs/ANCHOR_NONCE.md` (the coinjoin

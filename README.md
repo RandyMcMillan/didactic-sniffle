@@ -1,0 +1,141 @@
+# gnostr-pool
+
+Decentralized Bitcoin mining pool: a mesh of in-process IPFS (Kubo)
+nodes carries Stratum V2 mining traffic over GossipSub pubsub —
+templates, shares, heartbeats, mempool snapshots — with **no central
+server**. A pool-verified hash-rate measurement (every share's PoW is
+recomputed; nothing self-reported) is the accounting basis for the
+consensus-driven coinbase split, a BFT clock-sync protocol keeps the
+mesh on one logical time, and the demo economy pays its miners
+through machine-checked SIGHASH_SINGLE CoinJoins.
+
+## The three proofs
+
+**1. Verified hashrate.** The split requires current-run
+attestations from a 2f+1 quorum; the pool recomputes every share's
+proof of work. No self-reported numbers, no restart holes, and the
+dashboard renders only pool-verified figures. The trust model:
+[docs/DECENTRALIZED_MINING_STRATEGY.md](docs/DECENTRALIZED_MINING_STRATEGY.md).
+
+**2. A CoinJoin you can check.** Each party signs exactly one leg —
+its own input paired with its own equal output at the same index
+(SIGHASH_SINGLE); the pool only assembles and mines. No coordinator
+key, no coordinator output, no change: the excess is the fee, capped
+per leg so a far-above utxo is a mistake, never a join. The contract
+is machine-checked in Lean 4 (11 spec modules, no `sorry`) with
+real-cryptography parity tests, and compared against every known
+public construction:
+[docs/COINJOIN.md](docs/COINJOIN.md).
+
+![One join, N parties — SIGHASH_SINGLE index alignment](docs/assets/coinjoin-single.svg)
+
+**3. The anchor is free.** The join's OP_RETURN memo anchor sits past
+every leg — outside every signature (`zero_tail_irrelevant`). It
+carries sealed per-party memos (deterministic sealing, so the mesh
+rebuilds identical transactions) and an 8-byte grind field: a gaps
+miner can re-root the merkle tree without invalidating a single
+signature. Proven on-chain — a mutated-anchor join was mined on the
+active chain (block 284):
+[docs/ANCHOR_NONCE.md](docs/ANCHOR_NONCE.md).
+
+![The anchor nonce — a gaps miner re-roots without asking anyone](docs/assets/anchor-nonce.svg)
+
+## Quick start
+
+Prereqs: Rust (edition 2021), Go ≥ 1.21 (builds the Kubo FFI
+archive). For the GUI/testnet5 targets: cmake, Ninja, Qt6
+(`brew install qt`).
+
+Build the workspace:
+
+```
+cargo build
+```
+
+Run the headless demo mesh (regtest):
+
+```
+cargo run --bin gnostr-pool-coordinator -- --pools 5
+```
+
+Plus the dashboard on http://127.0.0.1:8199/dashboard/:
+
+```
+cargo run --bin gnostr-pool-coordinator -- --pools 5 --dashboard --debug-quorum
+```
+
+The full economy on a private signet (CoinJoins with sealed memos,
+tx spam, dashboard):
+
+```
+cargo run -- --logging debug --pools 2 --miners 10 --chain signet --signetchallenge 51 --signet-block-time 1 --tx-spam 1 --coinjoin-spam --dashboard
+```
+
+## Documentation
+
+| Doc | What it proves / specifies |
+|---|---|
+| [docs/COINJOIN.md](docs/COINJOIN.md) | the SIGHASH_SINGLE construction, the known-types comparison, the no-harvest policy |
+| [docs/ANCHOR_NONCE.md](docs/ANCHOR_NONCE.md) | the anchor as the block's delegated grind field — mechanism, field, delegation design |
+| [docs/BFT_TIME.md](docs/BFT_TIME.md) | the BFT clock-sync protocol |
+| [docs/DECENTRALIZED_MINING_STRATEGY.md](docs/DECENTRALIZED_MINING_STRATEGY.md) | the hash-rate trust model (read its "one rule" first) |
+| [docs/TEST_MATRIX.md](docs/TEST_MATRIX.md) | every feature, its proving command, its live network |
+| [docs/COINJOIN_API.md](docs/COINJOIN_API.md) | the REST/pubsub surface for external joins |
+| [docs/STRATUM_ASIC_PLAN.md](docs/STRATUM_ASIC_PLAN.md) | the Stratum V2 / ASIC roadmap |
+| [RBITCOIN_PLAN.md](RBITCOIN_PLAN.md) | the in-tree chain node roadmap |
+
+Infographics live in [docs/assets/](docs/assets/) (hand-authored SVG,
+no build step).
+
+## Testing
+
+All lib unit tests (~200):
+
+```
+cargo test
+```
+
+The Lean specs (11 modules, machine-checked):
+
+```
+scripts/verify-spec.sh
+```
+
+End-to-end headless smoke (fresh boot, balance/height checks,
+teardown):
+
+```
+scripts/smoke.sh
+```
+
+Integration tests booting real in-process Kubo nodes:
+
+```
+cargo test --test ffi_mesh -- --ignored
+```
+
+## Repository layout
+
+- `src/` — the orchestrator library (one module per concern) and the
+  `gnostr-pool-coordinator` binary
+- `gnostr-pool/`, `miner/`, `pleblottery/` — the SV2 bridge, CPU
+  miner, and pool server
+- `rbitcoin/` — the in-tree Rust Bitcoin chain node (own workspace)
+- `ipfs/` — vendored Kubo with the C FFI layer this crate binds
+- `spec/lean/` — the machine-checked Lean 4 specs
+- `dashboard/` — plain HTML/JS, no build step
+- `docs/` — the design specs and infographics
+- `AGENTS.md` — the working agreements for agent sessions
+
+## Security
+
+Demo chains only: regtest, testnet5, and private/global signet.
+**Never mainnet** — the demo RPC credentials (`pleb`/`pleb`) are not
+secrets, and the writable Kubo CoreAPI binds loopback only. Do not
+open a mainnet datadir here.
+
+## Status
+
+v0.5.21 — the SIGHASH_SINGLE coinjoin release: the construction
+locked in the spec, sealed per-address memos in the anchor, the
+leg-excess fee cap, and the anchor-nonce mechanism proven on-chain.
