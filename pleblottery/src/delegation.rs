@@ -117,6 +117,45 @@ pub fn merkle_root(leaves: &[[u8; 32]]) -> [u8; 32] {
     layer[0]
 }
 
+/// The anchor-aware share root (E3.4): split the miner's full extranonce
+/// into [coinbase part | anchor nonce (last 8 LE)], rebuild the coinbase
+/// (prefix + coinbase part + suffix) and the anchor (issued bytes with
+/// the share's anchor nonce at the delegation's offset), and recompute
+/// the block root over [coinbase, ...template txids with the anchor
+/// replaced]. Returns the root plus the rebuilt coinbase and mutated
+/// anchor bytes (the block-assembly half needs them). None on a short
+/// extranonce or an unparseable coinbase/anchor.
+pub fn anchor_share_root(
+    coinbase_prefix: &[u8],
+    coinbase_suffix: &[u8],
+    full_extranonce: &[u8],
+    delegation: &AnchorDelegation,
+) -> Option<([u8; 32], Vec<u8>, Vec<u8>)> {
+    if full_extranonce.len() < 8 {
+        return None;
+    }
+    let (cb_part, anchor_nonce) =
+        full_extranonce.split_at(full_extranonce.len() - 8);
+    let mut coinbase = Vec::with_capacity(
+        coinbase_prefix.len() + cb_part.len() + coinbase_suffix.len(),
+    );
+    coinbase.extend_from_slice(coinbase_prefix);
+    coinbase.extend_from_slice(cb_part);
+    coinbase.extend_from_slice(coinbase_suffix);
+    let coinbase_txid = txid_of(&coinbase)?;
+    let mut mutated_anchor = delegation.tx_bytes.clone();
+    mutated_anchor[delegation.nonce_offset..delegation.nonce_offset + 8]
+        .copy_from_slice(anchor_nonce);
+    let mutated_txid = txid_of(&mutated_anchor)?;
+    let root = block_root(
+        coinbase_txid,
+        &delegation.txids,
+        delegation.tx_index,
+        mutated_txid,
+    );
+    Some((root, coinbase, mutated_anchor))
+}
+
 /// The memo-section nonce's byte offset within the serialized tx, when
 /// the tx's last output is a FLAG_NONCE memo section. Walks the raw
 /// structure (the bitcoin crate gives no byte offsets): version,
@@ -329,8 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn block_root_reconstructs_with_and_without_mutation() {
-        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+    fn block_root_reconstructs_with_and_without_mutation() {        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
         let d = detect_delegation(&txs).unwrap();
         let cb = [0xaa; 32];
         // Unmutated: block_root equals the independently-built tree over
@@ -354,5 +392,81 @@ mod tests {
             expected,
             "a mutated anchor must change the block root"
         );
+    }
+
+    /// A coinbase split into (prefix, extranonce, suffix) for the
+    /// anchor_share_root test: the extranonce sits in the scriptSig.
+    fn coinbase_parts(extranonce: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let mut script = b"height-and-pool-tag".to_vec();
+        script.extend_from_slice(extranonce);
+        let tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint {
+                    txid: Txid::from_byte_array([0; 32]),
+                    vout: u32::MAX,
+                },
+                script_sig: ScriptBuf::from(script),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: Amount::from_sat(5_000_000_000),
+                script_pubkey: ScriptBuf::new_p2wpkh(
+                    &bitcoin::WPubkeyHash::from_byte_array([7; 20]),
+                ),
+            }],
+        };
+        let full = bitcoin::consensus::serialize(&tx);
+        // Split around the extranonce: prefix ends where the extranonce
+        // begins, suffix starts where it ends.
+        let pos = full
+            .windows(extranonce.len())
+            .position(|w| w == extranonce)
+            .expect("extranonce in the coinbase");
+        (
+            full[..pos].to_vec(),
+            full[pos + extranonce.len()..].to_vec(),
+            full,
+        )
+    }
+
+    #[test]
+    fn anchor_share_root_splits_and_reconstructs() {
+        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+        let d = detect_delegation(&txs).unwrap();
+        let anchor_nonce = 0xdeadbeefu64;
+        // The miner's full extranonce is [coinbase part | anchor nonce];
+        // the coinbase commits only the coinbase part (the anchor nonce
+        // lives in the anchor tx, not the coinbase).
+        let cb_part = b"pool-prefix";
+        let (prefix, suffix, coinbase_full) = coinbase_parts(cb_part);
+        let mut full_extranonce = cb_part.to_vec();
+        full_extranonce.extend_from_slice(&anchor_nonce.to_le_bytes());
+        let (root, coinbase, mutated_anchor) = anchor_share_root(
+            &prefix,
+            &suffix,
+            &full_extranonce,
+            &d,
+        )
+        .expect("reconstruction succeeds");
+        // The rebuilt coinbase is byte-identical to the original.
+        assert_eq!(coinbase, coinbase_full);
+        // The anchor carries the share's nonce at the delegation offset.
+        assert_eq!(
+            &mutated_anchor[d.nonce_offset..d.nonce_offset + 8],
+            &anchor_nonce.to_le_bytes()
+        );
+        // The root matches block_root with the rebuilt coinbase txid and
+        // the mutated anchor txid.
+        let cb_txid = txid_of(&coinbase).unwrap();
+        let a_txid = txid_of(&mutated_anchor).unwrap();
+        assert_eq!(
+            root,
+            block_root(cb_txid, &d.txids, d.tx_index, a_txid)
+        );
+        // A short extranonce is invalid.
+        assert!(anchor_share_root(&prefix, &suffix, &[1, 2, 3], &d).is_none());
     }
 }
