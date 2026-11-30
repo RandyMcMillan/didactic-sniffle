@@ -144,6 +144,13 @@ pub struct Args {
     #[arg(long, help_heading = "Gui")]
     pub dashboard: bool,
 
+    /// Open the dashboard in the default browser once it serves.
+    ///
+    /// Only meaningful with --dashboard: polls the URL until it answers,
+    /// then launches the platform opener (macOS `open`, else `xdg-open`).
+    #[arg(long, help_heading = "Gui")]
+    pub open: bool,
+
     /// CPU usage cap (duty cycle, 1-100) for each CPU miner.
     #[arg(
         long,

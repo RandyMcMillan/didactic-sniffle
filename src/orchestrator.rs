@@ -529,6 +529,39 @@ pub const BUILD_ID: &str = concat!(
 /// The pool dashboard's loopback port.
 pub const DASHBOARD_PORT: u16 = 8199;
 
+/// The --open flag: poll the dashboard URL until it answers, then
+/// launch the platform browser opener detached (macOS `open`, else
+/// `xdg-open`). The dashboard prints its own "Pool dashboard:" line
+/// when it truly serves; this waits for the same condition so the
+/// browser never lands on a connection-refused page. Failures are
+/// debug-logged, never fatal to the boot.
+fn open_browser_when_serving(port: u16) {
+    std::thread::spawn(move || {
+        let url = format!("http://127.0.0.1:{port}/dashboard/");
+        for _ in 0..60 {
+            if crate::util::run(
+                "curl",
+                &["-sf", "-m", "2", "-o", "/dev/null", &url],
+            )
+            .is_some()
+            {
+                let opener =
+                    if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                match std::process::Command::new(opener).arg(&url).spawn()
+                {
+                    Ok(_) => log::info!("opened {url} in the browser"),
+                    Err(e) => {
+                        log::debug!("browser open failed ({opener}): {e}")
+                    }
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        log::debug!("dashboard never served; --open gave up on {url}");
+    });
+}
+
 /// The demo run, end to end: parse args, set globals, install the reaper,
 /// boot the chain, then dispatch — connect-only mode, or cluster mode
 /// (mesh + mining stack). Parks forever; Ctrl-C reaps all children.
@@ -650,6 +683,13 @@ pub fn run() {
             // bare name).
             &args.net().mesh_scope(&args.signetchallenge),
         );
+    }
+    if args.open {
+        if args.dashboard {
+            open_browser_when_serving(DASHBOARD_PORT);
+        } else {
+            log::warn!("--open needs --dashboard; ignoring");
+        }
     }
     let btc_node = chain::ensure_chain_node(
         &paths::datadir(),
