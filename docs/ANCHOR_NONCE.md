@@ -86,6 +86,36 @@ recompute the anchor txid and the merkle root via the path, and
 resume. Each share reports the anchor nonce it used in the
 extranonce.
 
+**Design B — the witness commitment is recomputed per bump.** The
+plan above under-specified one consensus fact: the anchor is a
+segwit (P2WPKH) join, so bumping its nonce changes BOTH its txid
+and its wtxid. The coinbase's BIP141 witness commitment covers the
+wtxid tree — a stale commitment makes the block consensus-invalid,
+so "shares validate but blocks don't" (theatre) is the failure mode
+of the naive design. The resolution, implemented on BOTH the pool
+(`pleblottery/src/delegation.rs::anchor_share_root`) and the miner
+(`miner/src/lib/anchor.rs`, a line-for-line mirror locked to the
+pool by a cross-crate test vector): per bump, recompute the anchor
+wtxid, fold the witness merkle root over `[0x00..00, ...wtxids
+with the mutated anchor]`, recompute the witness commitment
+(sha256d of root ‖ 32 zero bytes), rewrite it in the rebuilt
+coinbase, THEN derive the coinbase txid and fold the block tree.
+The two implementations assert the identical hardcoded root for the
+identical fixture — a drift on either side fails a unit test.
+
+**The wire, as implemented (E3.5).** The pool serves the delegation
+at `GET /api/delegation` on its web port (JSON, byte fields
+base64): template_id, the template's coinbase merkle path, the
+anchor's tx index / bytes / nonce offset, and the full witness-
+encoded tx set (the miner runs the same full-tree fold as the pool,
+not a path shortcut — one algorithm, two crates, zero divergence).
+The miner correlates by merkle path: stratum-core's job factory
+clones the template's path into every extended job unchanged, so
+the delegation applies to a job iff the job's path equals the
+delegation's. The extranonce carve is `[coinbase part | anchor
+nonce (8 LE)]` within the channel's existing rollable extranonce
+(the miner requests 8 rollable bytes); no protocol extension.
+
 **Pool verification — by reconstruction, self-enforcing.** On a
 share: split the extranonce; rebuild the anchor tx from the ISSUED
 bytes with the share's anchor nonce; recompute the txid and the
@@ -115,25 +145,37 @@ changes nothing about difficulty accounting or the split.
 1. ~~E1: on-chain mechanism proof~~ (done — block 284).
 2. ~~E2: FLAG_NONCE field + codec + pool writes 0~~ (done —
    `0c2283423`).
-3. pleblottery: detect a delegated anchor at job creation; store
-   index/bytes/path/offset; carve the extended-channel extranonce.
-4. pleblottery: anchor-aware share verification by reconstruction
-   (wraps stratum-core's `validate_share` for anchor-shares).
-5. cpu_miner_sv2: anchor grinding in --gaps mode + anchor nonce in
-   the share extranonce.
+3. ~~pleblottery: detect a delegated anchor at job creation; store
+   index/bytes/path/offset~~ (done — E3.3/E3.4a, the full tx set is
+   stored; the path is the miner's correlation key).
+4. ~~pleblottery: anchor-aware share verification by reconstruction
+   (wraps stratum-core's `validate_share` for anchor-shares)~~ (done —
+   E3.4b design B; a found block is assembled pool-side and submitted
+   via `submitblock`, since the TP's SubmitSolution can't carry a
+   mutated anchor).
+5. ~~cpu_miner_sv2: anchor grinding in --gaps mode + anchor nonce in
+   the share extranonce~~ (done — E3.5, extended channels; the
+   delegation arrives via `GET /api/delegation`, correlated by merkle
+   path; the root math is a cross-crate-locked mirror of the pool's).
 6. Live verify: a gaps miner re-roots via the anchor and its shares
    verify; the found block carries the miner's anchor nonce.
 
 ## Open questions
 
-- Standard vs extended channels for the demo miners (the carve
-  wants extended; the demo's cpu_miner_sv2 speaks standard today —
-  check what the extended upgrade costs).
-- Whether the miner needs the full anchor tx or just
-  `(txid_template, path, nonce offset)` — the full tx lets it
-  recompute the txid itself; the alternative (pool sends the
-  template anchor txid and the miner sends back only the nonce)
-  saves bytes but the pool must still recompute the txid, so the
-  full tx is the honest choice.
+- ~~Standard vs extended channels for the demo miners~~ — resolved
+  (E3.5): extended. The carve wants the extranonce field, the demo
+  miners now open one extended channel each, and the 8-byte rollable
+  extranonce carries the anchor nonce.
+- ~~Whether the miner needs the full anchor tx or just
+  `(txid_template, path, nonce offset)`~~ — resolved (E3.5): the full
+  witness-encoded tx SET. Design B's witness-commitment recomputation
+  needs every wtxid, and sending the set lets the miner run the exact
+  fold the pool runs — one algorithm, no path shortcut to diverge on.
 - Multiple joins per template: delegate at most one anchor (the
   first FLAG_NONCE join); more adds nothing.
+- Race worth knowing: the delegation is detected from the TP's
+  transaction data, which lands just after the template. A miner that
+  starts the new job before its delegation is served mines that job
+  without the anchor and its shares are rejected until the next job
+  (the pool's reconstruction never trusts, so the failure is loud and
+  self-correcting). On 1-second signet blocks the window is ~ms.
