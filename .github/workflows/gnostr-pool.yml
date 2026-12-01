@@ -3,7 +3,10 @@
 # CI — see AGENTS.md). This one gates the coordinator library, binaries,
 # and examples: zero-warning build, the full lib test suite (includes
 # the sidecar launcher/binary flag-contract tests and the jobs pipeline
-# crypto tests), and the Python curl-defaults regression test.
+# crypto tests), and the Python curl-defaults regression test. The
+# lean-spec job regenerates every spec/lean/*.lean from the Rust
+# lean_spec! emitters, fails on any drift, and machine-checks all proofs
+# with the pinned Lean toolchain.
 
 name: gnostr-pool
 
@@ -49,3 +52,43 @@ jobs:
 
       - name: Curl-defaults regression (Python)
         run: python3 tests/test_curl_defaults.py
+
+  lean-spec:
+    name: Verify the Lean 4 specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+
+      - name: Install Lean (elan, pinned toolchain)
+        run: |
+          curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # verify-spec.sh regenerates every spec/lean/*.lean from the Rust
+      # lean_spec! emitters and machine-checks each with `lean`. A stale
+      # checked-in module is regenerated, not failed — so fail here on
+      # any diff: spec drift must be reviewed and committed, never
+      # silently absorbed by CI.
+      - name: Emit and machine-check the Lean specs
+        run: |
+          bash scripts/verify-spec.sh
+          git diff --exit-code spec/lean/
