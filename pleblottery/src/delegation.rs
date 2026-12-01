@@ -220,6 +220,32 @@ pub fn push_varint(out: &mut Vec<u8>, n: u64) {
     }
 }
 
+/// Assemble the anchor-mutated block the pool submits via `submitblock`
+/// (E3.4b): the serialized header, the tx count (coinbase + template txs),
+/// the coinbase (already carrying the design-B recomputed witness
+/// commitment), then the template txs with the mutated anchor at its
+/// index. Pure so the block layout is unit-testable; the handler passes
+/// the serialized header. The result must deserialize as a consensus block.
+pub fn assemble_anchor_block(
+    header_serialized: &[u8],
+    coinbase: &[u8],
+    txs: &[Vec<u8>],
+    tx_index: usize,
+    mutated_anchor: &[u8],
+) -> Vec<u8> {
+    let mut block = header_serialized.to_vec();
+    push_varint(&mut block, (txs.len() + 1) as u64);
+    block.extend_from_slice(coinbase);
+    for (i, tx) in txs.iter().enumerate() {
+        if i == tx_index {
+            block.extend_from_slice(mutated_anchor);
+        } else {
+            block.extend_from_slice(tx);
+        }
+    }
+    block
+}
+
 /// The BIP141 witness commitment: sha256d(witness_merkle_root ||
 /// reserved_value), where the reserved value is 32 zero bytes.
 fn witness_commitment(wmerkle_root: &[u8; 32]) -> [u8; 32] {
@@ -612,6 +638,123 @@ mod tests {
             root, expected,
             "pool/miner anchor-root drift — pool root was {}",
             root.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+    }
+
+    /// The consensus merkle fold: a single leaf is its own root; odd
+    /// levels duplicate the last leaf; the fold matches an independent
+    /// hand-computation for even and odd leaf counts.
+    #[test]
+    fn merkle_root_matches_the_consensus_fold() {
+        let h = |a: [u8; 32], b: [u8; 32]| {
+            let mut buf = [0u8; 64];
+            buf[..32].copy_from_slice(&a);
+            buf[32..].copy_from_slice(&b);
+            sha256d::Hash::hash(&buf).to_byte_array()
+        };
+        let leaf = |x: u8| [x; 32];
+        // Single leaf is its own root.
+        assert_eq!(merkle_root(&[leaf(1)]), leaf(1));
+        // Even (4 leaves): ((a,b),(c,d)).
+        let four = [leaf(1), leaf(2), leaf(3), leaf(4)];
+        assert_eq!(
+            merkle_root(&four),
+            h(h(leaf(1), leaf(2)), h(leaf(3), leaf(4)))
+        );
+        // Odd (3 leaves): the last is duplicated → ((a,b),(c,c)).
+        let three = [leaf(1), leaf(2), leaf(3)];
+        assert_eq!(
+            merkle_root(&three),
+            h(h(leaf(1), leaf(2)), h(leaf(3), leaf(3)))
+        );
+    }
+
+    /// block_root places the mutated anchor txid at the anchor's index and
+    /// no other leaf; replacing the anchor with its own txid is a no-op.
+    #[test]
+    fn block_root_replaces_only_the_anchor_leaf() {
+        let cb = [0xaa; 32];
+        let txids = [[1; 32], [2; 32], [3; 32], [4; 32]];
+        for anchor_index in 0..txids.len() {
+            // Replacing the anchor with its own txid is the natural root.
+            assert_eq!(
+                block_root(cb, &txids, anchor_index, txids[anchor_index]),
+                merkle_root(&[&[cb][..], &txids[..]].concat()),
+                "self-replacement at index {anchor_index} must be a no-op"
+            );
+            // A mutated anchor changes the root, and only that leaf moves.
+            let mutated = [0xbb; 32];
+            let mut expected = vec![cb];
+            expected.extend_from_slice(&txids);
+            expected[1 + anchor_index] = mutated;
+            assert_eq!(
+                block_root(cb, &txids, anchor_index, mutated),
+                merkle_root(&expected),
+                "mutated anchor at index {anchor_index}"
+            );
+        }
+    }
+
+    /// Regression for the malformed-coinbase panic (E3.6): when the
+    /// coinbase's extranonce space is the FULL extranonce (as the pool
+    /// builds it), anchor_share_root must return Some and a parseable
+    /// coinbase — the old carve (coinbase part only) left it 8 bytes short
+    /// and returned None, panicking the miner.
+    #[test]
+    fn anchor_share_root_coinbase_parses_for_a_full_extranoncespace() {
+        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+        let d = detect_delegation(&txs).unwrap();
+        // The coinbase extranonce space is the full extranonce (coinbase
+        // part + anchor nonce), like the pool's job.
+        let mut full_extranonce = b"a-much-longer-pool-prefix".to_vec();
+        full_extranonce.extend_from_slice(&7u64.to_le_bytes());
+        let (prefix, suffix, _full) = coinbase_parts(&full_extranonce);
+        let (root, coinbase, mutated) =
+            anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
+                .expect("a full-extranoncespace coinbase reconstructs");
+        // The rebuilt coinbase and the mutated anchor both parse.
+        assert!(txid_of(&coinbase).is_some(), "coinbase must parse");
+        assert!(txid_of(&mutated).is_some(), "anchor must parse");
+        assert_ne!(root, [0; 32]);
+    }
+
+    /// The anchor-mutated block the pool submits deserializes as a
+    /// consensus block: header + tx count + coinbase + template txs with
+    /// the mutated anchor at its index.
+    #[test]
+    fn assemble_anchor_block_deserializes_with_the_mutated_anchor() {
+        use bitcoin::consensus::deserialize;
+        use bitcoin::Block;
+        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+        let d = detect_delegation(&txs).unwrap();
+        let header = bitcoin::blockdata::block::Header {
+            version: bitcoin::blockdata::block::Version::TWO,
+            prev_blockhash: bitcoin::BlockHash::from_byte_array([0x11; 32]),
+            merkle_root: bitcoin::TxMerkleNode::from_byte_array([0x22; 32]),
+            time: 1_700_000_000,
+            bits: bitcoin::CompactTarget::from_consensus(0x1e00ffff),
+            nonce: 42,
+        };
+        let coinbase = filler_tx(0xaa);
+        let mutated = filler_tx(0xcc);
+        let block_bytes = assemble_anchor_block(
+            &bitcoin::consensus::serialize(&header),
+            &coinbase,
+            &d.txs,
+            d.tx_index,
+            &mutated,
+        );
+        let block: Block =
+            deserialize(&block_bytes).expect("assembled block deserializes");
+        // coinbase + the template txs, with the mutated anchor in place.
+        assert_eq!(block.txdata.len(), d.txs.len() + 1);
+        let cb_tx: bitcoin::Transaction = deserialize(&coinbase).unwrap();
+        let anchor_tx: bitcoin::Transaction = deserialize(&mutated).unwrap();
+        assert_eq!(block.txdata[0].compute_txid(), cb_tx.compute_txid());
+        assert_eq!(
+            block.txdata[1 + d.tx_index].compute_txid(),
+            anchor_tx.compute_txid(),
+            "the mutated anchor is at its index"
         );
     }
 }

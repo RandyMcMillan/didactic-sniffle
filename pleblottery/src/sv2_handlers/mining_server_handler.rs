@@ -1663,19 +1663,13 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 // with the mutated anchor at its index. The coinbase
                 // already carries the recomputed witness commitment
                 // (design B), so the block is consensus-valid.
-                let mut block = bitcoin::consensus::serialize(&header);
-                crate::delegation::push_varint(
-                    &mut block,
-                    (d.txs.len() + 1) as u64,
+                let block = crate::delegation::assemble_anchor_block(
+                    &bitcoin::consensus::serialize(&header),
+                    &coinbase,
+                    &d.txs,
+                    d.tx_index,
+                    &mutated_anchor,
                 );
-                block.extend_from_slice(&coinbase);
-                for (i, tx) in d.txs.iter().enumerate() {
-                    if i == d.tx_index {
-                        block.extend_from_slice(&mutated_anchor);
-                    } else {
-                        block.extend_from_slice(tx);
-                    }
-                }
                 let accepted = submit_block_rpc(&block).await;
                 info!(
                     "SubmitSharesExtended: 💰 anchor-mutated Block Found (template {}) — submitblock {}",
