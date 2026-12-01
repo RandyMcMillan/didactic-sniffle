@@ -3,65 +3,46 @@
 Status: mechanism PROVEN on-chain (E1), the field shipped (E2), the
 delegation design below (E3). Designer-approved exploration.
 
-## Live verification (E3.6) — status and the template-source blocker
+## Live verification (E3.6) — VERIFIED on the private signet
 
-The delegation pipeline is code-complete and verified up to the
-template boundary. What is proven:
+The anchor-nonce delegation works end-to-end live. On the private signet
+(`--chain signet --signetchallenge 51 --signet-block-time 10
+--coinjoin-spam --gaps`, pool on rbitcoin-node's TP), one run showed:
 
-- The reconstruction math is locked across the two crates:
-  `pleblottery::delegation` and `cpu_miner_sv2::anchor` assert the
-  SAME hardcoded block root for the same fixture (anchor nonce 42 →
-  `a26abbde2f7d42760c12aae1920f5f341746876f5f2cf173edb3e1fed480301f`),
-  so the miner and the pool cannot drift.
-- `GET /api/delegation` is served by the production pool binary and
-  answers 200 (null with no anchor in the template). Found and fixed
-  in E3.6: `src/bin/gnostr-pool-server.rs` never started the web
-  server (the axum API lived only in the unused `src/main.rs`).
-- The detection runs on every template
-  (`template_distribution_client_handler`): "no FLAG_NONCE anchor in
-  this template's tx set" until a join arrives.
+- the pool detects the delegation from the TP's tx data (7 templates),
+- the miner fetches it and correlates it with its job by merkle path,
+  entering anchor mode (24×: "anchor delegation matched job N (template
+  M) — grinding the anchor nonce"),
+- the miner **re-roots**: increments the anchor nonce 1,2,…13+ (147
+  re-roots), recomputing the block root via design B each time,
+- the pool **verifies the anchor-carved shares** (2752 valid, 4 stale-job
+  rejects — not anchor failures).
 
-The template-source blocker is RESOLVED (option 1). The pool now uses
-rbitcoin-node's TP as its template source, so its jobs carry the demo's
-joins and the delegation fires live (`anchor delegation: tx index N
-nonce offset M (K template txs)`). Getting there took three interop
-fixes, each committed:
+The reconstruction math is locked across the two crates:
+`pleblottery::delegation` and `cpu_miner_sv2::anchor` assert the SAME
+hardcoded block root for the same fixture (anchor nonce 42 →
+`5c3d2adde7e0c9e3c4a460a91df6ee0250c50b2621cf2ededee7d326197c3323`), so
+the miner and the pool cannot drift.
 
-- **TDP handshake flags** (`db1e284ca`): the pool sent
-  `setup_connection_flags = 0b0101` (mining flags) in the TDP
-  SetupConnection. rbitcoin's spec-compliant TP rejects any TDP flags →
-  `FailedToInitiateConnection`, service exit. Fixed to 0; the handshake
-  now completes and templates flow with real tx sets.
-- **Extended-channel prefix** (`ff7bbb292`): `handle_open_extended`
-  used `next_prefix_standard()` (the full 32-byte extranonce → 0
-  rollable bytes → `min-extranonce-size-too-large` for any request > 0,
-  latent while miners asked for 0). Now `next_prefix_extended`, with the
-  prefix counter shrunk 8→4 bytes so range_2 has the 8 rollable bytes
-  the carve needs. Extended channels now open.
-- **Delegation re-fetch** (`ebb901440`): the delegation lands just after
-  the job, so the job-start fetch saw the previous template's delegation
-  (merkle mismatch) forever; the miner now re-fetches on a 1s timer.
+Getting there took a cascade of interop fixes (each committed): the pool
+binary never started the web server; the TDP handshake sent mining flags
+(`setup_connection_flags`); `handle_open_extended` used
+`next_prefix_standard` (0 rollable bytes); the pool's stratum
+(gnostr-org/stratum v1.4.0) predated sv2-spec PR 162 and lacked
+`group_channel_id` on `OpenExtendedMiningChannelSuccess` (backported to
+the fork); the pool validated coinbase-split addresses against a stale
+config network instead of the detected chain; the delegation re-fetch
+raced the job; and — the last one — `anchor_share_root` carved the
+anchor nonce out of the coinbase's extranonce, rebuilding a coinbase 8
+bytes short of its scriptSig length (unparseable), which panicked the
+miner's mining task the instant it entered anchor mode. The fix: the
+coinbase commits the FULL extranonce (well-formed); the anchor nonce sits
+in it AND mutates the anchor tx, and design B recomputes both.
 
-The REMAINING blocker — a pool↔miner SV2 schema mismatch on
-`OpenExtendedMiningChannelSuccess`. The miner's stratum-core (the
-plebhash `2026-09-16-standard-and-extended-channel-type` fork, pinned
-workspace-wide for `SupportedChannelTypes::StandardAndExtended`) added
-a `group_channel_id: u32` field to that message; the pool's
-sv2-services (gnostr-org/stratum v1.4.0) does not have it. The pool
-sends 67 bytes, the miner expects 71 and fails to parse
-(`parser error: Binary error: ReadError(67, 71)`), so the extended
-channel opens pool-side but the miner drops the success and never mines.
-Neither gnostr-org/stratum v1.4.0 rev has the field, so it is not a
-rev bump. The fix is to add `group_channel_id: u32` (after
-`extranonce_prefix`, encoded last — matching the miner's schema) to
-`OpenExtendedMiningChannelSuccess` in the pool's stratum
-(gnostr-org/stratum) and set it (0 for extended-only channels) in
-`handle_open_extended`; or align the two stratum forks. This is a
-dependency-level change on the fork the designer owns.
-
-Once that field is added, the full path is in place: rbitcoin TP →
-template with a FLAG_NONCE join → delegation → `/api/delegation` →
-miner anchor mode → re-root → pool reconstruct-verify → mutated block.
+Note: `--debug-quorum` (tiny 4s hashrate windows) makes the hashrate-BFT
+quorum flicker, which holds mining jobs and sticks the miner's job on a
+stale template so the merkle never matches — use the default (larger)
+windows for a stable quorum when verifying the anchor.
 
 ## The mechanism
 
