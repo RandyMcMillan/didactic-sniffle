@@ -28,7 +28,7 @@ use super::{CPU_THROTTLE_WINDOW_MS, NoncePartition};
 /// How often a mining task re-fetches the pool's anchor delegation while
 /// waiting for this job's delegation to arrive (it lands just after the
 /// job; see `last_delegation_fetch`).
-const DELEGATION_REFETCH_INTERVAL: Duration = Duration::from_secs(1);
+const DELEGATION_REFETCH_INTERVAL: Duration = Duration::from_millis(200);
 
 use tokio::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -390,8 +390,12 @@ async fn mine_job(
     // lands just AFTER the job reaches the miner — so the job-start fetch
     // usually sees the PREVIOUS template's delegation (a merkle mismatch)
     // and the miner would lag one template forever. Re-fetch on a timer
-    // until this job's delegation arrives.
-    let mut last_delegation_fetch = std::time::Instant::now();
+    // until this job's delegation arrives. Start in the past so the first
+    // loop iteration fetches immediately (mine_job tasks can churn faster
+    // than the interval on a fast chain, so waiting a full interval would
+    // mean never fetching).
+    let mut last_delegation_fetch =
+        std::time::Instant::now() - DELEGATION_REFETCH_INTERVAL;
 
     let mut full_extranonce =
         [active_job.extranonce_prefix.clone(), extranonce.clone()].concat();
@@ -458,6 +462,22 @@ async fn mine_job(
                                     .iter()
                                     .zip(d.merkle_path.iter())
                                     .all(|(e, h)| e.as_ref() == h);
+                            if !matches {
+                                let hx = |b: &[u8]| {
+                                    b.iter()
+                                        .map(|x| format!("{x:02x}"))
+                                        .collect::<String>()
+                                };
+                                info!(
+                                    "anchor delegation present but no match: job {} jobmp_len {} jobmp0 {} | tmpl {} dmp_len {} dmp0 {}",
+                                    job_id,
+                                    job_path.len(),
+                                    job_path.first().map(|e| hx(e.as_ref())).unwrap_or_default(),
+                                    d.template_id,
+                                    d.merkle_path.len(),
+                                    d.merkle_path.first().map(|h| hx(h)).unwrap_or_default(),
+                                );
+                            }
                             if matches && extranonce_size >= 8 {
                                 info!(
                                     "anchor delegation matched job {} (template {}) — grinding the anchor nonce",
