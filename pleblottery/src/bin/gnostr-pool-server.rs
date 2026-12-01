@@ -272,6 +272,49 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // 3. Instantiate the template provider pointing at local bitcoind and
+    // detect the network from the node BEFORE building the mining service,
+    // so the pool validates coinbase-split addresses against the ACTUAL
+    // chain rather than a possibly-stale config `network`. (The committed
+    // config defaults to regtest; on signet that mismatch made parse_split
+    // reject every signet split address, so the quorum read as unverified
+    // and the pool never sent jobs.) Defaults match the hardcoded node
+    // settings in the gnostr-pool orchestrator (regtest, RPC 18443,
+    // pleb/pleb); override with PLEBLOTTERY_BITCOIN_RPC_URL / _USER / _PASS.
+    let provider = BitcoindTemplateProvider::new(
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:18443".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_USER")
+            .unwrap_or_else(|_| "pleb".to_string()),
+        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_PASS")
+            .unwrap_or_else(|_| "pleb".to_string()),
+    );
+    let chain = match provider.fetch_chain().await {
+        Ok(chain) => {
+            println!("⛓️  bitcoind reports chain: {chain}");
+            chain
+        }
+        Err(e) => {
+            eprintln!("⚠️ Could not detect bitcoin network from bitcoind: {e}");
+            "unknown".to_string()
+        }
+    };
+    // Validate against the detected network; warn if the config disagrees.
+    if let Some(detected) = pleblottery::config::parse_bitcoin_network(&chain)
+    {
+        if let Some(declared) = config.mining_server_config.bitcoin_network {
+            if declared != detected {
+                eprintln!(
+                    "⚠️ config declares network '{}' but bitcoind is on \
+                     '{chain}'; using the detected network for validation",
+                    declared.to_core_arg()
+                );
+            }
+        }
+        config.mining_server_config.bitcoin_network = Some(detected);
+    }
+
+    // 4. Initialize and start PlebLottery Service
     let mut pleblottery_service = PlebLotteryService::new(
         config.mining_server_config.clone(),
         config.template_distribution_config.clone(),
@@ -284,44 +327,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("PlebLottery service error: {:?}", e);
         }
     });
-
-    // 4. Instantiate the template provider pointing at local bitcoind.
-    // Defaults match the hardcoded node settings in the gnostr-pool
-    // orchestrator (src/main.rs)
-    // (regtest, RPC 18443, pleb/pleb);
-    // override for other networks with PLEBLOTTERY_BITCOIN_RPC_URL /
-    // PLEBLOTTERY_BITCOIN_RPC_USER / PLEBLOTTERY_BITCOIN_RPC_PASS.
-    let provider = BitcoindTemplateProvider::new(
-        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1:18443".to_string()),
-        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_USER")
-            .unwrap_or_else(|_| "pleb".to_string()),
-        &std::env::var("PLEBLOTTERY_BITCOIN_RPC_PASS")
-            .unwrap_or_else(|_| "pleb".to_string()),
-    );
-
-    // Detect the network from the node itself instead of assuming regtest.
-    let chain = match provider.fetch_chain().await {
-        Ok(chain) => {
-            println!("⛓️  bitcoind reports chain: {chain}");
-            chain
-        }
-        Err(e) => {
-            eprintln!("⚠️ Could not detect bitcoin network from bitcoind: {e}");
-            "unknown".to_string()
-        }
-    };
-    // Cross-check the config's declared network (if any) against the node.
-    if let Some(declared) = config.mining_server_config.bitcoin_network {
-        match pleblottery::config::parse_bitcoin_network(&chain) {
-            Some(detected) if detected != declared => eprintln!(
-                "⚠️ config declares network '{}' but bitcoind is on '{chain}' — \
-                 coinbase payouts and templates are on different networks!",
-                declared.to_core_arg()
-            ),
-            _ => {}
-        }
-    }
 
     // 5. Start bridging templates in the background
     let bridge_chain = chain.clone();
