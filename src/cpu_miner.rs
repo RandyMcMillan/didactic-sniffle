@@ -165,10 +165,12 @@ pub fn start_cpu_miner(
             "http://127.0.0.1:1337/api/delegation",
         )
         // Demo observability (E3.6): a CPU miner wraps a wide nonce space
-        // far slower than the fast block cadence, so re-root the anchor on
-        // a schedule (~0.3s at the demo's per-miner hash rate) instead of
-        // waiting for a wrap. Real mining leaves this 0 (wrap-only).
-        .env("CPU_MINER__ANCHOR_REROOT_HASHES", "50000")
+        // far slower than the block cadence, so re-root the anchor on a
+        // schedule instead of waiting for a wrap. Under contention the
+        // per-miner CPU rate is a few hundred H/s, so ~500 hashes is a
+        // couple of seconds — a re-root fires well within one job window.
+        // Real mining leaves this 0 (wrap-only).
+        .env("CPU_MINER__ANCHOR_REROOT_HASHES", "500")
         .env("CPU_MINER__CPU_USAGE_PERCENT", cpu_percent.to_string())
         .env("CPU_MINER__NONCE_START", nonce_start.to_string())
         .env("CPU_MINER__NONCE_STRIDE", miners_total.to_string())

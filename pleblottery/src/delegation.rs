@@ -149,8 +149,15 @@ pub fn anchor_share_root(
     if full_extranonce.len() < 8 {
         return None;
     }
-    let (cb_part, anchor_nonce) =
-        full_extranonce.split_at(full_extranonce.len() - 8);
+    // The anchor nonce is the last 8 bytes of the full extranonce. The
+    // coinbase commits the FULL extranonce (well-formed — the job's
+    // coinbase_tx_prefix/suffix are built for the whole extranonce space,
+    // so rebuilding with only the coinbase part would be 8 bytes short and
+    // unparseable). The anchor nonce thus appears in the coinbase's
+    // extranonce AND mutates the anchor tx; design B recomputes both. The
+    // coinbase part stays 0 in anchor mode, so the anchor nonce is the
+    // miner's only degree of freedom.
+    let anchor_nonce = &full_extranonce[full_extranonce.len() - 8..];
     // The mutated anchor (the share's nonce at the delegation offset).
     let mut mutated_anchor = delegation.tx_bytes.clone();
     mutated_anchor[delegation.nonce_offset..delegation.nonce_offset + 8]
@@ -172,13 +179,13 @@ pub fn anchor_share_root(
         });
     }
     let commitment = witness_commitment(&merkle_root(&wtxids));
-    // Rebuild the coinbase (prefix + coinbase part + suffix) with the new
-    // witness commitment.
+    // Rebuild the coinbase (prefix + full extranonce + suffix) with the
+    // new witness commitment.
     let mut coinbase = Vec::with_capacity(
-        coinbase_prefix.len() + cb_part.len() + coinbase_suffix.len(),
+        coinbase_prefix.len() + full_extranonce.len() + coinbase_suffix.len(),
     );
     coinbase.extend_from_slice(coinbase_prefix);
-    coinbase.extend_from_slice(cb_part);
+    coinbase.extend_from_slice(full_extranonce);
     coinbase.extend_from_slice(coinbase_suffix);
     let coinbase = replace_witness_commitment(&coinbase, &commitment)?;
     let coinbase_txid = txid_of(&coinbase)?;
@@ -531,12 +538,11 @@ mod tests {
         let d = detect_delegation(&txs).unwrap();
         let anchor_nonce = 0xdeadbeefu64;
         // The miner's full extranonce is [coinbase part | anchor nonce];
-        // the coinbase commits only the coinbase part (the anchor nonce
-        // lives in the anchor tx, not the coinbase).
-        let cb_part = b"pool-prefix";
-        let (prefix, suffix, _coinbase_full) = coinbase_parts(cb_part);
-        let mut full_extranonce = cb_part.to_vec();
+        // the coinbase commits the FULL extranonce (well-formed), and the
+        // anchor nonce also mutates the anchor tx.
+        let mut full_extranonce = b"pool-prefix".to_vec();
         full_extranonce.extend_from_slice(&anchor_nonce.to_le_bytes());
+        let (prefix, suffix, _coinbase_full) = coinbase_parts(&full_extranonce);
         let (root, coinbase, mutated_anchor) = anchor_share_root(
             &prefix,
             &suffix,
@@ -590,18 +596,17 @@ mod tests {
     fn anchor_root_matches_the_miner_vector() {
         let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
         let d = detect_delegation(&txs).unwrap();
-        let cb_part = b"pool-prefix";
-        let (prefix, suffix, _coinbase_full) = coinbase_parts(cb_part);
-        let mut full_extranonce = cb_part.to_vec();
+        let mut full_extranonce = b"pool-prefix".to_vec();
         full_extranonce.extend_from_slice(&42u64.to_le_bytes());
+        let (prefix, suffix, _coinbase_full) = coinbase_parts(&full_extranonce);
         let (root, _coinbase, _mutated) =
             anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
                 .expect("reconstruction succeeds");
         let expected: [u8; 32] = [
-            0xa2, 0x6a, 0xbb, 0xde, 0x2f, 0x7d, 0x42, 0x76, 0x0c, 0x12,
-            0xaa, 0xe1, 0x92, 0x0f, 0x5f, 0x34, 0x17, 0x46, 0x87, 0x6f,
-            0x5f, 0x2c, 0xf1, 0x73, 0xed, 0xb3, 0xe1, 0xfe, 0xd4, 0x80,
-            0x30, 0x1f,
+            0x5c, 0x3d, 0x2a, 0xdd, 0xe7, 0xe0, 0xc9, 0xe3, 0xc4, 0xa4,
+            0x60, 0xa9, 0x1d, 0xf6, 0xee, 0x02, 0x50, 0xc5, 0x0b, 0x26,
+            0x21, 0xcf, 0x2e, 0xde, 0xde, 0xe7, 0xd3, 0x26, 0x19, 0x7c,
+            0x33, 0x23,
         ];
         assert_eq!(
             root, expected,
