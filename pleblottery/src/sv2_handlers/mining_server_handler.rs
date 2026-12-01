@@ -974,6 +974,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     .clone()
                     .try_into()
                     .expect("could not parse extranonce prefix"),
+                group_channel_id: 0,
             };
             let nominal_hashrate = extended_channel.get_nominal_hashrate();
             self.register_extended_channel(
@@ -1084,6 +1085,7 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                 .clone()
                 .try_into()
                 .expect("could not parse extranonce prefix"),
+            group_channel_id: 0,
         };
 
         messages.push(AnyMessage::Mining(

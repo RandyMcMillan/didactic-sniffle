@@ -913,7 +913,7 @@ checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
 [[package]]
 name = "binary_codec_sv2"
 version = "2.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "buffer_sv2 2.0.0",
 ]
@@ -921,7 +921,7 @@ dependencies = [
 [[package]]
 name = "binary_sv2"
 version = "3.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_codec_sv2",
  "derive_codec_sv2 1.1.1",
@@ -1155,7 +1155,7 @@ dependencies = [
 [[package]]
 name = "buffer_sv2"
 version = "2.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "aes-gcm",
 ]
@@ -1403,7 +1403,7 @@ dependencies = [
 [[package]]
 name = "codec_sv2"
 version = "2.1.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
  "buffer_sv2 2.0.0",
@@ -1444,7 +1444,7 @@ dependencies = [
 [[package]]
 name = "common_messages_sv2"
 version = "5.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
 ]
@@ -1519,7 +1519,7 @@ dependencies = [
 [[package]]
 name = "config-helpers"
 version = "0.1.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "miniscript 12.3.8",
  "roles_logic_sv2",
@@ -1917,7 +1917,7 @@ checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 [[package]]
 name = "derive_codec_sv2"
 version = "1.1.1"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_codec_sv2",
 ]
@@ -2136,7 +2136,7 @@ dependencies = [
 [[package]]
 name = "error_handling"
 version = "1.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 
 [[package]]
 name = "etcetera"
@@ -2300,7 +2300,7 @@ dependencies = [
 [[package]]
 name = "framing_sv2"
 version = "5.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
  "buffer_sv2 2.0.0",
@@ -3117,7 +3117,7 @@ dependencies = [
 [[package]]
 name = "integration_tests_sv2"
 version = "0.1.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "config-helpers",
@@ -3198,7 +3198,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jd_client"
 version = "0.1.4"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "async-recursion 0.3.2",
@@ -3237,7 +3237,7 @@ dependencies = [
 [[package]]
 name = "jd_server"
 version = "0.1.3"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "buffer_sv2 2.0.0",
@@ -3324,7 +3324,7 @@ dependencies = [
 [[package]]
 name = "job_declaration_sv2"
 version = "4.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
 ]
@@ -3395,7 +3395,7 @@ dependencies = [
 [[package]]
 name = "key-utils"
 version = "1.2.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "bs58",
  "rand 0.8.8",
@@ -3645,7 +3645,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 [[package]]
 name = "mining_device"
 version = "0.1.3"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "async-recursion 0.3.2",
@@ -3665,7 +3665,7 @@ dependencies = [
 [[package]]
 name = "mining_device_sv1"
 version = "0.1.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "num-bigint",
@@ -3683,7 +3683,7 @@ dependencies = [
 [[package]]
 name = "mining_sv2"
 version = "4.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
 ]
@@ -3778,7 +3778,7 @@ dependencies = [
 [[package]]
 name = "network_helpers_sv2"
 version = "4.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "codec_sv2 2.1.0",
@@ -3824,7 +3824,7 @@ checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 [[package]]
 name = "noise_sv2"
 version = "1.4.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
@@ -4393,7 +4393,7 @@ dependencies = [
 [[package]]
 name = "pool_sv2"
 version = "0.1.3"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "async-recursion 1.2.0",
@@ -4540,7 +4540,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls 0.23.46",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4579,7 +4579,7 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.6.5",
+ "socket2 0.5.10",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -5008,7 +5008,7 @@ dependencies = [
 [[package]]
 name = "roles_logic_sv2"
 version = "3.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "bitcoin",
  "chacha20poly1305",
@@ -5038,7 +5038,7 @@ dependencies = [
 [[package]]
 name = "rpc_sv2"
 version = "1.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "base64 0.21.7",
  "hex",
@@ -5919,7 +5919,7 @@ dependencies = [
 [[package]]
 name = "stratum-common"
 version = "3.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "network_helpers_sv2",
  "roles_logic_sv2",
@@ -6009,7 +6009,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sv1_api"
 version = "1.0.1"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
  "bitcoin_hashes 0.3.2",
@@ -6209,7 +6209,7 @@ dependencies = [
 [[package]]
 name = "template_distribution_sv2"
 version = "3.1.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "binary_sv2 3.0.0",
 ]
@@ -6699,7 +6699,7 @@ dependencies = [
 [[package]]
 name = "translator_sv2"
 version = "1.0.0"
-source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#0b083ab9411a8a4c74421e90134b77410759b6df"
+source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
 dependencies = [
  "async-channel",
  "async-recursion 0.3.2",
@@ -7259,7 +7259,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
