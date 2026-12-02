@@ -325,6 +325,7 @@ pub fn cluster_mesh(
         paths::ipfs_home(),
         paths::debug_quorum(),
         args.net(),
+        &args.signetchallenge,
     );
     sidecars::start_mempool_feed(
         nodes[0].handle.clone(),
@@ -448,7 +449,6 @@ pub fn start_mining_stack(
         });
     }
     pool_server::start_mining_status(paths::ipfs_home());
-    pool_server::peer_tp_bitcoind(btc_node.p2p_port);
     // The audit trail (jobs pipeline, P4): each new verified split
     // becomes signed legs + an OP_RETURN anchor, gossiped on the
     // control topic and appended to payout-audit.jsonl — both
@@ -699,6 +699,11 @@ pub fn run() {
         &args.signetchallenge,
         args.mempool_size_mb,
     );
+    // Bootstrap BEFORE the pool server starts: rbitcoin's TP serves no
+    // templates until a fresh tip connects (its IBD/mempool gates), so a
+    // fresh minable chain gets one kick block — every block after this
+    // one is the pool's (no-op on networks rbitcoin cannot mint).
+    chain::kick_bootstrap_block(net, &args.signetchallenge);
     // Chain-node supervisor: rbitcoin 0.9.99 SHUTS ITSELF DOWN by
     // design when IBD ends incomplete ("catch-up not complete — skip
     // tip mode; restart to resume IBD" — hit live when a fresh

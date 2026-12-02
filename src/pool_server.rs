@@ -1,11 +1,12 @@
-//! pleblottery pool server launcher + Template Provider peering.
+//! pleblottery pool server launcher.
 //!
 //! Extracted from `gnostr-pool-orchestrator`. Builds the pool server, injects
 //! the consensus coinbase split and an optional payout override via a
 //! generated config copy (the committed config.toml stays untouched), tracks
-//! the real process, and waits for the sv2 listen line. `peer_tp_bitcoind`
-//! syncs the TP's private bitcoind onto the main chain so pool blocks land
-//! where the miner wallet watches.
+//! the real process, and waits for the sv2 listen line. The pool mines the
+//! orchestrator's chain: `PLEBLOTTERY_TP_ADDR` points it at rbitcoin-node's
+//! SV2 template provider, so pool-found blocks land on the chain the status
+//! line, the wallets, and the dashboard all watch.
 
 use crate::chain::{self, btc};
 use crate::child_reaper::{pid_alive, track};
@@ -162,6 +163,12 @@ pub fn start_pool_server(
             .to_string_lossy()
             .into_owned(),
     ));
+    // Mine the orchestrator's chain, never a private one: point the pool
+    // at rbitcoin-node's SV2 template provider. Without this the pool
+    // spawns its own bitcoind TP and "mined" blocks land on a private
+    // chain nobody watches (the rbitcoin-TP handshake this needed was
+    // fixed in the E3.6 arc — see docs/ANCHOR_NONCE.md).
+    envs.push(("PLEBLOTTERY_TP_ADDR".into(), chain::SV2_TP_ADDR.into()));
     if debug_quorum {
         // Debug quorum: the pool picks the split up on the next template
         // from the Template Provider; a 2s TP template interval makes
@@ -268,88 +275,4 @@ fn pool_log_tail() -> String {
                 .join("\n")
         })
         .unwrap_or_else(|e| format!("({}: {e})", log_path().display()))
-}
-
-/// Peer the Template Provider's bitcoind with the main node so blocks the
-/// pool finds land on the chain the miner wallet watches. The TP spawns its
-/// own bitcoind (datadir .bitcoin-<sv2port>, RPC sv2port+1) on a fresh chain;
-/// addnode right after boot syncs it onto the main chain.
-pub fn peer_tp_bitcoind(p2p_port: u16) {
-    let Ok(log) = std::fs::read_to_string(log_path()) else {
-        return;
-    };
-    let Some(pos) = log.find("Template Provider running at 127.0.0.1:") else {
-        return;
-    };
-    let rest = &log[pos + "Template Provider running at 127.0.0.1:".len()..];
-    let port_str: String =
-        rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let Ok(sv2_port) = port_str.parse::<u16>() else {
-        return;
-    };
-    let tp_dir = root()
-        .join("pleblottery/template-provider")
-        .join(format!(".bitcoin-{sv2_port}"));
-    let tp_rpc = sv2_port + 1;
-    let cookie = tp_dir.join("regtest/.cookie");
-    for _ in 0..30 {
-        if cookie.exists() {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if !cookie.exists() {
-        eprintln!("warning: could not peer TP bitcoind with the main node;");
-        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
-        return;
-    }
-    // The cookie file appears slightly before the RPC accepts calls; retry
-    // the peering instead of giving up on the first transient refusal.
-    let mut ok = false;
-    for _ in 0..30 {
-        ok = util::run(
-            "bitcoin-cli",
-            &[
-                &format!("-datadir={}", tp_dir.display()),
-                "-regtest",
-                &format!("-rpcport={tp_rpc}"),
-                "addnode",
-                &format!("127.0.0.1:{p2p_port}"),
-                "add",
-            ],
-        )
-        .is_some();
-        if ok {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    if !ok {
-        eprintln!("warning: could not peer TP bitcoind with the main node;");
-        eprintln!("         pool-mined blocks will not reach the miner wallet's chain.");
-        return;
-    }
-    println!("TP bitcoind peered with main node — pool blocks land on the main chain.");
-    // Wait until the TP has synced the main chain so the miner starts on the
-    // real tip instead of a stale private chain (best effort).
-    let target: u64 = btc(&["getblockcount"])
-        .and_then(|h| h.parse().ok())
-        .unwrap_or(0);
-    for _ in 0..60 {
-        let h: u64 = util::run(
-            "bitcoin-cli",
-            &[
-                &format!("-datadir={}", tp_dir.display()),
-                "-regtest",
-                &format!("-rpcport={tp_rpc}"),
-                "getblockcount",
-            ],
-        )
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-        if h >= target {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(1));
-    }
 }

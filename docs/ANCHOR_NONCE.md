@@ -44,6 +44,17 @@ quorum flicker, which holds mining jobs and sticks the miner's job on a
 stale template so the merkle never matches — use the default (larger)
 windows for a stable quorum when verifying the anchor.
 
+Since the E3.6 arc the orchestrator wires this itself: it always launches
+the pool server with `PLEBLOTTERY_TP_ADDR` pointing at rbitcoin-node's TP
+(`src/pool_server.rs`), so the pool mines the orchestrator's chain on
+every network and SubmitSolution lands pool-found blocks on it. The
+pool's embedded bitcoind provider remains only for standalone pool
+development. On minable chains (regtest, OP_TRUE custom signet) the
+orchestrator also mines ONE bootstrap block at boot
+(`chain::kick_bootstrap_block`): rbitcoin's TP holds templates until a
+fresh tip connects (its IBD/mempool gates), and a fresh private chain
+has no other block source — without the kick the pool waits forever.
+
 ## The mechanism
 
 ![The anchor nonce — a gaps miner re-roots without asking anyone](assets/anchor-nonce.svg)

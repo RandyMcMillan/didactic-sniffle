@@ -95,13 +95,20 @@ impl BitcoindTemplateProvider {
         Ok(info.chain)
     }
 
-    /// Polls `bitcoind` for `getblocktemplate`.
+    /// Polls `bitcoind` for `getblocktemplate`. Signet nodes require the
+    /// signet rule set (Core and rbitcoin both 500 without it).
     pub async fn fetch_template(
         &self,
+        chain: &str,
     ) -> Result<BlockTemplate, Box<dyn std::error::Error + Send + Sync>> {
+        let rules: &[&str] = if chain == "signet" {
+            &["segwit", "signet"]
+        } else {
+            &["segwit"]
+        };
         self.rpc_call(
             "getblocktemplate",
-            serde_json::json!([{"rules": ["segwit"]}]),
+            serde_json::json!([{"rules": rules}]),
         )
         .await
     }
@@ -118,7 +125,7 @@ impl BitcoindTemplateProvider {
         let mut last_hash = String::new();
 
         loop {
-            match self.fetch_template().await {
+            match self.fetch_template(chain).await {
                 Ok(template) => {
                     if template.previousblockhash != last_hash {
                         println!(
@@ -181,12 +188,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // never fires. auth_pk stays unset (unauthenticated), matching the
     // committed config.
     //
-    // KNOWN BLOCKER (E3.6): pointing this at rbitcoin-node's TP
-    // (127.0.0.1:8442) does NOT yet work — the sv2-services TP client and
-    // rbitcoin's TP fail the handshake (connect then instant disconnect,
-    // `FailedToInitiateConnection`, sv2_builds stays 0) and the pool
-    // service exits. The path is kept for a compatible external TP; the
-    // rbitcoin-TP interop is a separate fix.
+    // The orchestrator ALWAYS sets PLEBLOTTERY_TP_ADDR to rbitcoin-node's
+    // TP (127.0.0.1:8442): the pool then mines the orchestrator's chain
+    // and SubmitSolution lands pool-found blocks on it. The sv2-services
+    // client ↔ rbitcoin TP handshake this required was fixed in the E3.6
+    // arc (setup_connection_flags=0, group_channel_id) and is verified
+    // live. The embedded provider remains for standalone pool development
+    // only — blocks mined there reach no other node.
     let (_tp, tp_address) = match std::env::var("PLEBLOTTERY_TP_ADDR") {
         Ok(addr) if !addr.trim().is_empty() => {
             println!("📦 Using external SV2 Template Provider at {addr}");

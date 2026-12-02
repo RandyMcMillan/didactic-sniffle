@@ -1649,7 +1649,16 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
             .as_ref()
             .and_then(|d| anchor_verdict(d, &extended_channel, &m))
         {
-            Some(AnchorOutcome::Share(result)) => result,
+            Some(AnchorOutcome::Share(Ok(valid))) => Ok(valid),
+            // A share that is not a valid anchor-carve may still be a
+            // plain share from a miner that is not grinding the anchor —
+            // the delegation is an opt-in for gaps miners, not a
+            // requirement, and a miner that never fetched it (or whose
+            // job predates it) grinds the standard root. Verify those the
+            // standard way instead of rejecting them outright.
+            Some(AnchorOutcome::Share(Err(_))) | None => {
+                extended_channel.validate_share(m.clone())
+            }
             Some(AnchorOutcome::Block {
                 template_id,
                 header,
@@ -1703,7 +1712,6 @@ impl Sv2MiningServerHandler for PlebLotteryMiningServerHandler {
                     )),
                 )));
             }
-            None => extended_channel.validate_share(m.clone()),
         };
 
         match share_validation_result {

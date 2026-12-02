@@ -424,6 +424,14 @@ impl ChainNet {
         self == ChainNet::Signet && challenge != SIGNET_CHALLENGE_DEFAULT
     }
 
+    /// Whether rbitcoin can mint blocks on this network itself: regtest,
+    /// or the OP_TRUE custom signet (the keyless challenge). These are the
+    /// chains the pool bootstraps with a kick block.
+    pub fn pool_mintable(self, challenge: &str) -> bool {
+        self.bootstrap()
+            || (self == ChainNet::Signet && challenge == SIGNET_CHALLENGE_OP_TRUE)
+    }
+
     /// The mesh namespace scope for this chain configuration: a custom
     /// signet scopes by its challenge fingerprint so a global and a
     /// custom signet demo never share topics; every other chain keeps
@@ -1964,6 +1972,51 @@ fn note_text(from: &str, to: &str, origin: &str, tick: u64) -> String {
 /// block is the private-chain harness. In the real flow the pool is
 /// one miner among many — its joins compete for inclusion like any
 /// transaction, and the fee goes to whoever finds the block.
+/// One bootstrap block on a minable chain, mined at boot BEFORE the pool
+/// server starts. rbitcoin's SV2 TP holds templates while the node is in
+/// IBD or its mempool is unmaintained — both gates clear only when a
+/// fresh tip connects, and on a fresh private chain nothing else can
+/// produce that first block: without the kick the pool waits forever
+/// for templates that never come (the fresh-custom-signet deadlock).
+/// Regtest and the OP_TRUE custom signet only — the chains rbitcoin can
+/// mint itself. Loud by design: every block after this one is the pool's.
+pub fn kick_bootstrap_block(net: ChainNet, challenge: &str) {
+    if !net.pool_mintable(challenge) {
+        return;
+    }
+    let addr = net.payout_addr().to_string();
+    for attempt in 1..=30 {
+        match btc(&["generatetoaddress", "1", &addr]) {
+            Some(h) => {
+                let hash = serde_json::from_str::<serde_json::Value>(&h)
+                    .ok()
+                    .and_then(|v| {
+                        v.get(0).and_then(|x| x.as_str().map(String::from))
+                    })
+                    .unwrap_or(h);
+                log::info!(
+                    "bootstrap: kick block {hash} — TP gates open, \
+                     the pool mines from here"
+                );
+                println!(
+                    "bootstrap: kick block {hash} — pool templates live"
+                );
+                return;
+            }
+            None => {
+                if attempt == 30 {
+                    log::warn!(
+                        "bootstrap: kick block failed {attempt} times — \
+                         the pool may hold for templates"
+                    );
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
 pub fn start_signet_minter(secs: u16, net: ChainNet) {
     if secs == 0 || net != ChainNet::Signet {
         return;
@@ -3406,6 +3459,7 @@ pub fn start_reward_split(
     ipfs_home: PathBuf,
     debug: bool,
     net: ChainNet,
+    challenge: &str,
 ) {
     if pool_names.is_empty() {
         return;
@@ -3413,7 +3467,12 @@ pub fn start_reward_split(
     let stale_after = if debug { 60.0 } else { 180.0 };
     let interval = if debug { 2 } else { 10 };
     let kick_addr = net.payout_addr().to_string();
-    let kick = net.bootstrap();
+    // The kick block unfreezes the TP's template activation after the
+    // quorum hold (the TP only emits SetNewPrevHash on a tip change) — on
+    // any chain rbitcoin can mint, not just regtest. Without it a fresh
+    // custom signet verifies the quorum and then starves: no new template,
+    // no jobs, no blocks.
+    let kick = net.pool_mintable(challenge);
     std::thread::spawn(move || {
         let mut last_summary = String::new();
         let mut first_score_at: Option<f64> = None;
