@@ -26,6 +26,7 @@ use stratum_apps::stratum_core::mining_sv2::{
     UpdateChannelErrorOwned,
 };
 use stratum_apps::stratum_core::parsers_sv2::Tlv;
+use stratum_apps::utils::types::{Message, OutboundFrame};
 use tracing::{debug, error, info};
 
 impl ChannelManager {
@@ -132,6 +133,8 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             "Received OpenStandardMiningChannel.Success: {}",
             open_standard_mining_channel_success
         );
+        self.pending_opens
+            .remove(&open_standard_mining_channel_success.request_id);
 
         let extranonce_prefix = match ExtranoncePrefix::from_wire(
             open_standard_mining_channel_success
@@ -202,6 +205,8 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             "Received OpenExtendedMiningChannel.Success: {}",
             open_extended_mining_channel_success
         );
+        self.pending_opens
+            .remove(&open_extended_mining_channel_success.request_id);
 
         let extranonce_prefix = match ExtranoncePrefix::from_wire(
             open_extended_mining_channel_success
@@ -277,6 +282,48 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
             "Received OpenMiningChannel.Error: {}",
             open_standard_mining_channel_error
         );
+        // The pool holds channel opens while it has no template (the TP's
+        // IBD gate on a fresh chain, a slow pool boot): re-send the
+        // pending request after a short delay. Each rejection re-arms one
+        // retry, so the open lands as soon as the pool is ready; Success
+        // removes the pending entry and stops the chain.
+        if open_standard_mining_channel_error.error_code.as_utf8_or_hex()
+            == "not-ready-to-open-channel"
+        {
+            let request_id = open_standard_mining_channel_error.request_id;
+            if let Some(request) =
+                self.pending_opens.get(&request_id).cloned()
+            {
+                let sender = self.upstream_sender.clone();
+                let token = self.cancellation_token.clone();
+                let delay = self.open_retry_delay;
+                info!(
+                    "pool not ready — retrying channel open {request_id} \
+                     in {}s",
+                    delay.as_secs()
+                );
+                tokio::spawn(async move {
+                    tokio::select! {
+                        _ = token.cancelled() => {}
+                        _ = tokio::time::sleep(delay) => {
+                            match OutboundFrame::from_message(
+                                Message::Mining(request),
+                            ) {
+                                Ok(frame) => {
+                                    let _ = sender.send(frame).await;
+                                }
+                                Err(e) => {
+                                    error!(
+                                        "could not rebuild the channel \
+                                         open: {e}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
         Ok(())
     }
 
@@ -1658,5 +1705,101 @@ mod tests {
             Err(Sv2CpuMinerError::StandardJobsOnly("NewExtendedMiningJob"))
         ));
         assert!(future_job_ids(&handler, 2).is_empty());
+    }
+
+    fn not_ready_error(request_id: u32) -> OpenMiningChannelErrorOwned {
+        OpenMiningChannelErrorOwned {
+            request_id,
+            error_code: "not-ready-to-open-channel"
+                .to_string()
+                .try_into()
+                .unwrap(),
+        }
+    }
+
+    // The pool holds channel opens while it has no template (the TP's IBD
+    // gate on a fresh chain): a not-ready rejection must re-send the
+    // pending open, or the miner never mines on a slow-booting pool.
+    #[tokio::test]
+    async fn not_ready_rejection_retries_the_pending_open() {
+        let (mut handler, receiver) = handler(false);
+        handler.open_retry_delay = std::time::Duration::from_millis(50);
+        handler.open_channels(0, 1, 1.0).await.unwrap();
+        // the initial open
+        receiver.recv().await.unwrap();
+        assert!(handler.pending_opens.contains_key(&0));
+
+        handler
+            .handle_open_mining_channel_error(None, not_ready_error(0), None)
+            .await
+            .unwrap();
+
+        // the retry re-sends the same request after the delay
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            receiver.recv().await
+        })
+        .await
+        .expect("the not-ready rejection must re-send the open")
+        .unwrap();
+        // still pending: only a Success clears it
+        assert!(handler.pending_opens.contains_key(&0));
+    }
+
+    #[tokio::test]
+    async fn success_clears_the_pending_open_and_stops_retries() {
+        let (mut handler, receiver) = handler(false);
+        handler.open_retry_delay = std::time::Duration::from_millis(50);
+        handler.open_channels(0, 1, 1.0).await.unwrap();
+        receiver.recv().await.unwrap();
+
+        handler
+            .handle_open_extended_mining_channel_success(
+                None,
+                OpenExtendedMiningChannelSuccessOwned {
+                    request_id: 0,
+                    channel_id: 2,
+                    target: [0xFF_u8; 32].into(),
+                    extranonce_prefix: vec![0_u8; 32].try_into().unwrap(),
+                    group_channel_id: 1,
+                    extranonce_size: 8,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(handler.pending_opens.is_empty());
+
+        // an error for an already-open request spawns no retry
+        handler
+            .handle_open_mining_channel_error(None, not_ready_error(0), None)
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn other_open_errors_do_not_retry() {
+        let (mut handler, receiver) = handler(false);
+        handler.open_retry_delay = std::time::Duration::from_millis(50);
+        handler.open_channels(0, 1, 1.0).await.unwrap();
+        receiver.recv().await.unwrap();
+
+        handler
+            .handle_open_mining_channel_error(
+                None,
+                OpenMiningChannelErrorOwned {
+                    request_id: 0,
+                    error_code: "max-target-out-of-range"
+                        .to_string()
+                        .try_into()
+                        .unwrap(),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(receiver.try_recv().is_err());
     }
 }

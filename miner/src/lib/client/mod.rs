@@ -119,7 +119,16 @@ impl Sv2CpuMiner {
                         Err(_) => {
                             error!("Connection closed by server");
                             self.cancellation_token.cancel();
-                            return Ok(());
+                            // A server-side drop is transient (the pool
+                            // respawns under its supervisor): surface it
+                            // as an I/O error so the binary's reconnect
+                            // loop kicks in instead of exiting cleanly.
+                            return Err(Sv2CpuMinerError::Io(
+                                std::io::Error::new(
+                                    std::io::ErrorKind::ConnectionAborted,
+                                    "connection closed by server",
+                                ),
+                            ));
                         }
                     }
                 }

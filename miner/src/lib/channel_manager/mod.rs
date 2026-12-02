@@ -37,6 +37,14 @@ pub struct ChannelManager {
     extended_channels: HashMap<u32, ExtendedChannelMiner>,
     standard_channels: HashMap<u32, StandardChannelMiner>,
     group_channels: HashMap<u32, GroupChannel>,
+    /// Open requests awaiting their Success, keyed by request_id. A
+    /// `not-ready-to-open-channel` rejection re-sends the pending request
+    /// (the pool holds channel opens while it has no template — e.g. the
+    /// TP's IBD gate on a fresh chain); Success removes the entry.
+    pending_opens: HashMap<u32, MiningOwned>,
+    /// Delay before the not-ready retry re-sends a pending open. A field
+    /// so tests can shrink it.
+    open_retry_delay: std::time::Duration,
     upstream_sender: async_channel::Sender<OutboundFrame>,
     cancellation_token: CancellationToken,
 }
@@ -70,6 +78,8 @@ impl ChannelManager {
             extended_channels: HashMap::new(),
             standard_channels: HashMap::new(),
             group_channels: HashMap::new(),
+            pending_opens: HashMap::new(),
+            open_retry_delay: std::time::Duration::from_secs(5),
             upstream_sender,
             cancellation_token,
         }
@@ -107,9 +117,15 @@ impl ChannelManager {
             };
             let frame = OutboundFrame::from_message(Message::Mining(
                 MiningOwned::OpenStandardMiningChannel(
-                    open_standard_mining_channel,
+                    open_standard_mining_channel.clone(),
                 ),
             ))?;
+            self.pending_opens.insert(
+                i as u32,
+                MiningOwned::OpenStandardMiningChannel(
+                    open_standard_mining_channel,
+                ),
+            );
             self.upstream_sender.send(frame).await?;
         }
 
@@ -135,9 +151,15 @@ impl ChannelManager {
             };
             let frame = OutboundFrame::from_message(Message::Mining(
                 MiningOwned::OpenExtendedMiningChannel(
-                    open_extended_mining_channel,
+                    open_extended_mining_channel.clone(),
                 ),
             ))?;
+            self.pending_opens.insert(
+                i as u32 + n_standard_channels as u32,
+                MiningOwned::OpenExtendedMiningChannel(
+                    open_extended_mining_channel,
+                ),
+            );
             self.upstream_sender.send(frame).await?;
         }
 

@@ -18,25 +18,40 @@ async fn main() -> ExitCode {
 
     init_logging(config.log_file.as_deref());
 
-    // Create and start the client
-    let mut client = Sv2CpuMiner::new(config).await;
-
-    // Use tokio::select to wait for either client completion or Ctrl+C
-    let exit_code = tokio::select! {
-        result = client.start() => match result {
-            Ok(()) => ExitCode::SUCCESS,
+    // A refused/dropped connection is not fatal: the pool server may
+    // still be booting (its binary builds first) or respawning under its
+    // supervisor — reconnect with a short backoff instead of exiting and
+    // leaving the pool with no hashrate. Fatal (config/protocol) errors
+    // still exit.
+    let exit_code = loop {
+        let mut client = Sv2CpuMiner::new(config.clone()).await;
+        let result = tokio::select! {
+            result = client.start() => result,
+            _ = tokio::signal::ctrl_c() => {
+                tracing::info!("Received Ctrl+C, shutting down...");
+                client.shutdown().await;
+                break ExitCode::SUCCESS;
+            }
+        };
+        match result {
+            Ok(()) => {
+                client.shutdown().await;
+                break ExitCode::SUCCESS;
+            }
+            Err(cpu_miner_sv2::error::Sv2CpuMinerError::Io(e)) => {
+                tracing::error!(
+                    "Client connection error: {e} — reconnecting in 5s"
+                );
+                client.shutdown().await;
+                tokio::time::sleep(std::time::Duration::from_secs(5))
+                    .await;
+            }
             Err(e) => {
                 tracing::error!("Client error: {e}");
-                ExitCode::FAILURE
+                client.shutdown().await;
+                break ExitCode::FAILURE;
             }
-        },
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("Received Ctrl+C, shutting down...");
-            ExitCode::SUCCESS
         }
     };
-
-    // Shutdown the client
-    client.shutdown().await;
     exit_code
 }
