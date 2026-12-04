@@ -27,6 +27,7 @@ pub mod topics_spec;
 pub mod util;
 pub mod verify_share_spec;
 pub mod weeble;
+pub mod weeble_spec;
 
 use std::ffi::{c_char, CStr, CString};
 use std::os::raw::c_int;
