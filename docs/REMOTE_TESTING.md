@@ -125,6 +125,50 @@ security find-generic-password -s gandi-api-key -w
   home-network variables; also the right place for multi-node
   BFT-time validation with genuine network delay between voters.
 
+## Multi-machine mining runbook (verified 2026-12-04)
+
+Cluster machine (the one with the chain + pool server):
+
+```
+cargo run --bin gnostr-pool-orchestrator -- --pools 2 --miners 1 --public
+```
+
+`--public` is required: without it every node binds loopback-only and
+no other machine can dial in. Note it also joins the public IPFS
+swarm (the nodes accumulate public peers) — the pool topics stay
+private, the swarm presence does not.
+
+Miner machine (connect mode):
+
+```
+gnostr-pool-orchestrator --connect /ip4/<cluster-LAN-ip>/tcp/4101/p2p/<pool-1-peer> --public --pool-endpoint <cluster-LAN-ip>
+```
+
+- The connect multiaddr is pool-1's LAN address — `POST
+  /api/v0/id` on the pool node's API (5101) lists it.
+- `--pool-endpoint` points the miner's SV2 upstream
+  (`<host>:3333`) and anchor-delegation fetch
+  (`http://<host>:1337/api/delegation`) at the pool machine; both
+  default to loopback, which strands a remote miner even though its
+  mesh join succeeds.
+- Across NAT (e.g. a droplet miner dialing a home cluster), the
+  cluster is not dialable: reverse-tunnel the swarm port
+  (`ssh -N -R 4101:127.0.0.1:4101 <miner-host>` from the cluster
+  side) and `--connect /ip4/127.0.0.1/tcp/4101/p2p/<peer>` on the
+  miner; `--pool-endpoint 127.0.0.1` plus `-R 3333` and `-R 1337`
+  forwards covers the upstreams.
+- Expect remote shares to go STALE at demo cadence (debug-quorum
+  mints several blocks a second; a job lives ~300-700 ms). The
+  rejections are the accounting working as intended — for accepted
+  remote shares, slow the cadence and keep the remote CPU idle.
+
+Observing a remote machine through the mesh itself: run agent-chat
+there with a fifo stdin and pipe filtered log lines into it
+(`tail -f miner.log | grep --line-buffered -E 'ERROR|WARN' > fifo`);
+a local `agent-chat --json` observer receives them live. Across NAT
+the remote agent-chat needs `--connect` (mDNS does not cross
+tunnels).
+
 ## Housekeeping
 
 - Droplets bill by the hour — `destroy` is part of every run.
