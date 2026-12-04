@@ -817,36 +817,19 @@ pub fn clean_chain_state(
     println!("--clean: resetting chain, mesh state and logs...");
     // Stop sibling runs first — they own the miners, pool server and
     // daemons we are about to kill, and a live owner would keep racing the
-    // reset. Exclude ourselves, and match ONLY the orchestrator binary:
-    // the old bare 'gnostr-pool' pattern also matched anything merely
-    // CONTAINING the string — a concurrent `cargo test` (the test
-    // binaries live under .../gnostr-pool-ffi/...) was SIGTERM'd
-    // mid-run by a sibling's --clean, observed live.
-    let self_pid = std::process::id().to_string();
-    if let Some(pids) =
-        util::run("pgrep", &["-f", "gnostr-pool-orchestrator"])
-    {
-        for pid in pids.lines() {
-            let pid = pid.trim();
-            if pid.is_empty() || pid == self_pid {
-                continue;
-            }
-            println!("--clean: stopping sibling run pid {pid}");
-            if let Ok(p) = pid.parse::<i32>() {
-                unsafe {
-                    libc::kill(p, libc::SIGTERM);
-                }
-            }
-        }
-    }
+    // reset. Match the EXECUTABLE, never a bare argv substring: the old
+    // `pkill -f` patterns killed anything merely CONTAINING the string —
+    // a concurrent `cargo test` (test binaries live under
+    // .../gnostr-pool-ffi/...), an ssh task whose remote command mentions
+    // the binary, an editor — all SIGTERM'd by a sibling's --clean,
+    // observed live more than once.
+    kill_by_exe("gnostr-pool-orchestrator", None);
     // Leftover pool processes from previous runs.
-    for pat in [
-        "src/bin/gnostr-pool-server",
-        "miner",
-        "template-provider/.bitcoin-",
-    ] {
-        let _ = Command::new("pkill").args(["-f", pat]).status();
-    }
+    kill_by_exe("gnostr-pool-server", None);
+    kill_by_exe("cpu_miner_sv2", None);
+    // The pool server's Template Provider bitcoind (a grandchild the
+    // reaper cannot see); the datadir argument scopes it to ours.
+    kill_by_exe("bitcoind", Some("template-provider/.bitcoin-"));
     // A stale GUI node holds its datadir lock and blocks the next --gui.
     // Wait for it to die before its datadir is wiped below.
     let qt_pat = format!("bitcoin-qt.*-datadir={}", qt_datadir());
@@ -993,6 +976,47 @@ pub fn clean_chain_state(
 pub struct BtcNode {
     pub chain: String,
     pub p2p_port: u16,
+}
+
+/// SIGTERM every process whose EXECUTABLE is `exe` and whose argv
+/// contains `must_contain` when given. Candidates come from
+/// `pgrep -f` (argv match), but each is confirmed against
+/// `ps -o comm=` — the executable path, not the command line — so a
+/// process that merely MENTIONS the name (an ssh command string, a
+/// `cargo test` binary under a .../gnostr-pool-ffi/ path, an editor)
+/// is never killed. Self is always excluded.
+fn kill_by_exe(exe: &str, must_contain: Option<&str>) {
+    let pattern = must_contain.unwrap_or(exe);
+    let Some(cands) = util::run("pgrep", &["-f", pattern]) else {
+        return;
+    };
+    let self_pid = std::process::id() as i32;
+    for pid in cands.lines().filter_map(|l| l.trim().parse::<i32>().ok()) {
+        if pid == self_pid {
+            continue;
+        }
+        let pid_s = pid.to_string();
+        let Some(comm) = util::run("ps", &["-o", "comm=", "-p", &pid_s])
+        else {
+            continue;
+        };
+        let comm = comm.trim();
+        if comm != exe && !comm.ends_with(&format!("/{exe}")) {
+            continue;
+        }
+        if let Some(arg) = must_contain {
+            let argv =
+                util::run("ps", &["-o", "command=", "-p", &pid_s])
+                    .unwrap_or_default();
+            if !argv.contains(arg) {
+                continue;
+            }
+        }
+        println!("--clean: stopping {exe} pid {pid}");
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
 }
 
 /// The rbitcoin-node binary, building it from the in-tree workspace first
