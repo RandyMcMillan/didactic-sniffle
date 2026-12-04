@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/ipfs/go-datastore"
 	logging "github.com/ipfs/go-log/v2"
@@ -51,7 +52,24 @@ func GossipSub(pubsubOptions ...pubsub.Option) any {
 }
 
 func newSeqnoValidator(ds datastore.Datastore) pubsub.ValidatorEx {
-	return pubsub.NewBasicSeqnoValidator(&seqnoStore{ds: ds}, slog.New(logging.SlogHandler()).With("logger", "pubsub"))
+	base := pubsub.NewBasicSeqnoValidator(&seqnoStore{ds: ds}, slog.New(logging.SlogHandler()).With("logger", "pubsub"))
+	return func(ctx context.Context, src peer.ID, msg *pubsub.Message) pubsub.ValidationResult {
+		// The persistent seqno high-water mark assumes publisher seqnos
+		// are monotonic across process restarts, but go-libp2p-pubsub
+		// assigns them from a per-process counter that resets to zero —
+		// after any restart, every message from a known peer fails the
+		// stored mark and is rejected ("validation ignored") until the
+		// counter climbs past it, which stalls the gnostr-pool
+		// share/hashrate quorum on every non---clean boot. This validator
+		// exists for IPNS-over-pubsub (time-ordered seqnos) and the
+		// flood-publish cycle guard; scope it to /ipns/ topics and leave
+		// application topics to stock kubo semantics (signature policy
+		// still applies globally).
+		if !strings.HasPrefix(msg.GetTopic(), "/ipns/") {
+			return pubsub.ValidationAccept
+		}
+		return base(ctx, src, msg)
+	}
 }
 
 // SeqnoStorePrefix is the datastore prefix for pubsub seqno validator state.
