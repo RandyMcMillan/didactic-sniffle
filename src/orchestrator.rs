@@ -76,16 +76,14 @@ pub fn connect_only(
                 std::process::exit(1);
             }
         };
-    // Mesh identity: a miner is identified by the pool it mines for — the
-    // fingerprint of the mesh it joined through (fallback: its own peer).
-    let home_fp = target
-        .split("/p2p/")
-        .nth(1)
-        .unwrap_or(&node.peer)
-        .to_string();
-    let ident = util::node_ident(&node.name, &home_fp);
+    // Mesh identity: the miner's OWN peer fingerprint — collision-free
+    // across machines (the claim index is machine-local, so the old
+    // home-pool fingerprint let two machines mint the same ident; see
+    // cluster_mesh). The repo persists the key, so the ident is stable
+    // across restarts of this node.
+    let ident = util::node_ident(&node.name, &node.peer);
     // This node's reward-account wallet for the coinbase split, named by
-    // its mesh identity so the GUI shows which pool it belongs to.
+    // its mesh identity.
     chain::ensure_reward_accounts(
         &[ident.clone()],
         args.gui,
@@ -233,24 +231,22 @@ pub fn cluster_mesh(
         );
         miner_nodes.push(node);
     }
-    // Mesh identities: a pool is identified by its own fingerprint; a
-    // miner by the fingerprint of the pool it mines for (the SV2 pool is
-    // the first pool node). Two machines can now each boot a pool-1 and
-    // tell them apart at a glance.
+    // Mesh identities: every node — pool or miner — is identified by its
+    // OWN peer fingerprint. The old scheme identified a miner by the pool
+    // it mines for, but the claim index is machine-local, so two machines
+    // joining one mesh both minted miner-1@<same-pool-fp> and their
+    // hashrate accounting merged (observed live 2026-12-04). Own-peer
+    // idents are collision-free by construction and restart-stable (the
+    // repo persists the key); pool membership stays visible via the
+    // heartbeats' peer/addr fields.
     let pool_idents: Vec<String> = nodes
         .iter()
         .map(|n| util::node_ident(&n.name, &n.peer))
         .collect();
-    let home_fp = nodes.first().map(|n| n.peer.clone()).unwrap_or_default();
-    let ident_of = |n: &MeshNode| -> String {
-        if n.name.starts_with("miner-") {
-            util::node_ident(&n.name, &home_fp)
-        } else {
-            util::node_ident(&n.name, &n.peer)
-        }
-    };
+    let ident_of =
+        |n: &MeshNode| -> String { util::node_ident(&n.name, &n.peer) };
     // One reward-account wallet per miner for the coinbase split, named by
-    // mesh identity (miner-N@<pool fp>) so the GUI shows pool membership.
+    // mesh identity (miner-N@<own fp>) — unique per physical miner.
     chain::ensure_reward_accounts(
         &miner_nodes.iter().map(|n| ident_of(n)).collect::<Vec<_>>(),
         args.gui,
