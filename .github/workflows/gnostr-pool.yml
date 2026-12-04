@@ -1,9 +1,11 @@
 # Project CI for the gnostr-pool workspace (the other workflows in this
 # directory are vendored from the upstream kubo fork and are not project
 # CI — see AGENTS.md). This one gates the coordinator library, binaries,
-# and examples: zero-warning build, the full lib test suite (includes
-# the sidecar launcher/binary flag-contract tests and the jobs pipeline
-# crypto tests), and the Python curl-defaults regression test. The
+# and examples: zero-warning build, the full workspace test suite
+# (includes the sidecar launcher/binary flag-contract tests, the jobs
+# pipeline crypto tests, pleblottery's coinbase tests, and
+# cpu_miner_sv2's integration tests), and the Python curl-defaults
+# regression test. The
 # lean-spec job regenerates every spec/lean/*.lean from the Rust
 # lean_spec! emitters, fails on any drift, and machine-checks all proofs
 # with the pinned Lean toolchain.
@@ -47,8 +49,12 @@ jobs:
       - name: Build all bins and examples
         run: cargo build --bins --examples 2>&1 | tee build.log && ! grep -qE '^warning|^error' build.log
 
-      - name: Run lib tests (jobs pipeline + sidecar flag contracts)
-        run: cargo test
+      # --workspace is load-bearing: bare `cargo test` at the root covers
+      # only the root package (cargo's default-member rule) and silently
+      # skips pleblottery's coinbase tests, lean-spec's macro tests, and
+      # cpu_miner_sv2's integration tests — see AGENTS.md, Testing.
+      - name: Run workspace tests (jobs pipeline + sidecar flag contracts + coinbase)
+        run: cargo test --workspace
 
       - name: Curl-defaults regression (Python)
         run: python3 tests/test_curl_defaults.py
