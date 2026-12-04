@@ -551,3 +551,145 @@ fn byzantine_clock_injectors() {
     }
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The weeble anchor's end-to-end enforcement proof (the replay
+/// scenario): an --enforce-anchor=on verifier receives two window claims
+/// over the real mesh, identical except the anchor — one minted at the
+/// verifier's consensus now, one REPLAYED (anchor 300 s old, window
+/// fields sane so only the anchor differs). Only the fresh miner may
+/// receive a hashrate-score attestation.
+#[test]
+#[ignore = "boots real kubo nodes via the FFI"]
+fn stale_anchor_claim_dropped_by_enforcing_verifier() {
+    let home = test_dir("anchor-replay");
+    let verifier = spawn_node(&home, "verifier");
+    let publisher = spawn_node(&home, "publisher");
+    connect(&verifier, &publisher);
+    wait_connected(&verifier, &publisher, Duration::from_secs(10));
+
+    // The verifier sidecar subscribes over the node's HTTP API.
+    let verifier_api = free_port();
+    verifier
+        .node
+        .start_api(&format!("/ip4/127.0.0.1/tcp/{verifier_api}"))
+        .expect("verifier start_api");
+
+    // Pin the verifier's consensus clock (seeded clock file): its now()
+    // is T0 + elapsed, so the test mints a provably stale anchor without
+    // sleeping. No chain node runs here, so chain_height() is 0 and the
+    // foreign-chain leg is inert — this test isolates freshness.
+    const T0: f64 = 1_000_000.0;
+    let clock_file = home.join("verifier.clock");
+    std::fs::write(
+        &clock_file,
+        format!("{{\"logical_ts\":{T0},\"slew_rate\":1.0}}"),
+    )
+    .unwrap();
+    // The clock file must ADVANCE — ConsensusClock re-reads it on every
+    // now(), so a static file freezes the verifier's time (observed: the
+    // attestation pass never fires). Ticker mimics the time-sync sidecar.
+    {
+        let cf = clock_file.clone();
+        let t_start = Instant::now();
+        std::thread::spawn(move || loop {
+            let ts = T0 + t_start.elapsed().as_secs_f64();
+            let _ = std::fs::write(
+                &cf,
+                format!("{{\"logical_ts\":{ts},\"slew_rate\":1.0}}"),
+            );
+            std::thread::sleep(Duration::from_millis(200));
+        });
+    }
+
+    let ctl = "test/anchor-replay/ctl";
+    let cfg = gnostr_pool_ffi::hashrate::HashrateConfig {
+        api: verifier_api,
+        name: "pool-anchor-test".into(),
+        peer: verifier.peer.clone(),
+        clock_file: clock_file.clone(),
+        control_topic: ctl.into(),
+        hashrate_topic: "test/anchor-replay/hr".into(),
+        chain: "regtest".into(),
+        enforce_anchor: "on".into(),
+        share_bits: 8,
+        window_secs: 2.0,
+        lead_secs: 1.0,
+        grace_secs: 1.0,
+        workers: 1,
+        max_window_lead: 120.0,
+        max_window_len: 120.0,
+    };
+    std::thread::spawn(move || {
+        gnostr_pool_ffi::hashrate::run_verifier(&cfg);
+    });
+
+    let sub = publisher
+        .node
+        .pubsub_subscribe(ctl)
+        .expect("subscribe control");
+    // Mesh must include the verifier before publishing (gossipsub drops
+    // first packets to unmeshed topics).
+    wait_pubsub_mesh(
+        &publisher.node,
+        ctl,
+        &[verifier.peer.clone()],
+        Duration::from_secs(20),
+    );
+
+    let h: u64 = 1000;
+    let window = |miner: &str, t_claim: f64| {
+        let wbl = gnostr_pool_ffi::weeble::weeble(t_claim, h);
+        let wob = gnostr_pool_ffi::weeble::wobble(t_claim, h);
+        format!(
+            "{{\"type\":\"hashrate-window\",\"miner\":\"{miner}\",\
+             \"miner_name\":\"{miner}@test\",\"start\":{},\"end\":{},\
+             \"height\":{h},\"weeble\":{wbl:.0},\"wobble\":{wob:.0}}}",
+            T0 + 3.0,
+            T0 + 5.0
+        )
+    };
+    publisher
+        .node
+        .pubsub_publish(ctl, window("fake-stale", T0 - 300.0).as_bytes())
+        .expect("publish stale");
+    publisher
+        .node
+        .pubsub_publish(ctl, window("fake-fresh", T0 + 1.0).as_bytes())
+        .expect("publish fresh");
+
+    // The verifier attests each registered window after end + grace
+    // (T0+6 in its clock, seconds away in wall time). Collect until the
+    // fresh miner's score arrives or the deadline passes.
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut fresh_scored = false;
+    let mut stale_scored = false;
+    while Instant::now() < deadline && !fresh_scored {
+        match sub.next(Duration::from_secs(2)) {
+            Ok(Some(msg)) => {
+                let Ok(text) = String::from_utf8(msg.data) else {
+                    continue;
+                };
+                if !text.contains("hashrate-score") {
+                    continue;
+                }
+                if text.contains("fake-fresh") {
+                    fresh_scored = true;
+                }
+                if text.contains("fake-stale") {
+                    stale_scored = true;
+                }
+            }
+            Ok(None) => {}
+            Err(e) => panic!("control sub errored: {e}"),
+        }
+    }
+    assert!(
+        fresh_scored,
+        "fresh-anchored claim must be attested by the verifier"
+    );
+    assert!(
+        !stale_scored,
+        "stale-anchored (replayed) claim must be dropped under \
+         --enforce-anchor=on"
+    );
+}
