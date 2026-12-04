@@ -1,0 +1,84 @@
+# Periodic macOS CI for the gnostr-pool workspace (project CI — the
+# other workflows in this directory are vendored from the upstream kubo
+# fork and are not project CI, see AGENTS.md; gnostr-pool.yml is the
+# per-push gate). The per-push gate runs on Ubuntu only; this 6-hourly
+# run covers the macOS blind spot the dev boxes live in: the same
+# zero-warning build, the FULL workspace test suite
+# (`--workspace` — bare `cargo test` at the root covers only the root
+# package and silently skips pleblottery's coinbase tests and
+# lean-spec's macro tests), the vocabulary gate, the curl-defaults
+# regression, and the ffi_mesh integration tests that are ignored
+# everywhere else. Pattern credit: c-ipfs ci-periodic.yml (6-hourly at
+# an offset minute; macOS as the periodic-only leg with a wider
+# timeout).
+
+name: gnostr-pool periodic (macOS)
+
+on:
+  schedule:
+    # Every 6 hours at an offset minute to avoid GitHub herd traffic.
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Build and test on macOS
+    runs-on: macos-latest
+    # macOS runners run the suite several times slower than Ubuntu
+    # (c-ipfs budgets 600s vs 180s for the same tests).
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      # llvm-tools gives cargo a WORKING rust-objcopy: some toolchains
+      # ship a broken one, and cargo then emits environmental
+      # "stripping debug info" warnings that would false-trip the
+      # zero-warning gate below.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: llvm-tools
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            ipfs/test/rust-ffi-test
+
+      # Same zero-warning gate as gnostr-pool.yml, with one carve-out:
+      # the "stripping debug info" warning is environmental (broken
+      # rust-objcopy in the toolchain, not the code) and is filtered.
+      - name: Build all bins and examples
+        run: |
+          cargo build --bins --examples 2>&1 | tee build.log
+          ! grep -E '^warning|^error' build.log | grep -v 'stripping debug info'
+
+      - name: Run the full workspace test suite
+        run: cargo test --workspace
+
+      - name: Vocabulary gate
+        run: scripts/vocab-lint.sh
+
+      - name: Curl-defaults regression (Python)
+        run: python3 tests/test_curl_defaults.py
+
+      # Ignored by default everywhere else: real in-process kubo nodes,
+      # seconds each. The 6-hourly cadence is where they belong.
+      - name: ffi_mesh integration tests
+        run: cargo test --test ffi_mesh -- --ignored
