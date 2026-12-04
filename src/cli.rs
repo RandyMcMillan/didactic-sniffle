@@ -47,6 +47,16 @@ pub struct Args {
     #[arg(long, help_heading = "Cluster")]
     pub connect: Option<String>,
 
+    /// Pool endpoint host for the miner's upstreams (connect companion).
+    ///
+    /// The miner dials SV2 at <HOST>:3333 and fetches the anchor
+    /// delegation from http://<HOST>:1337 — both default to 127.0.0.1,
+    /// which only works co-located with the pool. Point this at the
+    /// pool machine (or a tunnel's local end) so a --connect miner on
+    /// another machine can actually work.
+    #[arg(long, help_heading = "Cluster")]
+    pub pool_endpoint: Option<String>,
+
     /// Mine only the gap ranges (miners skip the rest of the nonce
     /// space; the preset ranges — see util::gaps_to_toml).
     #[arg(long, help_heading = "Mining")]

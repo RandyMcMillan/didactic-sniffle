@@ -168,6 +168,7 @@ pub fn connect_only(
         delay_ms,
         &topics.shares,
         &paths::ipfs_home(),
+        args.pool_endpoint.as_deref(),
     );
 }
 
@@ -494,6 +495,7 @@ pub fn start_mining_stack(
         let delay = delay_ms.map(String::from);
         let cpu_percent = args.cpu_percent;
         let shares_topic = topics.shares.clone();
+        let pool_endpoint = args.pool_endpoint.clone();
         std::thread::spawn(move || {
             cpu_miner::start_cpu_miner(
                 &name,
@@ -505,6 +507,7 @@ pub fn start_mining_stack(
                 delay.as_deref(),
                 &shares_topic,
                 &paths::ipfs_home(),
+                pool_endpoint.as_deref(),
             );
         });
     }

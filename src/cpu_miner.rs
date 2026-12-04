@@ -84,6 +84,7 @@ pub fn start_cpu_miner(
     delay_ms: Option<&str>,
     shares_topic: &str,
     ipfs_home: &Path,
+    pool_endpoint: Option<&str>,
 ) {
     let binary_path = match cpu_miner_binary() {
         Some(p) => p,
@@ -160,9 +161,17 @@ pub fn start_cpu_miner(
         .env("CPU_MINER__REQUIRES_STANDARD_JOBS", "false")
         // The pool's web API serves the current delegation (E3.5a); the
         // port is pleblottery/config.toml [web_config] listening_port.
+        // Both this and the SV2 upstream default to loopback, which only
+        // works co-located with the pool — --pool-endpoint rewrites them
+        // for a miner on another machine (or pointed at a tunnel).
         .env(
             "CPU_MINER__DELEGATION_URL",
-            "http://127.0.0.1:1337/api/delegation",
+            match pool_endpoint {
+                Some(host) => {
+                    format!("http://{host}:1337/api/delegation")
+                }
+                None => "http://127.0.0.1:1337/api/delegation".to_string(),
+            },
         )
         // Demo observability (E3.6): a CPU miner wraps a wide nonce space
         // far slower than the block cadence, so re-root the anchor on a
@@ -182,6 +191,12 @@ pub fn start_cpu_miner(
 
     if let Some(d) = delay_ms {
         cmd.env("CPU_MINER__HASH_DELAY_MS", d);
+    }
+    if let Some(host) = pool_endpoint {
+        cmd.env(
+            "CPU_MINER__SERVER_ADDR",
+            format!("{host}:{}", crate::pool_server::SV2_LISTEN_PORT),
+        );
     }
 
     let mut child = cmd
