@@ -579,6 +579,7 @@ fn hashrate_args(
     control_topic: &str,
     hashrate_topic: &str,
     chain: &str,
+    enforce_anchor: &str,
 ) -> Vec<String> {
     vec![
         "--api".into(),
@@ -595,6 +596,8 @@ fn hashrate_args(
         hashrate_topic.into(),
         "--chain".into(),
         chain.into(),
+        "--enforce-anchor".into(),
+        enforce_anchor.into(),
         "--workers".into(),
         "2".into(),
     ]
@@ -636,6 +639,7 @@ pub fn start_hashrate(
     debug_quorum: bool,
     topics: &crate::topics::MeshTopics,
     chain: &str,
+    enforce_anchor: &str,
 ) {
     let _ = Command::new("cargo")
         .args(["build", "--bin", "gnostr-hashrate"])
@@ -666,6 +670,7 @@ pub fn start_hashrate(
             &topics.control,
             &topics.hashrate,
             chain,
+            enforce_anchor,
         ))
         // Priority policy (keep in sync with cpu_miner::start_cpu_miner and
         // chain::start_gui): cap grinding workers — one-per-core per miner
@@ -1021,6 +1026,7 @@ mod tests {
             "gnostr-pool/control/v1/regtest",
             "gnostr-pool/hashrate/v1/regtest",
             "regtest",
+            "warn",
         );
         args.extend(hashrate_debug_args("8"));
         assert_flags_accepted("gnostr-hashrate", &args);

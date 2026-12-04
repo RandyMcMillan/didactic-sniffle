@@ -86,6 +86,9 @@ pub struct HashrateConfig {
     /// Bitcoin network this mesh mines on, tagged on every attestation so
     /// consumers can drop foreign-chain scores. Empty when unknown.
     pub chain: String,
+    /// Weeble-anchor enforcement on window claims: "off" | "warn" | "on"
+    /// (the orchestrator's --enforce-anchor, passed through verbatim).
+    pub enforce_anchor: String,
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
     pub share_bits: u32,
@@ -477,6 +480,146 @@ pub(crate) fn window_score(accepted: u64, share_bits: u32, secs: f64) -> f64 {
     accepted as f64 * (share_bits as f64).exp2() / secs
 }
 
+/// Anchor freshness bounds. The claim is checked when its window
+/// announcement arrives — announce-to-receipt is sub-second on a LAN and
+/// a few seconds over WAN slewed clocks, so 30 s is generous without
+/// letting an hour-old replay pass. Future tolerance covers clock skew
+/// plus the claimant computing its anchor slightly after our `now`.
+pub const ANCHOR_MAX_AGE_SECS: f64 = 30.0;
+pub const ANCHOR_MAX_FUTURE_SECS: f64 = 10.0;
+/// Same-chain tolerance: claims are checked at receipt, so honest peers
+/// on one chain differ by at most a couple of blocks of tip propagation
+/// even at debug cadence; a foreign chain (the two-regtest case from the
+/// 2026-12-04 multi-machine runs: heights 107 vs 256) misses by far.
+pub const ANCHOR_HEIGHT_TOL: u64 = 10;
+
+/// Verdict of the weeble-anchor check on one window claim.
+#[derive(Debug, PartialEq)]
+pub enum AnchorVerdict {
+    /// Anchor present, fresh, and on our chain.
+    Ok,
+    /// No anchor fields (pre-anchor miner) or the height-0 sentinel —
+    /// accepted in every mode, logged in warn/on.
+    Unanchored,
+    /// The anchor reconstructs a claim time outside the freshness
+    /// bounds (replayed or wildly skewed).
+    Stale { age_secs: f64 },
+    /// Fresh, but anchored to a different chain state than ours.
+    ForeignChain { claim_height: u64, our_height: u64 },
+}
+
+/// Check a window claim's weeble anchor. The triple is a redundant
+/// encoding of the claim's mint time — by Euclidean division,
+/// `weeble*height + wobble == t_claim` exactly — so the freshness check
+/// is one multiply-add against our consensus clock, and the same-chain
+/// check compares the claimed height against ours. Pure function of
+/// public state: no secrets, no round trips.
+pub fn anchor_check(
+    weeble: Option<f64>,
+    height: Option<u64>,
+    wobble: Option<f64>,
+    now: f64,
+    our_height: u64,
+) -> AnchorVerdict {
+    let (Some(wbl), Some(h), Some(wob)) = (weeble, height, wobble) else {
+        return AnchorVerdict::Unanchored;
+    };
+    if h == 0 {
+        return AnchorVerdict::Unanchored;
+    }
+    let t_claim = wbl * h as f64 + wob;
+    let age = now - t_claim;
+    if age > ANCHOR_MAX_AGE_SECS || age < -ANCHOR_MAX_FUTURE_SECS {
+        return AnchorVerdict::Stale { age_secs: age };
+    }
+    if our_height > 0 && h.abs_diff(our_height) > ANCHOR_HEIGHT_TOL {
+        return AnchorVerdict::ForeignChain {
+            claim_height: h,
+            our_height,
+        };
+    }
+    AnchorVerdict::Ok
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+
+    const H: u64 = 1000;
+
+    fn anchor(t: f64, h: u64) -> (Option<f64>, Option<u64>, Option<f64>) {
+        (
+            Some(crate::weeble::weeble(t, h)),
+            Some(h),
+            Some(crate::weeble::wobble(t, h)),
+        )
+    }
+
+    #[test]
+    fn euclidean_identity_reconstructs_claim_time() {
+        // the property the whole check rests on: weeble*H + wobble == t
+        for (t, h) in [
+            (1_796_425_233.0, 256_u64),
+            (1_796_000_000.0, 1000),
+            (999.0, 7),
+        ] {
+            let (w, hh, wo) = anchor(t, h);
+            assert_eq!(w.unwrap() * hh.unwrap() as f64 + wo.unwrap(), t);
+        }
+    }
+
+    #[test]
+    fn fresh_claim_on_our_chain_passes() {
+        let t = 1_796_000_500.0;
+        let (w, h, wo) = anchor(t, H);
+        assert_eq!(anchor_check(w, h, wo, t + 5.0, H + 3), AnchorVerdict::Ok);
+        // boundary: exactly max age and exactly the height tolerance
+        assert_eq!(
+            anchor_check(w, h, wo, t + ANCHOR_MAX_AGE_SECS, H + 10),
+            AnchorVerdict::Ok
+        );
+    }
+
+    #[test]
+    fn stale_and_future_claims_fail() {
+        let t = 1_796_000_500.0;
+        let (w, h, wo) = anchor(t, H);
+        match anchor_check(w, h, wo, t + 31.0, H) {
+            AnchorVerdict::Stale { age_secs } => assert!(age_secs > 30.0),
+            other => panic!("expected Stale, got {other:?}"),
+        }
+        assert!(matches!(
+            anchor_check(w, h, wo, t - 11.0, H),
+            AnchorVerdict::Stale { .. }
+        ));
+    }
+
+    #[test]
+    fn foreign_chain_flagged_past_tolerance() {
+        let t = 1_796_000_500.0;
+        let (w, h, wo) = anchor(t, H);
+        assert_eq!(
+            anchor_check(w, h, wo, t + 5.0, H + 11),
+            AnchorVerdict::ForeignChain {
+                claim_height: H,
+                our_height: H + 11
+            }
+        );
+    }
+
+    #[test]
+    fn unanchored_and_sentinel_pass_everywhere() {
+        assert_eq!(
+            anchor_check(None, Some(H), Some(1.0), 1_796_000_000.0, H),
+            AnchorVerdict::Unanchored
+        );
+        assert_eq!(
+            anchor_check(Some(0.0), Some(0), Some(0.0), 1_796_000_000.0, H),
+            AnchorVerdict::Unanchored
+        );
+    }
+}
+
 /// Pool role: collect window announcements (control topic) and shares
 /// (hashrate topic), verify every share independently — recompute the PoW,
 /// require the protocol target bits, bound arrivals by the verifier's own
@@ -543,7 +686,55 @@ pub fn run_verifier(args: &HashrateConfig) {
                         args.max_window_lead,
                         args.max_window_len,
                     );
-                    if sane {
+                    // Weeble-anchor gate (--enforce-anchor): off skips
+                    // entirely; warn logs would-reject verdicts and
+                    // accepts; on additionally drops stale or
+                    // foreign-chain claims from accounting. Unanchored
+                    // claims always pass (pre-anchor miners).
+                    let mut anchor_ok = true;
+                    if args.enforce_anchor != "off" {
+                        let verdict = anchor_check(
+                            v["weeble"].as_f64(),
+                            v["height"].as_u64(),
+                            v["wobble"].as_f64(),
+                            now,
+                            chain_height(),
+                        );
+                        let on = args.enforce_anchor == "on";
+                        match verdict {
+                            AnchorVerdict::Ok => {}
+                            AnchorVerdict::Unanchored => {
+                                println!(
+                                    "{}: window from {miner} unanchored \
+                                     (pre-anchor miner)",
+                                    args.name
+                                );
+                            }
+                            AnchorVerdict::Stale { age_secs } => {
+                                println!(
+                                    "{}: window from {miner} anchor STALE \
+                                     (age {age_secs:.1}s){}",
+                                    args.name,
+                                    if on { " — dropped" } else { " (warn)" }
+                                );
+                                anchor_ok = !on;
+                            }
+                            AnchorVerdict::ForeignChain {
+                                claim_height,
+                                our_height,
+                            } => {
+                                println!(
+                                    "{}: window from {miner} anchor \
+                                     FOREIGN CHAIN (claim h={claim_height}, \
+                                     ours {our_height}){}",
+                                    args.name,
+                                    if on { " — dropped" } else { " (warn)" }
+                                );
+                                anchor_ok = !on;
+                            }
+                        }
+                    }
+                    if sane && anchor_ok {
                         let miner_name = v["miner_name"]
                             .as_str()
                             .unwrap_or(miner)
@@ -566,7 +757,7 @@ pub fn run_verifier(args: &HashrateConfig) {
                              accepted",
                             args.name
                         );
-                    } else {
+                    } else if !sane {
                         println!(
                             "{}: window from {miner} REJECTED (consensus now \
                              {now:.1})",

@@ -105,6 +105,7 @@ pub fn connect_only(
         paths::debug_quorum(),
         topics,
         btc_node.chain.as_str(),
+        &args.enforce_anchor,
     );
     sidecars::heartbeat(
         node.name.clone(),
@@ -301,6 +302,7 @@ pub fn cluster_mesh(
             paths::debug_quorum(),
             topics,
             btc_node.chain.as_str(),
+            &args.enforce_anchor,
         );
         sidecars::heartbeat(
             n.name.clone(),

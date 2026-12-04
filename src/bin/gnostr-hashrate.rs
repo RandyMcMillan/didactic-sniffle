@@ -53,6 +53,11 @@ struct Args {
     #[arg(long, default_value = "")]
     chain: String,
 
+    /// Weeble-anchor enforcement on window claims (the orchestrator's
+    /// --enforce-anchor, passed through): off | warn | on.
+    #[arg(long, default_value = "off", value_parser = ["off", "warn", "on"])]
+    enforce_anchor: String,
+
     /// Protocol share target: a share must show at least this many leading
     /// zero bits (double-SHA256) to count. Must match on miners and pools.
     #[arg(long, default_value_t = 18)]
@@ -98,6 +103,7 @@ fn main() {
             .hashrate_topic
             .unwrap_or_else(|| hashrate::DEFAULT_HASHRATE_TOPIC.into()),
         chain: args.chain,
+        enforce_anchor: args.enforce_anchor,
         share_bits: args.share_bits,
         window_secs: args.window_secs,
         lead_secs: args.lead_secs,

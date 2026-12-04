@@ -57,6 +57,24 @@ pub struct Args {
     #[arg(long, help_heading = "Cluster")]
     pub pool_endpoint: Option<String>,
 
+    /// Anchor enforcement on hashrate claims: off | warn | on.
+    ///
+    /// The verifier reconstructs each window claim's mint time from its
+    /// weeble anchor (weeble*height + wobble is the claim's consensus
+    /// time, by Euclidean division) and checks freshness plus same-chain
+    /// height. off: anchors ignored. warn: log would-reject verdicts but
+    /// accept everything — the burn-in mode that shows what enforcement
+    /// would do on a live mesh. on: stale or foreign-chain claims are
+    /// dropped from quorum accounting. Unanchored claims (pre-anchor
+    /// miners) always pass; they are logged in warn/on.
+    #[arg(
+        long,
+        default_value = "off",
+        value_parser = ["off", "warn", "on"],
+        help_heading = "Mining"
+    )]
+    pub enforce_anchor: String,
+
     /// Mine only the gap ranges (miners skip the rest of the nonce
     /// space; the preset ranges — see util::gaps_to_toml).
     #[arg(long, help_heading = "Mining")]
