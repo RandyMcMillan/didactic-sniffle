@@ -1044,6 +1044,111 @@ async fn test_mining_client_shutdown_returns_ok() {
     assert!(result.is_ok(), "start() returned {result:?}");
 }
 
+// A server-side connection drop must surface as Err(Io ConnectionAborted) —
+// the binary's reconnect loop keys on exactly that — never as the clean Ok
+// that is reserved for shutdown(). Complements
+// test_mining_client_shutdown_returns_ok, which guards the other half of the
+// select race in client/mod.rs.
+#[tokio::test]
+async fn test_mining_client_server_drop_returns_connection_aborted() {
+    let _serial = TEST_SERIAL.lock().await;
+    start_tracing();
+
+    let mock_upstream_addr = get_available_address();
+    let _mock_upstream_sender = MockUpstream::new(
+        mock_upstream_addr,
+        WithSetup::yes_with_defaults(Protocol::MiningProtocol, 0),
+    )
+    .start()
+    .await;
+    let (sniffer, sniffer_addr) =
+        start_sniffer("", mock_upstream_addr, false, vec![], Some(30));
+
+    // A one-shot TCP proxy between the client and the sniffer: the harness
+    // has no server-side kill switch, so severing this socket is what
+    // produces a genuine server-side close for the client. (Closing the
+    // mock's message channels is NOT enough — that leaves the TCP socket
+    // open and the client never observes a drop.)
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind proxy");
+    let proxy_addr = listener.local_addr().expect("proxy addr");
+    let (sever_tx, sever_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let (mut client_side, _) = listener.accept().await.expect("accept");
+        let mut upstream = tokio::net::TcpStream::connect(sniffer_addr)
+            .await
+            .expect("dial sniffer");
+        let (mut cr, mut cw) = client_side.split();
+        let (mut ur, mut uw) = upstream.split();
+        let c2u = tokio::io::copy(&mut cr, &mut uw);
+        let u2c = tokio::io::copy(&mut ur, &mut cw);
+        // whichever fires first, task end drops both halves — the client
+        // sees a genuine server-side close
+        tokio::select! {
+            _ = c2u => {}
+            _ = u2c => {}
+            _ = sever_rx => {}
+        }
+    });
+
+    // Give sniffer time to initialize
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let config = Sv2CpuMinerConfig {
+        server_addr: proxy_addr.to_string(),
+        auth_pk: None,
+        n_extended_channels: 0,
+        n_standard_channels: 1,
+        requires_standard_jobs: true,
+        user_identity: "test".to_string(),
+        device_id: "test".to_string(),
+        single_submit: false,
+        cpu_usage_percent: 100,
+        nonce_start: 0,
+        nonce_stride: 1,
+        nonce_gaps: None,
+        ipfs_api: None,
+        delegation_url: None,
+        anchor_reroot_hashes: 0,
+        shares_topic: cpu_miner_sv2::ipfs_publisher::DEFAULT_SHARES_TOPIC
+            .to_string(),
+        hash_delay_ms: 0,
+        miner_id: None,
+        nominal_hashrate_multiplier: 1.0,
+        log_file: None,
+    };
+
+    let client = Sv2CpuMiner::new(config).await;
+    let mut client_clone = client.clone();
+    let run = tokio::spawn(async move { client_clone.start().await });
+
+    // the open request means setup is done and the client is in (or is
+    // entering) its main loop — severing now hits the server-drop arm
+    sniffer
+        .wait_for_message_type(
+            MessageDirection::ToUpstream,
+            MESSAGE_TYPE_OPEN_STANDARD_MINING_CHANNEL,
+        )
+        .await;
+    sever_tx.send(()).expect("sever the client connection");
+
+    let result = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("start() must return once the server drops the connection")
+        .expect("the miner task must not panic");
+    match result {
+        Err(cpu_miner_sv2::error::Sv2CpuMinerError::Io(e)) => assert_eq!(
+            e.kind(),
+            std::io::ErrorKind::ConnectionAborted,
+            "server drop must surface as ConnectionAborted, got {e:?}"
+        ),
+        other => panic!(
+            "server drop must return Io(ConnectionAborted), got {other:?}"
+        ),
+    }
+}
+
 // A block header timestamp claims when the header was built, so a miner may only advance it as
 // real seconds pass: the Sv2 spec bounds a share's ntime at the job's min_ntime plus the seconds
 // elapsed since the message that activated it. Mining one static job for a few seconds must

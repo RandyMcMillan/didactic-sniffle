@@ -53,9 +53,10 @@ impl Sv2CpuMiner {
     }
 
     /// Connects, completes the handshake, opens the configured channels and handles frames
-    /// until the mining server closes the connection or [`shutdown`](Self::shutdown) is called,
-    /// both of which return `Ok`. Returns an error when connecting or the handshake fails, or
-    /// when the mining server violates the protocol.
+    /// until [`shutdown`](Self::shutdown) is called, which returns `Ok`. A server-side
+    /// connection drop returns `Err` with `ErrorKind::ConnectionAborted` so the caller can
+    /// reconnect (the pool respawns under its supervisor); other errors mean connecting or
+    /// the handshake failed, or the mining server violated the protocol.
     pub async fn start(&mut self) -> Result<(), Sv2CpuMinerError> {
         let socket =
             TcpStream::connect(self.config.server_addr.as_str()).await?;
@@ -117,6 +118,15 @@ impl Sv2CpuMiner {
                                 .await?;
                         }
                         Err(_) => {
+                            // The token is cloned into the connection
+                            // tasks, so shutdown() tears down the socket
+                            // and readies BOTH select arms at once —
+                            // and select! picks randomly. A shutdown-
+                            // induced teardown landing here must not
+                            // surface as a server drop.
+                            if self.cancellation_token.is_cancelled() {
+                                return Ok(());
+                            }
                             error!("Connection closed by server");
                             self.cancellation_token.cancel();
                             // A server-side drop is transient (the pool
