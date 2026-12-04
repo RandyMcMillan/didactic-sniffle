@@ -144,6 +144,8 @@ cargo run -- --logging debug --pools 2 --miners 10 --chain signet --signetchalle
 | [docs/BFT_TIME.md](docs/BFT_TIME.md) | the BFT clock-sync protocol |
 | [docs/DECENTRALIZED_MINING_STRATEGY.md](docs/DECENTRALIZED_MINING_STRATEGY.md) | the hash-rate trust model (read its "one rule" first) |
 | [docs/TEST_MATRIX.md](docs/TEST_MATRIX.md) | every feature, its proving command, its live network |
+| [docs/POOL_COMPAT_MATRIX.md](docs/POOL_COMPAT_MATRIX.md) | the mesh compatibility scenario matrix — topologies, faults, invariants, tiers |
+| [docs/REMOTE_TESTING.md](docs/REMOTE_TESTING.md) | second-machine (M1) + droplet testing, and the multi-machine mining runbook |
 | [docs/COINJOIN_API.md](docs/COINJOIN_API.md) | the REST/pubsub surface for external joins |
 | [docs/STRATUM_ASIC_PLAN.md](docs/STRATUM_ASIC_PLAN.md) | the Stratum V2 / ASIC roadmap |
 | [RBITCOIN_PLAN.md](RBITCOIN_PLAN.md) | the in-tree chain node roadmap |

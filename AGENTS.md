@@ -34,8 +34,9 @@ and a Core `bitcoind` wallet sidecar.
 ## Repository layout
 
 - `Cargo.toml` — workspace root; the root crate `gnostr-pool-ffi`
-  (currently v0.5.16) is the Kubo FFI binding plus the orchestrator
-  library. Members: `.`, `gnostr-pool/` (async tokio bridge between Sv2
+  (version lives in `[package]`) is the Kubo FFI binding plus the
+  orchestrator library. Members: `.`, `gnostr-pool/` (async tokio bridge
+  between Sv2
   and kubo-ffi, re-exports `stratum-core` as `sv2`), `miner/` (the
   `cpu_miner_sv2` CPU miner), `pleblottery/` (SV2 pool server, binary
   `gnostr-pool-server`). `[patch]` tables live only here — cargo honors
@@ -53,7 +54,10 @@ and a Core `bitcoind` wallet sidecar.
   persistent-client publish), `jobs` (payout/audit pipeline: worker pool,
   real Bitcoin crypto, signed payout legs, OP_RETURN anchors, the audit
   trail watcher, and the Slipstream-class submission core),
-  `child_reaper`, `paths`, `util`.
+  `child_reaper`, `paths`, `util`, `weeble` (the claim anchor: cadence
+  fingerprint + freshness token) and the `*_spec` modules
+  (`weeble_spec`, `hashrate_spec`, …) — the `lean_spec!` Lean 4
+  verification emitters behind `spec/lean/`.
 - `src/bin/` — thin CLIs over the library: `gnostr-pool-orchestrator` (the
   demo orchestrator; clap name `gnostr-pool`), `gnostr-pool-dashboard`,
   `gnostr-hashrate`, `gnostr-time-sync`. A binary is a one-line call into
@@ -325,7 +329,8 @@ gaps and win on conflicts.
   process-priority policy with tx labeling made both harder to review and
   revert.)
 - Version bumps are their own commit, and `Cargo.lock` always rides the
-  version bump. Tag format is `v<version>` (current: v0.5.19).
+  version bump. Tag format is `v<version>` (the current version lives in
+  the root `Cargo.toml` `[package]`).
 - Push only when asked. Check `git status` / `git log` before committing —
   the owner works in the same tree in parallel. Never force-push; never
   touch `.github/` (the workflows there are vendored from the upstream
