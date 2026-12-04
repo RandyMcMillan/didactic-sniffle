@@ -262,11 +262,40 @@ mod tests {
     }
 }
 
+/// A cargo binary that works even under a stripped PATH (nohup,
+/// systemd, non-login ssh — observed on a droplet where the bare
+/// spawn failed and surfaced as a misleading "rbitcoin-node
+/// unavailable"): $CARGO, then `cargo` on PATH, then the standard
+/// rustup shim location, else the bare name so the spawn error can
+/// still name what was tried.
+pub fn cargo_bin() -> String {
+    if let Ok(c) = std::env::var("CARGO") {
+        if !c.is_empty() && Path::new(&c).is_file() {
+            return c;
+        }
+    }
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let c = dir.join("cargo");
+            if c.is_file() {
+                return c.to_string_lossy().to_string();
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let c = PathBuf::from(home).join(".cargo/bin/cargo");
+        if c.is_file() {
+            return c.to_string_lossy().to_string();
+        }
+    }
+    "cargo".to_string()
+}
+
 /// Cargo's target directory for builds run in `dir`. Resolved via
 /// `cargo metadata` so CARGO_TARGET_DIR and ~/.cargo/config.toml target-dir
 /// overrides (e.g. a shared cache) are honored; falls back to <dir>/target.
 pub fn target_dir(dir: &Path) -> PathBuf {
-    let resolved = Command::new("cargo")
+    let resolved = Command::new(cargo_bin())
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(dir)
         .output()

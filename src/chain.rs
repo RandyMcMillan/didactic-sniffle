@@ -11,7 +11,7 @@
 use crate::child_reaper::track;
 use crate::util;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 /// Node network/RPC settings — hardcoded (no conf file) so every checkout
@@ -1005,22 +1005,47 @@ fn ensure_rbitcoin_built() -> Option<PathBuf> {
     // from before a source change would otherwise boot and fail on new
     // flags like --network testnet5).
     println!("ensuring rbitcoin-node is built...");
-    let ok = Command::new("cargo")
-        .args(["build", "-p", "rbitcoin-node"])
-        .current_dir(&rbitcoin)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok()?
-        .success();
-    if ok && bin.exists() {
-        Some(bin)
-    } else {
-        eprintln!(
-            "error: could not build rbitcoin-node in {}",
-            rbitcoin.display()
-        );
-        None
+    // util::cargo_bin: a bare "cargo" spawn fails under a stripped PATH
+    // (nohup/systemd/non-login ssh) and used to surface as the
+    // misleading "rbitcoin-node unavailable" with no cause. The child
+    // also needs the cargo shim's own directory on ITS PATH: the rustup
+    // shim execs a real cargo that resolves `rustc` by PATH lookup.
+    let cargo = util::cargo_bin();
+    let mut cmd = Command::new(&cargo);
+    cmd.args(["build", "-p", "rbitcoin-node"]).current_dir(&rbitcoin);
+    if let Some(shim_dir) = Path::new(&cargo).parent() {
+        let mut paths = vec![shim_dir.to_path_buf()];
+        if let Some(p) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&p));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
+    }
+    match cmd.output() {
+        Err(e) => {
+            eprintln!(
+                "error: could not run cargo ({cargo}): {e} — add \
+                 ~/.cargo/bin to PATH or install Rust"
+            );
+            None
+        }
+        Ok(o) if !o.status.success() => {
+            eprintln!(
+                "error: could not build rbitcoin-node in {}:\n{}",
+                rbitcoin.display(),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            None
+        }
+        Ok(_) if bin.exists() => Some(bin),
+        Ok(_) => {
+            eprintln!(
+                "error: cargo build succeeded but {} is missing",
+                bin.display()
+            );
+            None
+        }
     }
 }
 
