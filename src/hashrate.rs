@@ -17,6 +17,37 @@
 
 use crate::pubsub::{publish, spawn_subscription};
 use crate::time_sync::system_unix;
+
+/// The claimant's own chain height for the weeble anchor (demo RPC on
+/// the fixed local port; the sidecar always runs beside a chain node —
+/// the cluster's, or connect-mode's own). 0 when unreachable — the
+/// documented weeble/wobble sentinel.
+fn chain_height() -> u64 {
+    crate::util::run(
+        "curl",
+        &[
+            "-s",
+            "-m",
+            "2",
+            "-u",
+            "pleb:pleb",
+            "-X",
+            "POST",
+            "http://127.0.0.1:18443",
+            "-H",
+            "content-type: application/json",
+            "-d",
+            "{\"method\":\"getblockcount\",\"params\":[]}",
+        ],
+    )
+    .and_then(|body| {
+        serde_json::from_str::<serde_json::Value>(&body)
+            .ok()?
+            .get("result")?
+            .as_u64()
+    })
+    .unwrap_or(0)
+}
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -240,10 +271,19 @@ pub fn run_miner(args: &HashrateConfig) {
         let now = clock.now();
         let window_start = (now / 5.0).ceil() * 5.0 + args.lead_secs;
         let window_end = window_start + args.window_secs;
+        // The weeble claim anchor (src/weeble.rs): cadence fingerprint +
+        // freshness token from (consensus time, own chain height) —
+        // recomputable by every verifier, replay-resistant by the
+        // wobble's per-height wrap. Height 0 (chain unreachable) is the
+        // documented sentinel.
+        let height = chain_height();
+        let wbl = crate::weeble::weeble(now, height);
+        let wob = crate::weeble::wobble(now, height);
         let announcement = format!(
             "{{\"type\":\"hashrate-window\",\"miner\":\"{}\",\
              \"miner_name\":\"{}\",\"start\":{window_start:.6},\
-             \"end\":{window_end:.6}}}",
+             \"end\":{window_end:.6},\"height\":{height},\
+             \"weeble\":{wbl:.0},\"wobble\":{wob:.0}}}",
             args.peer, args.name
         );
         publish(args.api, args.control_topic.as_str(), &announcement);
