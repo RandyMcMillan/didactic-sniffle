@@ -92,6 +92,16 @@ fn main() {
     ] {
         println!("cargo:rerun-if-changed={}", ffi_dir.join(src).display());
     }
+    // The fork's patches live in the vendored kubo tree (core/commands,
+    // core/node/libp2p, …) — a change there must also rebuild the
+    // archive, or the fix silently never ships (observed: a
+    // core/node/libp2p/pubsub.go change left a 0.78s no-op build).
+    // Directory watch is recursive; core/ holds no build outputs, so no
+    // rebuild loop (the archive lands in ffi/, watched per-file above).
+    println!(
+        "cargo:rerun-if-changed={}",
+        ffi_dir.join("../core").display()
+    );
     println!(
         "cargo:rerun-if-changed={}",
         ffi_dir.join("go.mod").display()
