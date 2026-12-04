@@ -34,6 +34,12 @@ jobs:
           cache: true
           cache-dependency-path: ipfs/ffi/go.sum
 
+      - name: Install capnp
+        # pleblottery's bitcoin-capnp-types build.rs shells out to the
+        # capnp schema compiler; a cold rust-cache without it fails the
+        # build (first seen when the workspace gate invalidated cache).
+        run: sudo apt-get update && sudo apt-get install -y capnproto
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:

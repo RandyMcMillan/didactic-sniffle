@@ -50,6 +50,11 @@ jobs:
           cache: true
           cache-dependency-path: ipfs/ffi/go.sum
 
+      # pleblottery's bitcoin-capnp-types build.rs shells out to the
+      # capnp schema compiler; a cold cache without it fails the build.
+      - name: Install capnp
+        run: brew list capnp >/dev/null 2>&1 || brew install capnp
+
       # llvm-tools gives cargo a working rust-objcopy (see
       # gnostr-pool-periodic.yml).
       - name: Install Rust
