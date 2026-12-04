@@ -26,6 +26,16 @@ Quirks:
 - The remote shell rc files print junk lines (`Makefile`,
   `GNUmakefile`) on stdout before your command's output — grep them
   out or key your parsing on a known marker line.
+- The M1's `~/.curlrc` disguises curl as IE9 (`user-agent =
+  "Mozilla/5.0 (compatible; MSIE 9.0; ...)"`). Kubo's RPC rejects
+  browser-agent POSTs that carry no Origin/Referer with a bare
+  `403 - Forbidden` (go-ipfs-cmds `allowUserAgent`), so plain curl
+  against a node's `/api/v0` 403s on the M1 while identical calls
+  work elsewhere. Override per call:
+
+```
+curl -A "reqwest/0.12.28" ...
+```
 - Interactive use:
 
 ```
