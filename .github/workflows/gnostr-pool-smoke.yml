@@ -1,0 +1,91 @@
+# Nightly end-to-end smoke on macOS (project CI — the other workflows
+# in this directory are vendored from the upstream kubo fork; see
+# AGENTS.md). macOS because the in-repo Template Provider binary
+# (template-provider/bitcoin-sv2-tp-0.1.15) is macOS-arm64-only and
+# macos-latest runners are arm64 — an Ubuntu smoke would need a Linux
+# TP build first.
+#
+# Cache-factory pattern (credit: c-ipfs cache-factory.yml): the slow
+# shared dependency is the pinned Bitcoin Core build (`make core`,
+# ~40 min cold on a hosted runner); it is cached keyed by the Core
+# submodule's pinned SHA, with a prefix restore-key so a pin bump
+# still starts from the previous tree (cmake --build is incremental).
+# The submodule must be initialized BEFORE the cache restore (git
+# refuses to init into a non-empty directory), and the restored cmake
+# cache is only valid because hosted runners keep a stable workspace
+# path across runs.
+#
+# First run validates the workflow itself; the nightly cadence then
+# guards the full boot→mine→balance pipeline that no unit gate covers.
+
+name: gnostr-pool smoke (nightly macOS)
+
+on:
+  schedule:
+    # Nightly at an offset minute to avoid GitHub herd traffic.
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-regtest:
+    name: smoke.sh regtest on macOS
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: rbitcoin
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      # llvm-tools gives cargo a working rust-objcopy (see
+      # gnostr-pool-periodic.yml).
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: llvm-tools
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            rbitcoin
+
+      - name: Init the Core submodule (before any cache restore)
+        run: git -C rbitcoin submodule update --init third_party/bitcoin
+
+      - name: Resolve the Core pin
+        id: core-pin
+        shell: bash
+        run: |
+          echo "sha=$(git -C rbitcoin ls-tree HEAD third_party/bitcoin | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Core build tree
+        uses: actions/cache@v4
+        with:
+          path: rbitcoin/third_party/bitcoin/build
+          key: macos-core-${{ steps.core-pin.outputs.sha }}
+          restore-keys: macos-core-
+
+      - name: Build Core (bitcoind + bitcoin-cli)
+        run: make core
+
+      - name: Build rbitcoin-node
+        run: cargo build -p rbitcoin-node --manifest-path rbitcoin/Cargo.toml
+
+      - name: Smoke — regtest
+        run: scripts/smoke.sh regtest
