@@ -930,10 +930,18 @@ dependencies = [
 [[package]]
 name = "binary_sv2"
 version = "7.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "buffer_sv2 3.0.1 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "derive_codec_sv2 2.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "binary_sv2"
+version = "7.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "buffer_sv2 3.0.1",
- "derive_codec_sv2 2.0.0",
+ "derive_codec_sv2 2.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -1035,7 +1043,7 @@ dependencies = [
  "async-channel",
  "bitcoin-capnp-types 0.1.2",
  "bitcoin-capnp-types 0.2.1",
- "stratum-core",
+ "stratum-core 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1156,6 +1164,14 @@ dependencies = [
 name = "buffer_sv2"
 version = "2.0.0"
 source = "git+https://github.com/gnostr-org/stratum?branch=v1.4.0#455e38b7797e1f0c9a1e2963b48fb691900c1b73"
+dependencies = [
+ "aes-gcm",
+]
+
+[[package]]
+name = "buffer_sv2"
+version = "3.0.1"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
  "aes-gcm",
 ]
@@ -1315,13 +1331,26 @@ dependencies = [
 [[package]]
 name = "channels_sv2"
 version = "8.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "bitcoin",
+ "mining_sv2 12.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "primitive-types",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "tracing",
+]
+
+[[package]]
+name = "channels_sv2"
+version = "8.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "bitcoin",
- "mining_sv2 12.0.0",
+ "mining_sv2 12.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "primitive-types",
- "template_distribution_sv2 7.0.0",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "tracing",
 ]
 
@@ -1416,12 +1445,24 @@ dependencies = [
 [[package]]
 name = "codec_sv2"
 version = "7.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "buffer_sv2 3.0.1 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "noise_sv2 2.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "rand 0.8.8",
+]
+
+[[package]]
+name = "codec_sv2"
+version = "7.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
- "buffer_sv2 3.0.1",
- "framing_sv2 8.0.0",
- "noise_sv2 2.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "buffer_sv2 3.0.1 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "noise_sv2 2.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "rand 0.8.8",
 ]
 
@@ -1452,9 +1493,17 @@ dependencies = [
 [[package]]
 name = "common_messages_sv2"
 version = "9.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "common_messages_sv2"
+version = "9.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -1925,6 +1974,11 @@ dependencies = [
 [[package]]
 name = "derive_codec_sv2"
 version = "2.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+
+[[package]]
+name = "derive_codec_sv2"
+version = "2.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 
 [[package]]
@@ -2167,9 +2221,17 @@ checksum = "0206175f82b8d6bf6652ff7d71a1e27fd2e4efde587fd368662814d6ec1d9ce0"
 [[package]]
 name = "extensions_sv2"
 version = "0.3.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "extensions_sv2"
+version = "0.3.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -2310,10 +2372,18 @@ dependencies = [
 [[package]]
 name = "framing_sv2"
 version = "8.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "buffer_sv2 3.0.1 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "framing_sv2"
+version = "8.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
- "buffer_sv2 3.0.1",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -2493,7 +2563,7 @@ dependencies = [
  "gnostr-pool-ffi",
  "serde",
  "serde_json",
- "stratum-core",
+ "stratum-core 0.6.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -2561,16 +2631,32 @@ dependencies = [
 [[package]]
 name = "handlers_sv2"
 version = "0.6.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "parsers_sv2 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "trait-variant",
+]
+
+[[package]]
+name = "handlers_sv2"
+version = "0.6.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
- "common_messages_sv2 9.0.0",
- "extensions_sv2",
- "framing_sv2 8.0.0",
- "job_declaration_sv2 10.0.0",
- "mining_sv2 12.0.0",
- "parsers_sv2",
- "template_distribution_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "parsers_sv2 0.6.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "trait-variant",
 ]
 
@@ -3332,9 +3418,17 @@ dependencies = [
 [[package]]
 name = "job_declaration_sv2"
 version = "10.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "job_declaration_sv2"
+version = "10.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -3691,9 +3785,17 @@ dependencies = [
 [[package]]
 name = "mining_sv2"
 version = "12.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "mining_sv2"
+version = "12.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -3831,6 +3933,17 @@ dependencies = [
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "secp256k1 0.28.2",
+]
+
+[[package]]
+name = "noise_sv2"
+version = "2.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "chacha20poly1305",
+ "rand 0.8.8",
+ "secp256k1 0.28.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -4151,15 +4264,29 @@ dependencies = [
 [[package]]
 name = "parsers_sv2"
 version = "0.6.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "parsers_sv2"
+version = "0.6.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
- "common_messages_sv2 9.0.0",
- "extensions_sv2",
- "framing_sv2 8.0.0",
- "job_declaration_sv2 10.0.0",
- "mining_sv2 12.0.0",
- "template_distribution_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
@@ -5907,7 +6034,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
- "stratum-core",
+ "stratum-core 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "tokio",
  "tokio-util",
  "tracing",
@@ -5928,35 +6055,56 @@ dependencies = [
 [[package]]
 name = "stratum-core"
 version = "0.6.0"
-source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "bitcoin",
- "buffer_sv2 3.0.1",
- "channels_sv2",
- "codec_sv2 7.0.0",
- "common_messages_sv2 9.0.0",
- "extensions_sv2",
- "framing_sv2 8.0.0",
- "handlers_sv2",
- "job_declaration_sv2 10.0.0",
- "mining_sv2 12.0.0",
- "noise_sv2 2.0.0",
- "parsers_sv2",
+ "buffer_sv2 3.0.1 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "channels_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "codec_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "handlers_sv2 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "noise_sv2 2.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "parsers_sv2 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "stratum_translation",
  "sv1_api 6.0.0",
- "template_distribution_sv2 7.0.0",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "stratum-core"
+version = "0.6.0"
+source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "bitcoin",
+ "buffer_sv2 3.0.1 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "channels_sv2 8.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "codec_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "common_messages_sv2 9.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "extensions_sv2 0.3.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "framing_sv2 8.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "handlers_sv2 0.6.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "job_declaration_sv2 10.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "noise_sv2 2.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "parsers_sv2 0.6.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "template_distribution_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
 name = "stratum_translation"
 version = "0.5.0"
-source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "bitcoin",
- "channels_sv2",
- "mining_sv2 12.0.0",
+ "channels_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+ "mining_sv2 12.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "serde_json",
  "sv1_api 6.0.0",
  "tracing",
@@ -6023,9 +6171,9 @@ dependencies = [
 [[package]]
 name = "sv1_api"
 version = "6.0.0"
-source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "bitcoin",
  "byteorder",
  "serde",
@@ -6234,9 +6382,17 @@ dependencies = [
 [[package]]
 name = "template_distribution_sv2"
 version = "7.0.0"
+source = "git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
+dependencies = [
+ "binary_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
+]
+
+[[package]]
+name = "template_distribution_sv2"
+version = "7.0.0"
 source = "git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type#e4db109420a802443a70e645e8c50ef0a684a899"
 dependencies = [
- "binary_sv2 7.0.0",
+ "binary_sv2 7.0.0 (git+https://github.com/plebhash/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]
