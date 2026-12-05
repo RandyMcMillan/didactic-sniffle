@@ -4357,7 +4357,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "sv2-cpu-miner",
- "sv2-services",
+ "sv2-services 0.1.0 (git+https://github.com/gnostr-org/sv2-services.git?rev=7f4dac3c8491034d5313a006346e17a81d6d7e64)",
  "tokio",
  "tokio-util",
  "toml",
@@ -6045,10 +6045,27 @@ dependencies = [
  "hex",
  "key-utils",
  "serde",
- "sv2-services",
+ "sv2-services 0.1.0 (git+https://github.com/gnostr-org/sv2-services.git?rev=bc472d3c46dbbd5bb249297493563045c3aef412)",
  "tokio",
  "tokio-util",
  "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "sv2-services"
+version = "0.1.0"
+source = "git+https://github.com/gnostr-org/sv2-services.git?rev=7f4dac3c8491034d5313a006346e17a81d6d7e64#7f4dac3c8491034d5313a006346e17a81d6d7e64"
+dependencies = [
+ "async-channel",
+ "dashmap",
+ "key-utils",
+ "secp256k1 0.28.2",
+ "serde",
+ "stratum-common",
+ "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]
