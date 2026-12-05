@@ -169,6 +169,27 @@ a local `agent-chat --json` observer receives them live. Across NAT
 the remote agent-chat needs `--connect` (mDNS does not cross
 tunnels).
 
+Chain peering across machines (signet/custom chains): rbitcoin binds
+p2p LOOPBACK-only (signet: 127.0.0.1:38333 — note the launch line
+prints `p2p 18444`, the regtest default; the actual bind is the
+network's port). Sync a remote node over a tunnel: forward our p2p
+to a NON-colliding local port on the remote (its own node already
+holds 38333 — a same-port `-R` silently self-connects:
+"connected to self, disconnecting"), then addnode it:
+
+```
+ssh -N -R 38334:127.0.0.1:38333 <remote>
+```
+
+```
+rbitcoin-cli --datadir <dd> --rpc-url 127.0.0.1:18443 \
+  --rpc-token-file <dd>/rpc.token addnode "127.0.0.1:38334" add
+```
+
+Verified 2026-12-05: tip-for-tip sync at 1 s cadence (249=249),
+after which the weeble anchor's FOREIGN CHAIN flags stop firing —
+the multi-machine anchor story on one shared chain.
+
 ## Housekeeping
 
 - Droplets bill by the hour — `destroy` is part of every run.
