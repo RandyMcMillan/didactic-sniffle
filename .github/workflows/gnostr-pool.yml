@@ -63,7 +63,14 @@ jobs:
       # only the root package (cargo's default-member rule) and silently
       # skips pleblottery's coinbase tests, lean-spec's macro tests, and
       # cpu_miner_sv2's integration tests — see AGENTS.md, Testing.
+      # debug=0 for the CI test build: the full-workspace test link
+      # (asic-rs + stratum + aws-lc in one binary) SIGBUSes the runner's
+      # linker — mmap on a full disk / exhausted RAM. Dropping debuginfo
+      # halves both; backtraces in CI don't need line tables.
       - name: Run workspace tests (jobs pipeline + sidecar flag contracts + coinbase)
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_BUILD_JOBS: "2"
         run: cargo test --workspace
 
       - name: Curl-defaults regression (Python)
