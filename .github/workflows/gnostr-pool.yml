@@ -38,7 +38,11 @@ jobs:
         # pleblottery's bitcoin-capnp-types build.rs shells out to the
         # capnp schema compiler; a cold rust-cache without it fails the
         # build (first seen when the workspace gate invalidated cache).
-        run: sudo apt-get update && sudo apt-get install -y capnproto
+        # libcapnp-dev carries the standard schemas (/capnp/c++.capnp)
+        # that stratum's test-tree schemas import.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y capnproto libcapnp-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
