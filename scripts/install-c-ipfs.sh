@@ -8,8 +8,9 @@
 # and Linux droplets (linux/amd64) — without a source build.
 #
 # Artifacts per release (see the c-ipfs release workflow):
-#   c-ipfs_<v>_darwin_arm64.tar.gz   bin/ + lib/c-ipfs/ (relocatable,
-#   c-ipfs_<v>_linux_amd64.tar.gz    @loader_path-rpath'd libp2p)
+#   c-ipfs_<v>_darwin_arm64.tar.gz   bin/ only since v0.2.5 (libp2p
+#   c-ipfs_<v>_linux_amd64.tar.gz    linked statically); older releases
+#                                    also carry lib/c-ipfs/libp2p.dylib
 #   c-ipfs_<v>_darwin_arm64.pkg      signed + notarized + stapled,
 #                                    installs to /usr/local
 #   c-ipfs_<v>_darwin_arm64.dmg      same payload, drag-install image
@@ -23,9 +24,9 @@
 #   scripts/install-c-ipfs.sh --pkg               # macOS signed .pkg (sudo)
 #   scripts/install-c-ipfs.sh --check             # download + verify only
 #
-# The tarball install preserves the bin/ + lib/c-ipfs/ relative layout
-# the binaries' rpaths expect; --prefix must stay intact after install
-# (no moving bin/ elsewhere without lib/).
+# The tarball install copies bin/ (plus lib/c-ipfs/ when the release
+# ships it — pre-v0.2.5 dylib layout, where --prefix must stay intact:
+# no moving bin/ elsewhere without lib/).
 set -eu
 
 REPO="RandyMcMillan/c-ipfs"
@@ -118,13 +119,18 @@ case "$MODE" in
     echo "== install to $PREFIX =="
     tar -xzf "$work/$asset" -C "$work"
     src="$work/c-ipfs_${ver}_${plat}"
-    sudorun mkdir -p "$PREFIX/bin" "$PREFIX/lib/c-ipfs"
+    sudorun mkdir -p "$PREFIX/bin"
     for b in c-ipfs c-ipfswatch; do
       sudorun install -m 0755 "$src/bin/$b" "$PREFIX/bin/$b"
     done
-    for l in "$src"/lib/c-ipfs/*; do
-      sudorun install -m 0644 "$l" "$PREFIX/lib/c-ipfs/$(basename "$l")"
-    done
+    # v0.2.5+ links libp2p statically — no lib/ ships; older releases
+    # carry the @loader_path-rpath'd lib/c-ipfs/libp2p.dylib
+    if [ -d "$src/lib/c-ipfs" ]; then
+      sudorun mkdir -p "$PREFIX/lib/c-ipfs"
+      for l in "$src"/lib/c-ipfs/*; do
+        sudorun install -m 0644 "$l" "$PREFIX/lib/c-ipfs/$(basename "$l")"
+      done
+    fi
     installed="$PREFIX/bin/c-ipfs"
     ;;
 esac
