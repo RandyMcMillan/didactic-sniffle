@@ -42,21 +42,18 @@ and the vendored `ipfs/` tree (~2.7 GB) becomes removable.
 
 ## Decision points (recommendations; reversible until Phase 4)
 
-- **D1 — how `libipfs.a` reaches the build: IMPLEMENTED their side,
-  publish pending.** c-ipfs `c62902e` publishes a
-  `libipfs_<version>_<os>_<arch>.tar.gz` embed package on every tag
-  (archive + `include/` + `docs/EMBEDDING.md` + `.sha256`, CI-gated by
-  an extract → compile → link → run consumer check, cosign-signed).
-  The first attempt (v0.2.2, run 47692789577) failed on all three legs
-  before publishing — darwin: GNU libtool shadowing Apple's in the new
-  step (`unrecognised option '-static'`); ubuntu: the embed-verify
-  consumer link missing system libs; macos-15-intel: an x86_64-darwin
-  link failure in c-libp2p's own test binary (details in the note
-  thread). Phase 0 waits only on their CI fix + a green re-tag.
-  **Interim path (works today):** `make libipfs.a` from a pinned source
-  checkout — exactly what the consumer differential battery has always
-  run against. Fallbacks if the asset story ever sours: (b) pinned
-  recursive clone at build time; (c) permanent submodule (heaviest).
+- **D1 — how `libipfs.a` reaches the build: CLOSED (v0.2.4).** c-ipfs
+  publishes `libipfs_<version>_<os>_<arch>.tar.gz` embed packages on
+  every tag (archive + `include/` + `EMBEDDING.md` + `.sha256`, cosign
+  `.sig`/`.pem`, CI-gated by an extract → compile → link → run consumer
+  check). The v0.2.2 first attempt failed in CI (details in the note
+  thread); `9d74e55` fixed it and **the shipped darwin-arm64 v0.2.4
+  asset is consumer-verified**: sha256 OK, 31/54 symbols / 0 CORE
+  missing, full pool behavior sequence green. Consumer-link fact for
+  `build.rs`: the archive carries BoringSSL C++ objects, so Darwin
+  links need `-lc++` next to `-lpthread -lresolv -lm -lcurl -lz -lssl
+  -lcrypto` and the three frameworks. Local `make libipfs.a` from a
+  pinned source checkout remains the offline path.
 - **D2 — symbol naming and binding layer: two viable shapes.**
   (i) **The `cipfs` Rust crate** (c-ipfs `docs/PLAN_BINDINGS.md` §1):
   `cipfs-sys` generated from the pool's own 54-symbol contract plus a
@@ -84,13 +81,13 @@ and the vendored `ipfs/` tree (~2.7 GB) becomes removable.
 
 ## Phases
 
-**Phase 0 — asset plumbing (½ day; their half implemented, CI fix
-pending).** Remaining: c-ipfs re-tags green (their session has the
-failure details via the note thread), then pool `build.rs` fetches the
-pinned embed package into `target/` (fetch/verify reference:
+**Phase 0 — asset plumbing (½ day; external half DONE, v0.2.4).** The
+embed packages are live and the shipped archive is consumer-verified
+(see D1). Remaining is pool-side only: `build.rs` fetches the pinned
+embed package into `target/` (fetch/verify reference:
 `scripts/install-c-ipfs.sh`, commit `1c8535ad1`; it grows a `--lib`
-mode or a sibling helper; cosign verify as an optional hardening step).
-Until then, Phase 1 points at a locally built `libipfs.a`.
+mode or a sibling helper; cosign verify as an optional hardening step;
+link line per D1's `-lc++` note).
 
 **Phase 1 — dual-backend scaffolding (1 day; startable today).**
 `build.rs` backend switch + alias-shim generation + cfg emission;
