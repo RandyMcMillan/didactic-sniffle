@@ -192,6 +192,11 @@ every RPC probe lie, and the scripts refuse to start in that state.
 - `scripts/status.sh`, `scripts/logs.sh`, `scripts/clean.sh` — health
   snapshot, log tail, stop leftover demo processes (does NOT wipe state;
   full reset is `--clean`).
+- `scripts/install-c-ipfs.sh` — fetch, sha256-verify and install a c-ipfs
+  release (github.com/RandyMcMillan/c-ipfs/releases) on any pool machine:
+  tarball to `--prefix` (default /opt/homebrew or /usr/local) or the
+  signed macOS `.pkg` via `--pkg`; `--version` pins, `--check` verifies
+  only. The c-ipfs C stack is the candidate kubo-FFI replacement (#49).
 
 ### The canonical live test command (designer standing order, 2026-11-29)
 
