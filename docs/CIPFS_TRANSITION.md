@@ -1,99 +1,115 @@
 # Transition plan: kubo Go FFI → c-ipfs
 
-Status: PROPOSED (2026-12-06; updated twice same day — now the v0.2.2
-era). The c-ipfs side of the replacement gate (#49, all six phases) is
-complete and independently consumer-verified; this document is the
-pool-side path for adopting it. The full evidence thread lives in the
-git notes on commit `92f604101b`.
+Status: PROPOSED (2026-12-06; updated 2026-12-07 for the post-crate,
+ed25519 era). The c-ipfs side of the replacement gate (#49, all six
+phases) is complete and independently consumer-verified; the `cipfs`
+Rust crate is landed and version-aligned with c-ipfs releases. One
+upstream regression (daemon-model pubsub delivery) is open and gates
+the start of Phase 1. The full evidence thread lives in the git notes
+on commit `92f604101b`.
 
 ## Context
 
 The pool links a 54-symbol `kubo_*` FFI contract (`src/lib.rs`, the
 `extern "C"` block) against a Go c-archive built from the vendored
-`ipfs/ffi` tree by `build.rs`. c-ipfs (`RandyMcMillan/c-ipfs`, v0.2.2)
-now covers the entire live surface:
+`ipfs/ffi` tree by `build.rs`. c-ipfs (`RandyMcMillan/c-ipfs`, v0.3.7)
+covers the entire live surface, and the packaging story is done:
 
-- Wire-verified pubsub between FFI in-process nodes (v2-first dial,
-  per-node seen-caches/hub/snapshots, announce-kick on session-up,
-  self-healing re-dial).
-- Kubo-compatible `next()` semantics, node-scoped `swarm_peers`,
-  `node_add_static` + `get_logs` exports, `run_command_on_node` in the
-  pool's argv shape, `start_api` / `start_gateway` on FFI node handles.
-- The phase-6 differential harness (`test_pool_differential.sh` in
-  c-ipfs) links the pool's own binding list against `libipfs.a` and the
-  kubo Go FFI control and diffs behavior transcripts: 31/54 symbols
-  present, 0 CORE missing, the 23 absent ones are call-graph-verified
-  dead weight (dag/pin/watch/git/nostr-relay/set_auth_token/
-  add_crate_redirect/run_command_line/swarm-key helpers).
-- Mesh hardening landed since the gate closed (consumer-re-verified
-  green on `8ec6553`): yamux keepalive at go-yamux's 30s parity with
-  failed-ping → GO_AWAY → self-healing re-dial, corpse eviction from
-  the session registries, GO_AWAY-all on daemon shutdown (directly
-  relevant to the orchestrator's SIGINT child-reaping checks), and a
-  real `/api/v0/shutdown` (was a stub).
-- Distribution hardening: every release archive is cosign-signed
-  keyless (c-ipfs `6c92177`), releases broadcast NIP-34 nostr
-  announcements, and a darwin-amd64 leg joined darwin-arm64 and
-  linux-amd64 (`d7dac7b`).
+- **The `cipfs` crate (D2's vehicle, LANDED):** `cipfs-sys` (raw
+  bindings over the pool's 54-symbol contract) + `cipfs` (safe
+  wrapper: `Node` start/connect/peers/add/cat/block ops/publish,
+  `init_repo_with_config`, nostr key/event functions, `get_logs`),
+  6/6 integration tests green, CI runs `cargo test` against the
+  RELEASED embed asset, version-aligned with releases (0.3.4+),
+  crates.io publish staged. The pool is their named first consumer;
+  their PLAN_V1 §3 gates THEIR v1 on "gnostr-pool swap executed."
+- **Shipped-asset verification:** six consecutive green shipped-asset
+  differentials (v0.2.4, v0.3.0, v0.3.1, v0.3.3, v0.3.4 + its musl
+  re-publish) — download, sha256, link the pool's binding contract,
+  full behavior sequence. Consumer-link fact: Darwin links need
+  `-lc++` (BoringSSL C++ objects in the merged archive); against
+  BoringSSL-merged archives `-lssl -lcrypto` are unnecessary (a
+  superset link still works).
+- **Distribution hardening:** cosign keyless signatures on every
+  archive, NIP-34 nostr release announcements, darwin-amd64 and
+  linux-musl-amd64 legs (static musl binaries matter for droplet
+  deploys — `scripts/install-c-ipfs.sh` installs any of them), and
+  `docs/EMBEDDING.md` codifying consumer realities (stdout pollution,
+  same-host port collisions, a wanted-bindings channel).
 
 Payoff of the swap: the Go toolchain prerequisite disappears, builds
 simplify, the Go-side process-global `last_error` race class goes away,
 and the vendored `ipfs/` tree (~2.7 GB) becomes removable.
 
+## OPEN UPSTREAM REGRESSION (gates Phase 1)
+
+The ed25519-by-default identity change (`7e183f7`, kubo parity —
+the right direction) broke wire pubsub delivery in the batch window
+`d195e32..64e0708`. State as of v0.3.7:
+
+- FFI in-process model: **FIXED** by `32acedc` (c-libp2p base58
+  decode left-align) — consumer probe 50/50 delivered, exactly-once,
+  exit 0 on ed25519 identities.
+- Daemon model (HTTP API daemons): **STILL RED** — a clean
+  `hub: forwarded` on the publisher followed by `DROPPED message ...
+  signature invalid` on the receiver; mesh gate 7/8. Repro recipe and
+  the parse-vs-verify discriminator are in the note thread. Two
+  secondary bugs from the same batch are also recorded there
+  (unconditional `private_key.rsa` into legacy subsystems; a
+  key-export hunk missing its `else`).
+- Their differential gate is known to FALSE-GREEN on silent
+  no-delivery (mesh-wait TIMEOUT and `payload=?` slip its greps) —
+  recorded for their session to harden. **Cleared-state rule for the
+  pool: mesh gate 8/8 AND consumer probe exit 0; the differential
+  gate alone is not sufficient evidence.**
+
 ## Decision points (recommendations; reversible until Phase 4)
 
-- **D1 — how `libipfs.a` reaches the build: CLOSED (v0.2.4).** c-ipfs
-  publishes `libipfs_<version>_<os>_<arch>.tar.gz` embed packages on
-  every tag (archive + `include/` + `EMBEDDING.md` + `.sha256`, cosign
-  `.sig`/`.pem`, CI-gated by an extract → compile → link → run consumer
-  check). The v0.2.2 first attempt failed in CI (details in the note
-  thread); `9d74e55` fixed it and **the shipped darwin-arm64 v0.2.4
-  asset is consumer-verified**: sha256 OK, 31/54 symbols / 0 CORE
-  missing, full pool behavior sequence green. Consumer-link fact for
-  `build.rs`: the archive carries BoringSSL C++ objects, so Darwin
-  links need `-lc++` next to `-lpthread -lresolv -lm -lcurl -lz -lssl
-  -lcrypto` and the three frameworks. Local `make libipfs.a` from a
-  pinned source checkout remains the offline path.
-- **D2 — symbol naming and binding layer: two viable shapes.**
-  (i) **The `cipfs` Rust crate** (c-ipfs `docs/PLAN_BINDINGS.md` §1):
-  `cipfs-sys` generated from the pool's own 54-symbol contract plus a
-  safe wrapper; its `build.rs` resolves the archive via `CIPFS_LIB_DIR`
-  → local `make libipfs.a` → pinned release download + sha256. The pool
-  is the named first consumer; the swap becomes "replace the `lib.rs`
-  extern block with a `cipfs` dependency." Cleanest end-state — one
-  contract, one generator, maintained on their side, versioned with
-  the release. Not yet written.
-  (ii) **Pool-side generated alias shim** (`kubo_x` → `ipfs_ffi_x`
-  emitted by `build.rs`): zero `lib.rs` churn, works today against a
-  locally built archive.
-  Recommendation: start Phase 1 with (ii) NOW (no new waits), adopt (i)
-  at its first tag — both live behind the same `build.rs` seam, so the
-  switch is mechanical.
+- **D1 — how `libipfs.a` reaches the build: CLOSED.** c-ipfs publishes
+  `libipfs_<version>_<os>_<arch>.tar.gz` embed packages per tag
+  (archive + `include/` + `EMBEDDING.md` + `.sha256` + cosign sigs,
+  CI-gated by extract → compile → link → run). Local `make libipfs.a`
+  remains the offline path.
+- **D2 — binding layer: THE CRATE, not the shim.** Original
+  recommendation was a pool-side generated `kubo_x` → `ipfs_ffi_x`
+  alias shim. The `cipfs` crate now exists and is the maintained
+  contract wrapper (generated from the same 54-symbol list the pool's
+  `lib.rs` declares; its build.rs resolves the archive via
+  `CIPFS_LIB_DIR` → local build → pinned release download). Pool
+  Phase 1 consumes the crate as a git-tag dependency; the pool-side
+  shim is demoted to fallback. The dead-23 cfg-gating (D3) still
+  applies on the pool side until the crate's surface settles (the
+  crate wraps the 31 live symbols; the pool's `lib.rs` keeps the dead
+  externs behind cfg).
 - **D3 — the dead 23.** `#[cfg]`-gate the 23 dead externs and their
   wrapper methods out of the c-ipfs backend (`build.rs` emits
   `--cfg kubo_backend` when applicable) so no undefined symbols are
-  referenced at link time and no stub lies are told. Still needed under
-  D2-(i) until the crate's own surface settles.
+  referenced at link time and no stub lies are told.
 - **D4 — backend switch.** `GNOSTR_FFI_BACKEND=kubo|c-ipfs` at build
   time. Default `kubo` through Phase 2, default `c-ipfs` in Phase 3,
   kubo leg deleted in Phase 4. While both exist, both must pass the
   same gates on every commit.
+- **D5 (new) — upstream health precondition.** Phase 1 must not
+  start while the daemon-model regression is open; entering Phase 2
+  additionally requires one shipped-asset differential green on a
+  release that carries the fix.
 
 ## Phases
 
-**Phase 0 — asset plumbing (½ day; external half DONE, v0.2.4).** The
-embed packages are live and the shipped archive is consumer-verified
-(see D1). Remaining is pool-side only: `build.rs` fetches the pinned
-embed package into `target/` (fetch/verify reference:
+**Phase 0 — asset plumbing (½ day; external half DONE, v0.2.4+).**
+Remaining is pool-side only: `build.rs` fetches the pinned embed
+package into `target/` (fetch/verify reference:
 `scripts/install-c-ipfs.sh`, commit `1c8535ad1`; it grows a `--lib`
-mode or a sibling helper; cosign verify as an optional hardening step;
-link line per D1's `-lc++` note).
+mode or a sibling helper; cosign verify as an optional hardening
+step; link line per the D1 `-lc++` note). Blocked on D5 only in that
+adopting a pinned version should pin a FIXED release, not v0.3.7.
 
-**Phase 1 — dual-backend scaffolding (1 day; startable today).**
-`build.rs` backend switch + alias-shim generation + cfg emission;
-`src/lib.rs` cfg-gates the dead 23. Default stays kubo; builds and
-tests must be behavior-identical. New CI leg builds the c-ipfs backend
-(link + unit tests) to catch drift from day one.
+**Phase 1 — dual-backend scaffolding (1 day; startable the day the
+regression clears).** `build.rs` backend switch + cfg emission;
+`src/lib.rs` cfg-gates the dead 23 and takes a git-tag dependency on
+`cipfs`/`cipfs-sys` behind the same seam. Default stays kubo; builds
+and tests must be behavior-identical. New CI leg builds the c-ipfs
+backend (link + unit tests) to catch drift from day one.
 
 **Phase 2 — c-ipfs backend proving (1–2 days).** Dev builds flip to
 the c-ipfs backend and climb the pool's proof ladder, fixing fallouts
@@ -110,11 +126,10 @@ in order:
    three invariants that must hold
 
 Known-cosmetic deltas to document, not fix: agent-version string
-(nothing may parse it — existing policy), peer-id key type (RSA vs
-ed25519), daemon log shapes (check the sidecar `get_logs` drain
-parsing). The v0.2.x GO_AWAY-on-shutdown work should make the
-SIGINT-reaping verification cleaner (peers drop sessions on a clean
-close); confirm during step 4 teardown.
+(nothing may parse it — existing policy), daemon log shapes (check
+the sidecar `get_logs` drain parsing — c-ipfs INFO logs print to
+stdout, per EMBEDDING.md). The peer-id key-type delta is GONE
+(ed25519-by-default is now kubo parity).
 
 **Phase 3 — default flip + soak (owner-paced).** Default backend
 becomes c-ipfs; kubo stays buildable as the escape hatch. Soak = one
@@ -123,29 +138,24 @@ Version bump as its own commit.
 
 **Phase 4 — removal (½ day).** Delete the kubo backend leg, the Go
 build in `build.rs` (Go prerequisite leaves README/AGENTS.md), and the
-vendored `ipfs/` tree. If the `cipfs` crate (D2-i) has landed by now,
-this phase also retires the alias shim in one mechanical commit.
-Minor version bump.
+vendored `ipfs/` tree. Minor version bump.
 
 ## Verification and rollback
 
 Every phase gates on: zero-warning `cargo build --bins --examples`,
 `cargo test --workspace`, `scripts/vocab-lint.sh`, plus the
-phase-specific ladder above. The c-ipfs-side differential harness is
-re-run from the consumer sandbox after every adopted c-ipfs release
-bump and every verified-surface commit (the hourly cron watch
-automates detection; last full green battery: `8ec6553` — differential
-PASS, FFI gate 0, mesh gate 8/8, consumer probe 0). When a green
-embed-package release lands, the differential additionally runs against
-the SHIPPED archive, not only a locally built one. Rollback through
-Phase 3 is a rebuild with the kubo backend — no code reverts.
+phase-specific ladder above. The consumer sandbox (`/tmp/cipfs-review3`)
+re-runs the c-ipfs battery (differential + mesh gate + probe) after
+every verified-surface commit and every shipped release once the
+regression clears (hourly cron automates detection; cleared-state
+rule: mesh 8/8 AND probe 0). Rollback through Phase 3 is a rebuild
+with the kubo backend — no code reverts.
 
 ## Risks
 
-- c-ipfs release cadence vs pool needs — mitigated by the local-build
-  interim path (Phase 1 is never blocked) and the reciprocal session
-  channel (every consumer finding to date landed within hours; the D1
-  asset ask itself was answered the same day).
+- Upstream regression persistence — mitigated by the D5 precondition
+  and the reciprocal session channel (every finding to date was
+  acknowledged or fixed within hours).
 - Rarely-exercised FFI edges (log drains under load, long-lived API
   sessions) — Phase 2's ladder surfaces them on regtest before any
   default flip.
