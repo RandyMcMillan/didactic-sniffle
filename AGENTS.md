@@ -335,7 +335,10 @@ gaps and win on conflicts.
   revert.)
 - Version bumps are their own commit, and `Cargo.lock` always rides the
   version bump. Tag format is `v<version>` (the current version lives in
-  the root `Cargo.toml` `[package]`).
+  the root `Cargo.toml` `[package]`). Release-numbering trap: minors
+  v0.7.0–v0.20.0 are taken by 2020 kubo-lineage tags in this repo (as
+  was v0.6.0, which forced 0.6.1) — scan `git tag -l 'v<X>*'` before
+  choosing any future minor; v0.44.0 is the first free one (2026-12-07).
 - Push only when asked. Check `git status` / `git log` before committing —
   the owner works in the same tree in parallel. Never force-push; never
   touch `.github/` (the workflows there are vendored from the upstream
