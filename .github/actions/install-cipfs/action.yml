@@ -1,0 +1,64 @@
+# =============================================================================
+# install-cipfs — binstall the published c-ipfs Rust binaries
+# =============================================================================
+# Ported from c-ipfs (.github/actions/install-cipfs, binstall leg only —
+# the cipfs-sys consumer probe stays in the c-ipfs repo). Installs the
+# published `cipfs` crate's binaries (cipfs, cipfswatch, cgnostr) from
+# the c-ipfs GitHub release artifacts via cargo binstall: no Rust
+# compile of the workspace, no Go toolchain, no C build.
+#
+# cargo-binstall itself is compiled once per runner when absent
+# (--locked); ubuntu-latest ships a preinstalled cargo, so no toolchain
+# setup is needed. The apt curl/ssl dev packages in the CALLING job are
+# the fallback guard for a source-build path (cipfs-sys build.rs links
+# system curl/ssl).
+#
+# INPUTS
+#   version   cipfs version to install (empty = latest published)
+# =============================================================================
+
+name: install cipfs
+
+description: |
+  Install the published c-ipfs Rust binaries (cipfs, cipfswatch,
+  cgnostr) via cargo binstall — prebuilt artifacts, no workspace
+  compile. Ported from c-ipfs's install-cipfs action (binstall leg).
+
+inputs:
+  version:
+    description: 'cipfs version to install (empty = latest)'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-binstall (if missing)
+      shell: bash
+      run: |
+        if ! cargo binstall --version >/dev/null 2>&1; then
+          cargo install cargo-binstall --locked
+        fi
+
+    - name: cargo binstall cipfs
+      shell: bash
+      env:
+        BINSTALL_VERSION: ${{ inputs.version }}
+      run: |
+        set -e
+        ARGS="-y"
+        if [ -n "$BINSTALL_VERSION" ]; then
+          ARGS="$ARGS --version $BINSTALL_VERSION"
+        fi
+        # shellcheck disable=SC2086
+        cargo binstall $ARGS cipfs
+
+    - name: Verify cipfs bins
+      shell: bash
+      run: |
+        set -e
+        cipfs version
+        for b in cipfs cipfswatch cgnostr; do
+          command -v "$b" >/dev/null || { echo "missing bin: $b" >&2; exit 1; }
+        done
+        echo "cipfs bins: $(command -v cipfs) $(command -v cipfswatch) $(command -v cgnostr)"

@@ -11,7 +11,9 @@
 # purpose: the emitters are already compiled by the build gate, so the
 # emit costs seconds, and a separate job recompiled the whole workspace
 # on a second runner (the disk pressure that SIGBUSed ld on three
-# master runs).
+# master runs). A needs-gated tail job then broadcasts the green
+# outcome as a nostr note with the published cipfs binary (ported from
+# c-ipfs; no-op until NOSTR_SECKEY is configured).
 
 name: gnostr-pool
 
@@ -113,3 +115,37 @@ jobs:
         run: |
           bash scripts/verify-spec.sh
           git diff --exit-code spec/lean/
+
+  # Nostr CI-event broadcast, ported from c-ipfs's ci.yml: a separate
+  # needs-gated job so an announcement can never affect the build, and
+  # fork PRs can never reach the key (push + master + base-repo secrets
+  # only). No-ops silently until NOSTR_SECKEY is configured (repo
+  # Settings -> Secrets; one-time setup in
+  # .github/actions/nostr-ci-event/action.yml).
+  nostr-ci-event:
+    name: Broadcast CI outcome (nostr)
+    needs: rust-workspace
+    if: ${{ needs.rust-workspace.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build deps (cipfs-sys build.rs links system curl/ssl)
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev pkg-config
+
+      - name: Install cipfs (cargo binstall)
+        uses: ./.github/actions/install-cipfs
+        with:
+          version: '0.4.1'
+
+      - name: Broadcast CI outcome (nostr)
+        uses: ./.github/actions/nostr-ci-event
+        with:
+          binary: cipfs
+          seckey: ${{ secrets.NOSTR_SECKEY }}
+          relays: ${{ vars.NOSTR_RELAYS || 'wss://offchain.pub wss://nos.lol' }}
+          content: "gnostr-pool CI green: master ${{ github.sha }} — run ${{ github.run_id }}"
+          tags: |
+            t=gnostr-pool-ci
+            c=${{ github.sha }}
