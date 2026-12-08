@@ -96,8 +96,14 @@ impl SighashFlag {
 /// transaction with one input per participant (null prevouts in the
 /// unsigned skeleton) and the payout output set. `All` binds every
 /// output; `Single` binds only the output whose index equals the input
-/// index — the CoinJoin per-output pairing from the toy, with the real
-/// algorithm's one-hash quirk for out-of-range indexes.
+/// index — the CoinJoin per-output pairing from the toy.
+///
+/// Out-of-range indexes PANIC rather than reproduce the legacy
+/// one-hash quirk (SIGHASH_SINGLE with input index >= output count
+/// digests to the uint256 1): the quirk is consensus behavior of the
+/// algorithm and stays pinned in the tests below via the raw cache,
+/// but it is unreachable through this API by construction, not by
+/// call-site discipline.
 ///
 /// `script_pubkey` is the locking script of the input being spent — the
 /// sighash commits to it; for the pool's legs this is the pool's
@@ -109,6 +115,16 @@ pub fn payout_sighash(
     outputs: &[TxOut],
     flag: SighashFlag,
 ) -> [u8; 32] {
+    assert!(
+        input_index < num_inputs,
+        "input index {input_index} out of range for {num_inputs} inputs"
+    );
+    assert!(
+        flag != SighashFlag::Single || input_index < outputs.len(),
+        "SIGHASH_SINGLE input index {input_index} has no output to bind \
+         ({} outputs)",
+        outputs.len()
+    );
     let tx = payout_tx(num_inputs, outputs);
     let cache = SighashCache::new(&tx);
     let ty = flag.ecdsa_type();
@@ -226,17 +242,37 @@ mod tests {
         assert_ne!(h1, h_single, "flag change must change the digest");
     }
 
+    /// The raw legacy digest with NO range guard — test-only, so the
+    /// SIGHASH_SINGLE hash-1 quirk stays pinned at the algorithm layer
+    /// while `payout_sighash` rejects out-of-range indexes.
+    fn raw_legacy_digest(
+        input_index: usize,
+        num_inputs: usize,
+        spk: &Script,
+        outs: &[TxOut],
+        flag: SighashFlag,
+    ) -> [u8; 32] {
+        let tx = payout_tx(num_inputs, outs);
+        SighashCache::new(&tx)
+            .legacy_signature_hash(input_index, spk, flag.ecdsa_type().to_u32())
+            .expect("legacy sighash")
+            .to_byte_array()
+    }
+
     #[test]
     fn sighash_single_quirk_index_beyond_outputs_is_one() {
-        // The SIGHASH_SINGLE bug, locked in: when the input index is >=
-        // the number of outputs, the digest is the uint256 1 — consensus
-        // behavior every implementation must reproduce exactly. Four
-        // inputs, three outputs, signing with input 3. rust-bitcoin
-        // represents the constant with the 1 in byte 0 (the C++ uint256
-        // little-endian memory image), not the last byte.
+        // The SIGHASH_SINGLE bug, locked in at the algorithm layer:
+        // when the input index is >= the number of outputs, the legacy
+        // digest is the uint256 1 — consensus behavior every
+        // implementation must reproduce exactly. Four inputs, three
+        // outputs, signing with input 3, through the RAW cache because
+        // `payout_sighash` rejects this index (guard tests below).
+        // rust-bitcoin represents the constant with the 1 in byte 0
+        // (the C++ uint256 little-endian memory image), not the last
+        // byte.
         let spk_input = spk("pool-input");
         let outs = fixture_outputs();
-        let h = payout_sighash(
+        let h = raw_legacy_digest(
             outs.len(),
             outs.len() + 1,
             &spk_input,
@@ -246,6 +282,30 @@ mod tests {
         let mut one = [0u8; 32];
         one[0] = 1;
         assert_eq!(h, one);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn payout_sighash_rejects_input_index_beyond_num_inputs() {
+        let spk_input = spk("pool-input");
+        let outs = fixture_outputs();
+        let _ = payout_sighash(3, 3, &spk_input, &outs, SighashFlag::All);
+    }
+
+    #[test]
+    #[should_panic(expected = "no output to bind")]
+    fn payout_sighash_rejects_single_index_beyond_outputs() {
+        // Four inputs, three outputs, Single with input 3: the legacy
+        // hash-1 quirk is unreachable through the payout API.
+        let spk_input = spk("pool-input");
+        let outs = fixture_outputs();
+        let _ = payout_sighash(
+            outs.len(),
+            outs.len() + 1,
+            &spk_input,
+            &outs,
+            SighashFlag::Single,
+        );
     }
 
     /// Visual proof run: the CoinJoin payout pipeline (keys, sighash,
@@ -307,8 +367,9 @@ mod tests {
             println!("signature DER   : {}", hex(&sig));
             println!("verify          : {}", key.verify_der(&single, &sig));
 
-            // The quirk vector, per network.
-            let quirk = payout_sighash(
+            // The quirk vector, per network (raw cache — the payout
+            // API rejects this index by construction).
+            let quirk = raw_legacy_digest(
                 outs.len(),
                 outs.len() + 1,
                 &spk_input,
