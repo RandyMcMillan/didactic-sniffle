@@ -81,10 +81,10 @@ def inSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
 def outSum {Pk Sig Addr : Type} (tx : Tx Pk Sig Addr) : Nat :=
   tx.outs.foldl (fun a o => a + o.2) 0 + tx.fee
 
-/-- The per-leg digest — SIGHASH_SINGLE semantics: the digest signer
-i signs commits to the shared INPUT SET and to the output AT INPUT
-i's INDEX — nothing else. The pool's assembly grants nothing beyond
-pairing signed legs in index order. -/
+/-- The per-leg digest — SIGHASH_SINGLE semantics: the digest that
+signer i signs commits to the shared INPUT SET and to the output AT
+INPUT i's INDEX — nothing else. The pool's assembly grants nothing
+beyond pairing signed legs in index order. -/
 def legDigest {Pk Sig Addr Digest : Type}
     (sighash : List (Nat × Pk) → Addr × Nat → Digest)
     (tx : Tx Pk Sig Addr) (out : Addr × Nat) : Digest :=
