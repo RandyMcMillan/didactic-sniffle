@@ -2793,7 +2793,13 @@ fn build_join(
     let mut out_arr: Vec<serde_json::Value> = Vec::new();
     for (_, _, a, _) in &legs {
         let mut m = serde_json::Map::new();
-        m.insert(a.clone(), serde_json::json!(amount as f64 / 1e8));
+        // Fixed-point string, same as the top-up call above: Core
+        // parses string amounts exactly (AmountFromValue), so no
+        // f64 round-trip ever touches money.
+        m.insert(
+            a.clone(),
+            serde_json::json!(format!("{:.8}", amount as f64 / 1e8)),
+        );
         out_arr.push(serde_json::Value::Object(m));
     }
     out_arr.push(serde_json::json!({ "data": data }));
