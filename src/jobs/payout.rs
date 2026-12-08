@@ -23,8 +23,12 @@ pub struct PayoutLeg {
     pub amount_sats: u64,
     /// Compressed pubkey hex of the leg's signing key.
     pub pubkey: String,
-    /// The whole-set digest (SIGHASH_ALL) — identical on every leg of
-    /// one payout set; both orchestrators must agree on it.
+    /// This leg's SIGHASH_ALL digest: commits to the WHOLE output set,
+    /// but is computed at this leg's input index (the legacy sighash
+    /// embeds the scriptCode at the signing position), so legs of one
+    /// set carry DIFFERENT copies. The cross-orchestrator invariant is
+    /// per-leg agreement: both machines compute the same digest for
+    /// THIS leg.
     pub sighash_all: String,
     /// The leg's own SIGHASH_SINGLE digest (binds output at input_index).
     pub sighash_single: String,

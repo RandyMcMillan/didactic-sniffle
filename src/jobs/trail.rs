@@ -93,9 +93,10 @@ fn canonical_split_digest(accounts: &[(String, String, u64)]) -> [u8; 32] {
 }
 
 /// One leg as gossip JSON (fixed key order — the same bytes every time).
-/// `sighash_all` is included: it is the whole-set digest both
-/// orchestrators must agree on, and entity records round-trip through
-/// this form (entity::open_record parses it back).
+/// `sighash_all` is included: each leg carries its own input-indexed
+/// copy of the whole-set commitment (legs of one set differ; both
+/// orchestrators must agree per leg), and entity records round-trip
+/// through this form (entity::open_record parses it back).
 pub fn leg_json(leg: &PayoutLeg) -> String {
     format!(
         "{{\"type\":\"payout\",\"miner\":\"{}\",\"address\":\"{}\",\
