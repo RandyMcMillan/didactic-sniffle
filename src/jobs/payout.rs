@@ -5,6 +5,14 @@
 //! orchestrators compute the same payout set independently and the mesh
 //! can cross-check them.
 //!
+//! Signature reality check: the legs sign the LEGACY sighash over a
+//! synthetic skeleton whose inputs are null outpoints — a determinism
+//! MAC both orchestrators recompute and cross-check, never a spend
+//! authorization (the signatures bind no real outpoint and no real
+//! value and could never be broadcast). The chain-side coinjoin
+//! (src/chain.rs build_join) signs real BIP143 SIGHASH_SINGLE digests
+//! against real P2WPKH prevouts; the two must never be conflated.
+//!
 //! Slice 1 is builder + tests only; the orchestrator wiring (enqueue on
 //! the jobs Pool after the verified split, gossip the legs) lands with
 //! the audit anchor.
@@ -32,8 +40,12 @@ pub struct PayoutLeg {
     pub sighash_all: String,
     /// The leg's own SIGHASH_SINGLE digest (binds output at input_index).
     pub sighash_single: String,
-    /// DER signature over `sighash_single` — the CoinJoin per-output
-    /// binding the toy sketched, for real.
+    /// DER signature over `sighash_single` — a determinism MAC over
+    /// the consensus-stable skeleton, NOT a spend authorization: the
+    /// skeleton's null outpoints mean it binds no real value and
+    /// could never be broadcast. (The spendable BIP143 SIGHASH_SINGLE
+    /// signatures belong to the chain-side coinjoin — src/chain.rs
+    /// build_join.)
     pub signature_single: String,
 }
 
