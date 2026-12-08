@@ -24,8 +24,30 @@ jobs:
     name: Build and test the workspace
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # debug=0 at JOB level: one profile fingerprint, so the build gate
+      # and the test suite share ONE target tree. Step-level debug=0
+      # (3b7ef17bb) made the test step recompile the whole workspace a
+      # second time — two target trees plus full build-step debuginfo is
+      # exactly what filled the runner disk and SIGBUSed ld on three
+      # master runs (47/63 MB free at death). Warnings are unaffected.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
+
+      # ubuntu-latest ships ~40 GB of preinstalled tooling this job never
+      # uses; reclaim it before the Go/Rust caches land. Plain rm/docker,
+      # no third-party cleanup action. hostedtoolcache stays untouched
+      # (setup-go installs there).
+      - name: Free disk space
+        run: |
+          df -h /
+          docker image prune -af || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /opt/ghc /usr/local/share/powershell /usr/share/swift \
+            /opt/microsoft /usr/local/julia*
+          sudo apt-get clean
+          df -h /
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -63,13 +85,11 @@ jobs:
       # only the root package (cargo's default-member rule) and silently
       # skips pleblottery's coinbase tests, lean-spec's macro tests, and
       # cpu_miner_sv2's integration tests — see AGENTS.md, Testing.
-      # debug=0 for the CI test build: the full-workspace test link
-      # (asic-rs + stratum + aws-lc in one binary) SIGBUSes the runner's
-      # linker — mmap on a full disk / exhausted RAM. Dropping debuginfo
-      # halves both; backtraces in CI don't need line tables.
+      # CARGO_BUILD_JOBS=2 caps parallel test-binary links (asic-rs +
+      # stratum + aws-lc in one binary) so runner RAM survives the link;
+      # debug=0 lives at job level (see the env block above).
       - name: Run workspace tests (jobs pipeline + sidecar flag contracts + coinbase)
         env:
-          CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_BUILD_JOBS: "2"
         run: cargo test --workspace
 
