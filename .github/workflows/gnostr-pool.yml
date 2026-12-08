@@ -1,14 +1,17 @@
 # Project CI for the gnostr-pool workspace (the other workflows in this
 # directory are vendored from the upstream kubo fork and are not project
-# CI — see AGENTS.md). This one gates the coordinator library, binaries,
+# CI — see AGENTS.md). One job gates the orchestrator library, binaries,
 # and examples: zero-warning build, the full workspace test suite
 # (includes the sidecar launcher/binary flag-contract tests, the jobs
 # pipeline crypto tests, pleblottery's coinbase tests, and
-# cpu_miner_sv2's integration tests), and the Python curl-defaults
-# regression test. The
-# lean-spec job regenerates every spec/lean/*.lean from the Rust
-# lean_spec! emitters, fails on any drift, and machine-checks all proofs
-# with the pinned Lean toolchain.
+# cpu_miner_sv2's integration tests), the Python curl-defaults
+# regression test, and the Lean 4 specs — regenerated from the Rust
+# lean_spec! emitters, failed on any drift, and machine-checked with the
+# pinned Lean toolchain. The spec steps live IN the workspace job on
+# purpose: the emitters are already compiled by the build gate, so the
+# emit costs seconds, and a separate job recompiled the whole workspace
+# on a second runner (the disk pressure that SIGBUSed ld on three
+# master runs).
 
 name: gnostr-pool
 
@@ -95,31 +98,6 @@ jobs:
 
       - name: Curl-defaults regression (Python)
         run: python3 tests/test_curl_defaults.py
-
-  lean-spec:
-    name: Verify the Lean 4 specs
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: "ipfs/ffi/go.mod"
-          cache: true
-          cache-dependency-path: ipfs/ffi/go.sum
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            .
 
       - name: Install Lean (elan, pinned toolchain)
         run: |
