@@ -3,9 +3,11 @@
 # =============================================================================
 # Ported from c-ipfs (.github/actions/nostr-ci-event, validated live there
 # 2026-12-08). gnostr-pool has no in-tree nostr CLI, so the binary comes
-# from the published crates: the sibling install-cipfs action binstalls
-# `cipfs` and this action announces with it (cross-repo dogfood of the
-# c-ipfs event surface).
+# from the published releases: the sibling install-cipfs action with
+# `flavor: c` provides the C `c-ipfs` binary — the rust `cipfs` bin
+# (0.4.2) is a CLI SUBSET with NO `nostr` subcommand, so `binary: cipfs`
+# silently no-ops the publish (found the hard way: green job, "publish
+# failed (non-fatal)" in the log, run 48142908908).
 #
 # WHAT IT DOES
 #   Runs `cipfs nostr note --seckey <key> --content <text> [--kind N]
@@ -59,9 +61,9 @@ description: |
 
 inputs:
   binary:
-    description: 'Path to the c-ipfs binary (or a PATH-resolvable name)'
+    description: 'Path to the c-ipfs binary (or a PATH-resolvable name). Must be the C binary — the rust `cipfs` bin has no nostr subcommand.'
     required: false
-    default: cipfs
+    default: c-ipfs
   seckey:
     description: 'nostr secret key (hex). Empty = skip silently.'
     required: false

@@ -1,39 +1,56 @@
 # =============================================================================
-# install-cipfs — binstall the published c-ipfs Rust binaries
+# install-cipfs — install the published c-ipfs binaries
 # =============================================================================
-# Ported from c-ipfs (.github/actions/install-cipfs, binstall leg only —
-# the cipfs-sys consumer probe stays in the c-ipfs repo). Installs the
-# published `cipfs` crate's binaries (cipfs, cipfswatch, cgnostr) from
-# the c-ipfs GitHub release artifacts via cargo binstall: no Rust
-# compile of the workspace, no Go toolchain, no C build.
+# Ported from c-ipfs (.github/actions/install-cipfs, binstall leg) and
+# extended with a `c` flavor: the rust `cipfs` bin (0.4.2) is a CLI
+# SUBSET — version/init/id/add/cat/run, NO `nostr` subcommand (cgnostr
+# only signs event JSON; it does not publish). Anything that needs the
+# validated `nostr note --relay ...` publish surface must use the C
+# `c-ipfs` binary from the release tarball.
 #
-# cargo-binstall itself is compiled once per runner when absent
-# (--locked); ubuntu-latest ships a preinstalled cargo, so no toolchain
-# setup is needed. The apt curl/ssl dev packages in the CALLING job are
-# the fallback guard for a source-build path (cipfs-sys build.rs links
-# system curl/ssl).
+# FLAVORS
+#   rust (default)  cargo binstall of the published `cipfs` crate —
+#                   prebuilt artifacts, no workspace compile. Provides
+#                   cipfs/cipfswatch/cgnostr. Right for FFI/embed probes
+#                   and the future backend migration.
+#   c               the C release tarball for the runner platform
+#                   (linux_amd64 on ubuntu-latest): curl + `sha256sum -c`
+#                   against the release's .sha256 + extract + GITHUB_PATH.
+#                   Provides c-ipfs (full CLI incl. `nostr note`),
+#                   c-ipfswatch, c-gnostr and the rust trio. Self-
+#                   contained static builds — no apt deps needed.
+#                   Validated live 2026-12-08: darwin_arm64 tarball,
+#                   sha256 OK, `nostr note` -> "published (relay OK)".
 #
 # INPUTS
-#   version   cipfs version to install (empty = latest published)
+#   version   c-ipfs version to install (empty = 0.4.2 for flavor c,
+#             latest published for flavor rust)
+#   flavor    rust | c   (default: rust)
 # =============================================================================
 
 name: install cipfs
 
 description: |
-  Install the published c-ipfs Rust binaries (cipfs, cipfswatch,
-  cgnostr) via cargo binstall — prebuilt artifacts, no workspace
-  compile. Ported from c-ipfs's install-cipfs action (binstall leg).
+  Install the published c-ipfs binaries. flavor=rust: cargo binstall of
+  the `cipfs` crate (CLI subset — no nostr). flavor=c: the C release
+  tarball, sha256-verified (full CLI incl. `nostr note`). Ported from
+  c-ipfs's install-cipfs action (binstall leg) plus the tarball leg.
 
 inputs:
   version:
-    description: 'cipfs version to install (empty = latest)'
+    description: 'c-ipfs version to install'
     required: false
     default: ''
+  flavor:
+    description: 'rust (binstall, CLI subset) | c (release tarball, full CLI)'
+    required: false
+    default: 'rust'
 
 runs:
   using: composite
   steps:
     - name: Install cargo-binstall (if missing)
+      if: inputs.flavor == 'rust'
       shell: bash
       run: |
         if ! cargo binstall --version >/dev/null 2>&1; then
@@ -41,6 +58,7 @@ runs:
         fi
 
     - name: cargo binstall cipfs
+      if: inputs.flavor == 'rust'
       shell: bash
       env:
         BINSTALL_VERSION: ${{ inputs.version }}
@@ -54,6 +72,7 @@ runs:
         cargo binstall $ARGS cipfs
 
     - name: Verify cipfs bins
+      if: inputs.flavor == 'rust'
       shell: bash
       run: |
         set -e
@@ -62,3 +81,21 @@ runs:
           command -v "$b" >/dev/null || { echo "missing bin: $b" >&2; exit 1; }
         done
         echo "cipfs bins: $(command -v cipfs) $(command -v cipfswatch) $(command -v cgnostr)"
+
+    - name: Fetch the c-ipfs C release tarball
+      if: inputs.flavor == 'c'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        VER="${VERSION:-0.4.2}"
+        ASSET="c-ipfs_${VER}_linux_amd64.tar.gz"
+        BASE="https://github.com/RandyMcMillan/c-ipfs/releases/download/v${VER}"
+        curl -sfLO "$BASE/$ASSET"
+        curl -sfLO "$BASE/$ASSET.sha256"
+        sha256sum -c "$ASSET.sha256"
+        tar xzf "$ASSET"
+        BINDIR="$PWD/c-ipfs_${VER}_linux_amd64/bin"
+        echo "$BINDIR" >> "$GITHUB_PATH"
+        "$BINDIR/c-ipfs" version

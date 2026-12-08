@@ -131,18 +131,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build deps (cipfs-sys build.rs links system curl/ssl)
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libssl-dev pkg-config
-
-      - name: Install cipfs (cargo binstall)
+      # The C tarball, not binstall: the rust `cipfs` bin is a CLI
+      # subset with no nostr subcommand (see .github/actions/
+      # install-cipfs). Self-contained static binaries — no apt deps.
+      - name: Install c-ipfs (release tarball)
         uses: ./.github/actions/install-cipfs
         with:
           version: '0.4.2'
+          flavor: c
 
       - name: Broadcast CI outcome (nostr)
         uses: ./.github/actions/nostr-ci-event
         with:
-          binary: cipfs
+          binary: c-ipfs
           seckey: ${{ secrets.NOSTR_SECKEY }}
           relays: ${{ vars.NOSTR_RELAYS || 'wss://offchain.pub wss://nos.lol' }}
           content: "gnostr-pool CI green: master ${{ github.sha }} — run ${{ github.run_id }}"
