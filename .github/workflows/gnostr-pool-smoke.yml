@@ -61,12 +61,14 @@ jobs:
 
       # pleblottery's bitcoin-capnp-types build.rs shells out to the
       # capnp schema compiler; a cold cache without it fails the build.
-      # Boost >= 1.74 is a `make core` prereq (Core's cmake does
-      # find_package(Boost ... CONFIG) — under-documented until now).
-      - name: Install capnp + boost
+      # Boost >= 1.74 and libevent >= 2.1.8 are `make core` prereqs
+      # (Core's cmake find_package(Boost ... CONFIG) and
+      # find_package(Libevent ...) — under-documented until now).
+      - name: Install capnp + boost + libevent
         run: |
           brew list capnp >/dev/null 2>&1 || brew install capnp
           brew list boost >/dev/null 2>&1 || brew install boost
+          brew list libevent >/dev/null 2>&1 || brew install libevent
 
       # llvm-tools gives cargo a working rust-objcopy (see
       # gnostr-pool-periodic.yml).
@@ -146,12 +148,14 @@ jobs:
 
       # capnp: pleblottery's bitcoin-capnp-types build.rs shells out to
       # the schema compiler; ninja: make core configures with -G Ninja;
-      # libboost-dev: Core's cmake does find_package(Boost >= 1.74
-      # CONFIG) (Ubuntu 24.04 ships 1.83 with the CMake config files).
-      - name: Install capnp + ninja + boost
+      # libboost-dev + libevent-dev + libsqlite3-dev: Core's cmake
+      # requires Boost >= 1.74 (CONFIG), Libevent >= 2.1.8, and
+      # SQLite3 >= 3.7.17 for the wallet.
+      - name: Install capnp + ninja + Core deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y capnproto libcapnp-dev ninja-build libboost-dev
+          sudo apt-get install -y capnproto libcapnp-dev ninja-build \
+            libboost-dev libevent-dev libsqlite3-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master

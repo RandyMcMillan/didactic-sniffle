@@ -123,9 +123,10 @@ for stock kubo and documents intent.
 ## Build
 
 Prereqs: Rust (edition 2021), Go (>= 1.21), and for `make core` (also
-the GUI/testnet5 targets) cmake + Ninja + Boost >= 1.74 (`brew install
-boost` / `apt install libboost-dev` — Core's cmake does
-`find_package(Boost ... CONFIG)`); the GUI/testnet5 targets add Qt6
+the GUI/testnet5 targets) cmake + Ninja + Boost >= 1.74 + libevent
+>= 2.1.8 (`brew install boost libevent` / `apt install libboost-dev
+libevent-dev libsqlite3-dev` — Core's cmake does `find_package` on all
+three, SQLite3 for the wallet); the GUI/testnet5 targets add Qt6
 (`brew install qt`; Homebrew Qt6 is keg-only — the Makefile hands cmake
 its prefix).
 
