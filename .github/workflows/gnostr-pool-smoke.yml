@@ -38,13 +38,14 @@ permissions:
 
 jobs:
   # One matrix job, every self-contained network type on both OSes.
-  # signet-global dials the public signet from the runner (outbound
-  # only) and checks peers + IBD headers — inherently flakier than the
-  # private nets; fail-fast stays off so one leg never cancels the
-  # rest. testnet5 is deliberately NOT here: it needs its own build
-  # (make testnet5, plus Qt for bitcoin-gui) — run it on a provisioned
-  # box via make smoke NET=testnet5; the script SKIPs loudly without
-  # the build.
+  # Signet coverage is the CUSTOM signet (challenge 51, minter-driven)
+  # only — signet-global depends on public-network conditions (headers
+  # stalled at 0 with 11 peers from a healthy box, 2026-12-09) and has
+  # no place in a nightly gate; run it manually where its flakiness is
+  # information, not noise. testnet5 is deliberately NOT here either:
+  # it needs its own build (make testnet5, plus Qt for bitcoin-gui) —
+  # run it on a provisioned box via make smoke NET=testnet5; the
+  # script SKIPs loudly without the build.
   smoke:
     name: smoke.sh ${{ matrix.net }} on ${{ matrix.oskey }}
     runs-on: ${{ matrix.os }}
@@ -55,10 +56,8 @@ jobs:
         include:
           - { os: macos-latest, oskey: macos, net: regtest }
           - { os: macos-latest, oskey: macos, net: signet-custom }
-          - { os: macos-latest, oskey: macos, net: signet-global }
           - { os: ubuntu-latest, oskey: linux, net: regtest }
           - { os: ubuntu-latest, oskey: linux, net: signet-custom }
-          - { os: ubuntu-latest, oskey: linux, net: signet-global }
     env:
       # One cargo fingerprint for the whole job (the workspace job's
       # SIGBUS lesson): debuginfo is the disk filler, warnings are
