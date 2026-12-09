@@ -43,8 +43,14 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: rbitcoin
+
+      # actions/checkout's `submodules:` input takes true/recursive,
+      # NOT a path — `submodules: rbitcoin` was silently ignored, so
+      # rbitcoin/ stayed empty and every run died at the Core init
+      # step ("pathspec did not match", five straight nightly
+      # failures). Init it explicitly, shallow.
+      - name: Init the rbitcoin submodule
+        run: git submodule update --init --depth 1 rbitcoin
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -109,8 +115,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: rbitcoin
+
+      # See the macOS leg: `submodules:` takes no path; init explicitly.
+      - name: Init the rbitcoin submodule
+        run: git submodule update --init --depth 1 rbitcoin
 
       # Core build tree + workspace target + Go cache do not fit next to
       # the preinstalled runner tooling; reclaim ~30 GB first (same
