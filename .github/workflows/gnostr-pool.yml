@@ -40,44 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ubuntu-latest ships ~40 GB of preinstalled tooling this job never
-      # uses; reclaim it before the Go/Rust caches land. Plain rm/docker,
-      # no third-party cleanup action. hostedtoolcache stays untouched
-      # (setup-go installs there).
-      - name: Free disk space
-        run: |
-          df -h /
-          docker image prune -af || true
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
-            /opt/ghc /usr/local/share/powershell /usr/share/swift \
-            /opt/microsoft /usr/local/julia*
-          sudo apt-get clean
-          df -h /
-
-      - name: Install Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: "ipfs/ffi/go.mod"
-          cache: true
-          cache-dependency-path: ipfs/ffi/go.sum
-
-      - name: Install capnp
-        # pleblottery's bitcoin-capnp-types build.rs shells out to the
-        # capnp schema compiler; a cold rust-cache without it fails the
-        # build (first seen when the workspace gate invalidated cache).
-        # libcapnp-dev carries the standard schemas (/capnp/c++.capnp)
-        # that stratum's test-tree schemas import.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y capnproto libcapnp-dev
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
+      - name: Toolchain setup (disk, Go, capnp, Rust, cache)
+        uses: ./.github/actions/rust-setup
         with:
           workspaces: |
             .

@@ -1,0 +1,105 @@
+# =============================================================================
+# rust-setup — the shared CI toolchain setup for gnostr-pool jobs
+# =============================================================================
+# One definition of the setup every Rust job in this repo repeats:
+# disk reclamation (Linux), Go (the kubo FFI build), capnp
+# (pleblottery's build.rs), Rust stable (+ llvm-tools, so rust-objcopy
+# works and the strip warning stays quiet), and the cargo cache.
+#
+# INPUTS
+#   workspaces  newline-separated rust-cache workspace list (default ".")
+#   core-deps   "true" also installs the `make core` prerequisites:
+#               ninja + Boost + libevent (+ SQLite3 on Linux) — used by
+#               the smoke legs (Core's cmake find_package's all three)
+#
+# USAGE
+#   - uses: ./.github/actions/rust-setup
+#     with:
+#       workspaces: |
+#         .
+#         rbitcoin
+#       core-deps: 'true'
+#
+# The CALLING job must have checked out the repo first (Go reads
+# ipfs/ffi/go.mod from the workspace).
+# =============================================================================
+
+name: rust setup
+
+description: |
+  Shared toolchain setup: free disk (Linux), Go for the kubo FFI,
+  capnp, Rust stable + llvm-tools, cargo cache. core-deps=true adds
+  the make core prerequisites (ninja, Boost, libevent, SQLite3).
+
+inputs:
+  workspaces:
+    description: 'newline-separated workspaces for Swatinem/rust-cache'
+    required: false
+    default: '.'
+  core-deps:
+    description: 'also install the make core prerequisites'
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    # ubuntu-latest ships ~40 GB of preinstalled tooling these jobs
+    # never use; reclaim it before the caches land (the workspace job's
+    # ld-SIGBUS lesson). macOS runners have enough disk.
+    - name: Free disk space
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        df -h /
+        docker image prune -af || true
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+          /opt/ghc /usr/local/share/powershell /usr/share/swift \
+          /opt/microsoft /usr/local/julia*
+        sudo apt-get clean
+        df -h /
+
+    - name: Install Go
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: 'ipfs/ffi/go.mod'
+        cache: true
+        cache-dependency-path: ipfs/ffi/go.sum
+
+    # capnp: pleblottery's bitcoin-capnp-types build.rs shells out to
+    # the schema compiler. core-deps adds the make core prereqs
+    # (Core's cmake find_package's Boost >= 1.74 CONFIG, Libevent
+    # >= 2.1.8, SQLite3 for the wallet; ninja for -G Ninja).
+    - name: Install capnp (+ Core deps when asked)
+      shell: bash
+      env:
+        CORE_DEPS: ${{ inputs.core-deps }}
+      run: |
+        set -e
+        if [ "$RUNNER_OS" = "macOS" ]; then
+          brew list capnp >/dev/null 2>&1 || brew install capnp
+          if [ "$CORE_DEPS" = "true" ]; then
+            brew list boost >/dev/null 2>&1 || brew install boost
+            brew list libevent >/dev/null 2>&1 || brew install libevent
+          fi
+        else
+          sudo apt-get update
+          PKGS="capnproto libcapnp-dev"
+          if [ "$CORE_DEPS" = "true" ]; then
+            PKGS="$PKGS ninja-build libboost-dev libevent-dev libsqlite3-dev"
+          fi
+          # shellcheck disable=SC2086
+          sudo apt-get install -y $PKGS
+        fi
+
+    # llvm-tools gives cargo a working rust-objcopy (quiet strip step).
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: stable
+        components: llvm-tools
+
+    - name: Cache Rust
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspaces }}

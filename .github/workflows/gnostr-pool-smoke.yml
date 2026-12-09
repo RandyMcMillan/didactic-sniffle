@@ -52,38 +52,13 @@ jobs:
       - name: Init the rbitcoin submodule
         run: git submodule update --init --depth 1 rbitcoin
 
-      - name: Install Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: "ipfs/ffi/go.mod"
-          cache: true
-          cache-dependency-path: ipfs/ffi/go.sum
-
-      # pleblottery's bitcoin-capnp-types build.rs shells out to the
-      # capnp schema compiler; a cold cache without it fails the build.
-      # Boost >= 1.74 and libevent >= 2.1.8 are `make core` prereqs
-      # (Core's cmake find_package(Boost ... CONFIG) and
-      # find_package(Libevent ...) — under-documented until now).
-      - name: Install capnp + boost + libevent
-        run: |
-          brew list capnp >/dev/null 2>&1 || brew install capnp
-          brew list boost >/dev/null 2>&1 || brew install boost
-          brew list libevent >/dev/null 2>&1 || brew install libevent
-
-      # llvm-tools gives cargo a working rust-objcopy (see
-      # gnostr-pool-periodic.yml).
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-          components: llvm-tools
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
+      - name: Toolchain setup (disk, Go, capnp, Rust, cache)
+        uses: ./.github/actions/rust-setup
         with:
           workspaces: |
             .
             rbitcoin
+          core-deps: 'true'
 
       - name: Init the Core submodule (before any cache restore)
         run: git -C rbitcoin submodule update --init third_party/bitcoin
@@ -126,48 +101,13 @@ jobs:
       - name: Init the rbitcoin submodule
         run: git submodule update --init --depth 1 rbitcoin
 
-      # Core build tree + workspace target + Go cache do not fit next to
-      # the preinstalled runner tooling; reclaim ~30 GB first (same
-      # step as the workspace job).
-      - name: Free disk space
-        run: |
-          df -h /
-          docker image prune -af || true
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
-            /opt/ghc /usr/local/share/powershell /usr/share/swift \
-            /opt/microsoft /usr/local/julia*
-          sudo apt-get clean
-          df -h /
-
-      - name: Install Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: "ipfs/ffi/go.mod"
-          cache: true
-          cache-dependency-path: ipfs/ffi/go.sum
-
-      # capnp: pleblottery's bitcoin-capnp-types build.rs shells out to
-      # the schema compiler; ninja: make core configures with -G Ninja;
-      # libboost-dev + libevent-dev + libsqlite3-dev: Core's cmake
-      # requires Boost >= 1.74 (CONFIG), Libevent >= 2.1.8, and
-      # SQLite3 >= 3.7.17 for the wallet.
-      - name: Install capnp + ninja + Core deps
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y capnproto libcapnp-dev ninja-build \
-            libboost-dev libevent-dev libsqlite3-dev
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@v2
+      - name: Toolchain setup (disk, Go, capnp, Rust, cache)
+        uses: ./.github/actions/rust-setup
         with:
           workspaces: |
             .
             rbitcoin
+          core-deps: 'true'
 
       - name: Init the Core submodule (before any cache restore)
         run: git -C rbitcoin submodule update --init third_party/bitcoin
