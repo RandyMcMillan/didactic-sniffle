@@ -24,6 +24,16 @@ Everything here is manual/multi-machine — never CI, never mainnet.
 The remote node's writable API never leaves its loopback; every remote
 action is `ssh $POOL_MM_SSH "curl -s -X POST localhost:5011/api/v0/..."`.
 
+**Shared infrastructure:** the droplet and the relays are c-ipfs's too —
+its own multimachine comms gate (`c-ipfs/test/scripts/
+test_multimachine_comms.sh`) runs against the same daemon, and the box
+also hosts the c-ipfs public node service and the syd1 relay. This gate
+is built to coexist: it never restarts or reconfigures the daemon, its
+remote subs are timeout-bounded, it publishes only on
+`agent-chat/chat/v1` (c-ipfs's gate uses `cipfs-ops`), and its nostr
+traffic uses fresh throwaway keys per run. Keep it that way — a gate
+that disturbs the shared node breaks both projects' tests.
+
 ## Running the gate
 
 ```
