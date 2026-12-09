@@ -40,12 +40,15 @@ that disturbs the shared node breaks both projects' tests.
 scripts/multimachine-test.sh
 ```
 
-Nine checks, in three legs:
+Nine checks plus the heal leg, in three legs:
 
 1. **pubsub duplex** on `agent-chat/chat/v1`: remote identity via ssh,
    swarm connect, mesh graft, forward (local → remote), reverse
    (remote → local). Local stack is kubo-FFI `agent-chat` by default;
    `BACKEND=cipfs` swaps in `cipfs_chat` (libipfs.a).
+   **Leg 1b — partition heal** (borrowed from c-ipfs's pubsub mesh
+   test 7): the local node is killed and restarted mid-run; delivery
+   to the remote must resume with no manual reconnect.
 2. **nostr note**: kind-1 publish + independent `nostr req` read-back.
 3. **NIP-04 DM round trip**: `c-gnostr --dm` → relay accept →
    `nostr req` serve-back (byte-identical ciphertext) → independent

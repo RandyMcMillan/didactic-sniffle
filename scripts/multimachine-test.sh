@@ -291,6 +291,54 @@ EOF
     done
     grep -q "mm rev $TS" "$WORK/chat.json" 2>/dev/null && R=1 || R=0
     check "pubsub reverse (remote c-ipfs -> local $BACKEND)" "$R"
+
+    # partition heal (borrowed from c-ipfs's pubsub mesh test 7): kill
+    # the LOCAL node mid-run, restart it, and assert delivery to the
+    # remote resumes with NO manual reconnect — the remote's announce
+    # pass must re-reach the reconnected peer and the gossipsub mesh
+    # must re-graft on its own.
+    say "leg 1b: partition heal (local node restart)"
+    kill "$AGENT_PID" 2>/dev/null
+    wait "$AGENT_PID" 2>/dev/null
+    exec 3>&-
+    AGENT_PID=""
+    # fresh bounded remote sub for the heal window
+    timeout 90 ssh "$POOL_MM_SSH" \
+        "timeout 80 curl -sN -X POST \
+         '$POOL_MM_API/api/v0/pubsub/sub?arg=$CHAT_TOPIC'" \
+        > "$WORK/heal-sub.log" 2>&1 &
+    SUB_PID=$!
+    : > "$WORK/chat.err"
+    "$AGENT" --name "mm-gate-$$" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --json \
+        --connect "$POOL_MM_SWARM/p2p/$DID" \
+        < "$WORK/in" > "$WORK/chat2.json" 2> "$WORK/chat.err" &
+    AGENT_PID=$!
+    exec 3>"$WORK/in"
+    for _ in $(seq 1 10); do
+        sleep 2
+        grep -q '^connected' "$WORK/chat.err" 2>/dev/null && break
+    done
+    sleep 8   # re-graft settle
+    echo "mm heal $TS" >&3
+    sleep 6
+    echo "mm heal $TS" >&3
+    sleep 6
+    HEAL=$(python3 - "$WORK/heal-sub.log" "$TS" <<'EOF'
+import json, sys, base64
+log, ts = sys.argv[1], sys.argv[2]
+for line in open(log):
+    try: e = json.loads(line)
+    except Exception: continue
+    d = e.get("data", "")
+    if d.startswith("u"): d = d[1:]
+    try: raw = base64.urlsafe_b64decode(d + "=" * (-len(d) % 4))
+    except Exception: continue
+    if f"mm heal {ts}".encode() in raw: print("hit"); break
+EOF
+)
+    kill "$SUB_PID" 2>/dev/null; SUB_PID=""
+    [ "$HEAL" = "hit" ] && R=1 || R=0
+    check "partition heal (delivery resumes after local restart)" "$R"
 else
     echo "SKIP: pubsub legs (no remote identity)"
 fi
