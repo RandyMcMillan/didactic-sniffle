@@ -17,12 +17,13 @@
 #      (the same gating convention as c-ipfs's mm harness).
 #
 # Milestones mirror as kind-1 notes tagged t=gnostr-pool-mm on
-# NOTE_RELAY (fresh per-run key — relays throttle chatty repeat
+# NOTE_RELAYS (fresh per-run key — relays throttle chatty repeat
 # publishers) and onto the chat topic once the mesh leg is up.
 #
 # Relay policy (measured 2026-12-08): offchain.pub serves kind-1 from
 # fresh keys but WoT-blocks kind-4; nos.lol accepts AND serves kind-4
-# from fresh keys. Hence NOTE_RELAY=offchain.pub, DM_RELAYS=nos.lol-led.
+# from fresh keys. Hence NOTE_RELAYS=offchain.pub-led,
+# DM_RELAYS=nos.lol-led.
 #
 # Needs: network, cargo (builds the agent-chat example), websocat,
 # python3, openssl, and ssh to POOL_MM_SSH running a c-ipfs daemon with
@@ -37,7 +38,10 @@ POOL_MM_SSH="${POOL_MM_SSH:-root@209.38.92.146}"
 POOL_MM_API="${POOL_MM_API:-localhost:5011}"
 POOL_MM_SWARM="${POOL_MM_SWARM:-/ip4/209.38.92.146/tcp/4001}"
 CHAT_TOPIC="${CHAT_TOPIC:-agent-chat/chat/v1}"
-NOTE_RELAY="${NOTE_RELAY:-wss://offchain.pub}"
+# kind-1 milestones: offchain.pub leads (serves fresh keys), nostr.mom
+# is the fallback — offchain.pub intermittently throttles rapid repeat
+# publishers (the leg-2 flake, seen 2026-12-09).
+NOTE_RELAYS="${NOTE_RELAYS:-wss://offchain.pub wss://nostr.mom}"
 DM_RELAYS="${DM_RELAYS:-wss://nos.lol wss://nostr.mom}"
 CIPFS_VERSION="${CIPFS_VERSION:-0.4.2}"
 
@@ -146,7 +150,7 @@ bus_log() {  # mirror a milestone (best-effort, never fails the gate)
     local msg
     msg="gnostr-pool mm gate: $* ($(date +%s))"
     [ -n "${BIN:-}" ] && "$BIN/c-ipfs" nostr note --seckey "$RUNKEY" \
-        --content "$msg" --tag t=gnostr-pool-mm --relay "$NOTE_RELAY" \
+        --content "$msg" --tag t=gnostr-pool-mm --relay "${NOTE_RELAYS%% *}" \
         >/dev/null 2>&1 || true
     if [ -n "$MESH_UP" ]; then
         printf '{"v":1,"name":"mm-gate","peer":"local","ts":%s,"text":"%s"}' \
@@ -292,24 +296,34 @@ else
 fi
 
 # --- leg 2: nostr note publish + independent read-back ----------------------
-say "leg 2: nostr note via $NOTE_RELAY"
+say "leg 2: nostr note via $NOTE_RELAYS"
 PUB_OK=1
-for _ in 1 2 3; do
-    "$BIN/c-ipfs" nostr note --seckey "$RUNKEY" \
-        --content "gnostr-pool mm gate probe $TS" \
-        --tag t=gnostr-pool-mm --relay "$NOTE_RELAY" > "$WORK/pub.out" 2>&1
-    grep -q "published (relay OK)" "$WORK/pub.out" && { PUB_OK=0; break; }
-    sleep 5
+NOTE_PUB_RELAY=""
+for r in $NOTE_RELAYS; do
+    for _ in 1 2; do
+        "$BIN/c-ipfs" nostr note --seckey "$RUNKEY" \
+            --content "gnostr-pool mm gate probe $TS" \
+            --tag t=gnostr-pool-mm --relay "$r" > "$WORK/pub.out" 2>&1
+        if grep -q "published (relay OK)" "$WORK/pub.out"; then
+            PUB_OK=0; NOTE_PUB_RELAY="$r"; break
+        fi
+        sleep 5
+    done
+    [ "$PUB_OK" = 0 ] && break
 done
+[ "$PUB_OK" = 0 ] || { echo "last publish output:"; tail -3 "$WORK/pub.out"; }
 READ_OK=1
-for _ in 1 2 3 4 5 6; do
-    sleep 3
-    "$BIN/c-ipfs" nostr req --author "$RUNPUB" --kind 1 --limit 10 \
-        --relay "$NOTE_RELAY" 2>/dev/null \
-        | grep -q "mm gate probe $TS" && { READ_OK=0; break; }
+for _ in 1 2 3; do
+    for r in $NOTE_RELAYS; do
+        sleep 3
+        "$BIN/c-ipfs" nostr req --author "$RUNPUB" --kind 1 --limit 10 \
+            --relay "$r" 2>/dev/null \
+            | grep -q "mm gate probe $TS" && { READ_OK=0; break; }
+    done
+    [ "$READ_OK" = 0 ] && break
 done
 [ $PUB_OK = 0 ] && [ $READ_OK = 0 ] && R=1 || R=0
-check "nostr note publish + read-back" "$R"
+check "nostr note publish + read-back (via ${NOTE_PUB_RELAY:-none})" "$R"
 
 # --- leg 3: nostr DM (NIP-04) ----------------------------------------------
 say "leg 3: nostr DM (c-gnostr --dm -> relay -> nostr req -> decrypt)"

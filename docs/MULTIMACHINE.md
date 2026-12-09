@@ -63,7 +63,7 @@ Env knobs:
 | `POOL_MM_API` | `localhost:5011` | remote API, as seen FROM the remote |
 | `POOL_MM_SWARM` | `/ip4/209.38.92.146/tcp/4001` | remote swarm prefix |
 | `BACKEND` | `kubo` | local stack: `kubo` or `cipfs` |
-| `NOTE_RELAY` | `wss://offchain.pub` | kind-1 milestones |
+| `NOTE_RELAYS` | `wss://offchain.pub wss://nostr.mom` | kind-1 milestones (publish to first accepting, read back from any) |
 | `DM_RELAYS` | `wss://nos.lol wss://nostr.mom` | kind-4 DM path |
 | `CIPFS_VERSION` / `CIPFS_BIN` | `0.4.2` / cache | c-ipfs C binaries |
 
