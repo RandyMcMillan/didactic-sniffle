@@ -1,24 +1,27 @@
-# Nightly end-to-end smoke on macOS (project CI — the other workflows
-# in this directory are vendored from the upstream kubo fork; see
-# AGENTS.md). macOS because the in-repo Template Provider binary
-# (template-provider/bitcoin-sv2-tp-0.1.15) is macOS-arm64-only and
-# macos-latest runners are arm64 — an Ubuntu smoke would need a Linux
-# TP build first.
+# Nightly end-to-end smoke (project CI — the other workflows in this
+# directory are vendored from the upstream kubo fork; see AGENTS.md).
+# Two legs: macOS (arm64) and Ubuntu (x86_64). The Ubuntu leg was long
+# blocked by the belief that the Template Provider is macOS-arm64-only —
+# stale since the E3.6 arc: the orchestrated stack uses rbitcoin-node's
+# in-process Rust TP (PLEBLOTTERY_TP_ADDR, src/pool_server.rs), and the
+# vendored bitcoin-sv2-tp binary is only a standalone/test fallback that
+# downloads per-platform bundles (linux-gnu included). Nothing in the
+# smoke path is darwin-only; scripts use procps-compatible pgrep/pkill.
 #
 # Cache-factory pattern (credit: c-ipfs cache-factory.yml): the slow
 # shared dependency is the pinned Bitcoin Core build (`make core`,
 # ~40 min cold on a hosted runner); it is cached keyed by the Core
-# submodule's pinned SHA, with a prefix restore-key so a pin bump
-# still starts from the previous tree (cmake --build is incremental).
-# The submodule must be initialized BEFORE the cache restore (git
-# refuses to init into a non-empty directory), and the restored cmake
-# cache is only valid because hosted runners keep a stable workspace
-# path across runs.
+# submodule's pinned SHA (per-OS key prefix), with a prefix restore-key
+# so a pin bump still starts from the previous tree (cmake --build is
+# incremental). The submodule must be initialized BEFORE the cache
+# restore (git refuses to init into a non-empty directory), and the
+# restored cmake cache is only valid because hosted runners keep a
+# stable workspace path across runs.
 #
 # First run validates the workflow itself; the nightly cadence then
 # guards the full boot→mine→balance pipeline that no unit gate covers.
 
-name: gnostr-pool smoke (nightly macOS)
+name: gnostr-pool smoke (nightly)
 
 on:
   schedule:
@@ -85,6 +88,84 @@ jobs:
           path: rbitcoin/third_party/bitcoin/build
           key: macos-core-${{ steps.core-pin.outputs.sha }}
           restore-keys: macos-core-
+
+      - name: Build Core (bitcoind + bitcoin-cli)
+        run: make core
+
+      - name: Build rbitcoin-node
+        run: cargo build -p rbitcoin-node --manifest-path rbitcoin/Cargo.toml
+
+      - name: Smoke — regtest
+        run: scripts/smoke.sh regtest
+
+  smoke-regtest-ubuntu:
+    name: smoke.sh regtest on Ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      # One cargo fingerprint for the whole job (the workspace job's
+      # SIGBUS lesson): debuginfo is the disk filler, warnings are
+      # unaffected.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: rbitcoin
+
+      # Core build tree + workspace target + Go cache do not fit next to
+      # the preinstalled runner tooling; reclaim ~30 GB first (same
+      # step as the workspace job).
+      - name: Free disk space
+        run: |
+          df -h /
+          docker image prune -af || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet \
+            /opt/ghc /usr/local/share/powershell /usr/share/swift \
+            /opt/microsoft /usr/local/julia*
+          sudo apt-get clean
+          df -h /
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      # capnp: pleblottery's bitcoin-capnp-types build.rs shells out to
+      # the schema compiler; ninja: make core configures with -G Ninja.
+      - name: Install capnp + ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y capnproto libcapnp-dev ninja-build
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            rbitcoin
+
+      - name: Init the Core submodule (before any cache restore)
+        run: git -C rbitcoin submodule update --init third_party/bitcoin
+
+      - name: Resolve the Core pin
+        id: core-pin
+        shell: bash
+        run: |
+          echo "sha=$(git -C rbitcoin ls-tree HEAD third_party/bitcoin | awk '{print $3}')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the Core build tree
+        uses: actions/cache@v4
+        with:
+          path: rbitcoin/third_party/bitcoin/build
+          key: linux-core-${{ steps.core-pin.outputs.sha }}
+          restore-keys: linux-core-
 
       - name: Build Core (bitcoind + bitcoin-cli)
         run: make core
