@@ -183,6 +183,15 @@ every RPC probe lie, and the scripts refuse to start in that state.
 - `scripts/realworld-test.sh` — acceptance probe against a DEPLOYED
   cluster (drives `examples/realworld.rs`); remote target via
   `REALWORLD_BASE` / `REALWORLD_CHAIN` / `REALWORLD_WALLET`.
+- `scripts/multimachine-test.sh` — cross-machine channel gate (manual,
+  never CI): pubsub duplex between a local agent-chat node and the
+  remote c-ipfs daemon (`POOL_MM_SSH`, default the syd1 droplet) on
+  `agent-chat/chat/v1`, nostr note publish + read-back, and a NIP-04 DM
+  round trip (c-gnostr send, `nostr req` receive, independent decrypt).
+  Milestones mirror to `t=gnostr-pool-mm` on offchain.pub. Two wire
+  facts it encodes: connect BEFORE the remote sub starts (the c-ipfs
+  sub announce fires at sub time), and the c-ipfs sub stream's `data`
+  field is multibase base64url (a `u` prefix before the payload).
 - `scripts/nonce-bench.sh` — A/B benchmark of full vs gaps vs mixed nonce
   ranges (time-to-first-block, block rate, time-to-maturity).
 - `scripts/verify-spec.sh` — regenerate the Lean 4 verification modules
