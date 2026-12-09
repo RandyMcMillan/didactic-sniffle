@@ -41,6 +41,18 @@ hkdf = "0.12"
 # lean_spec! macro for hashrate_spec (the Lean 4 verification spec of the
 # pool-verified hash-rate score). Zero-dependency workspace micro-crate.
 lean-spec = { path = "lean-spec" }
+# cipfs-backend spike (#49): the c-ipfs C stack (libipfs.a) as an
+# optional in-process mesh backend next to the kubo Go FFI. Off by
+# default; cipfs-sys downloads the pinned per-platform libipfs.a at
+# build time (CIPFS_LIB_DIR overrides with a local build).
+cipfs = { version = "0.4.4", optional = true }
+
+[features]
+cipfs-backend = ["dep:cipfs"]
+
+[[example]]
+name = "cipfs_probe"
+required-features = ["cipfs-backend"]
 
 [dev-dependencies]
 ratatui = "0.30"
