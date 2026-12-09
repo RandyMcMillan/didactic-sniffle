@@ -7,6 +7,8 @@
 #      own mesh stack) <-> the remote c-ipfs daemon over WAN on the
 #      agent-chat topic (agent-chat/chat/v1) — BOTH directions, and
 #      cross-implementation: kubo gossipsub <-> c-ipfs gossipsub.
+#      BACKEND=cipfs swaps the local node to cipfs_chat (libipfs.a,
+#      the #49 candidate backend).
 #   2. nostr note: kind-1 publish + independent read-back.
 #   3. nostr DM: c-gnostr --dm (NIP-04) -> relay -> c-ipfs nostr req ->
 #      independent decrypt (pure-python secp256k1 ECDH + openssl
@@ -173,11 +175,30 @@ BIN=$(cipfs_bins) || { echo "error: c-ipfs binaries unavailable"; exit 1; }
 [ -x "$BIN/c-ipfs" ] && [ -x "$BIN/c-gnostr" ] || {
     echo "error: c-ipfs/c-gnostr missing in $BIN"; exit 1; }
 echo "c-ipfs bins: $BIN"
-( cd "$ROOT" && cargo build -q --example agent-chat ) \
-    || { echo "error: agent-chat build failed"; exit 1; }
-AGENT="$ROOT/target/debug/examples/agent-chat"
-[ -x "$AGENT" ] || AGENT="$(cd "$ROOT" && cargo metadata --no-deps \
-    --format-version 1 | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/examples/agent-chat"
+# Local mesh stack for leg 1: kubo (agent-chat, the pool's current FFI)
+# or cipfs (cipfs_chat, libipfs.a — the #49 candidate backend).
+BACKEND="${BACKEND:-kubo}"
+case "$BACKEND" in
+    kubo)
+        ( cd "$ROOT" && cargo build -q --example agent-chat ) \
+            || { echo "error: agent-chat build failed"; exit 1; }
+        AGENT_BIN=agent-chat
+        AGENT_ARGS=(--chain regtest)
+        ;;
+    cipfs)
+        ( cd "$ROOT" && cargo build -q --example cipfs_chat \
+            --features cipfs-backend ) \
+            || { echo "error: cipfs_chat build failed"; exit 1; }
+        AGENT_BIN=cipfs_chat
+        AGENT_ARGS=()
+        ;;
+    *) echo "error: BACKEND must be kubo|cipfs"; exit 2 ;;
+esac
+TARGET_DIR="$(cd "$ROOT" && cargo metadata --no-deps --format-version 1 \
+    | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+AGENT="$TARGET_DIR/debug/examples/$AGENT_BIN"
+[ -x "$AGENT" ] || { echo "error: $AGENT missing"; exit 1; }
+echo "backend: $BACKEND ($AGENT_BIN)"
 TS=$(date +%s)
 echo "run key pub: $RUNPUB"
 
@@ -197,7 +218,7 @@ if [ -n "$DID" ]; then
     # have no mesh peer, and the forward leg silently drops while the
     # reverse leg still works (observed 2026-12-08).
     mkfifo "$WORK/in"
-    "$AGENT" --name "mm-gate-$$" --chain regtest --json \
+    "$AGENT" --name "mm-gate-$$" ${AGENT_ARGS[@]+"${AGENT_ARGS[@]}"} --json \
         --connect "$POOL_MM_SWARM/p2p/$DID" \
         < "$WORK/in" > "$WORK/chat.json" 2> "$WORK/chat.err" &
     AGENT_PID=$!
@@ -256,7 +277,7 @@ for line in open(log):
 EOF
 )
     [ "$FWD" = "hit" ] && R=1 || R=0
-    check "pubsub forward (local kubo-ffi -> remote c-ipfs)" "$R"
+    check "pubsub forward (local $BACKEND -> remote c-ipfs)" "$R"
 
     # reverse: remote publishes a proper chat envelope -> local --json
     for _ in 1 2; do
@@ -265,7 +286,7 @@ EOF
         sleep 5
     done
     grep -q "mm rev $TS" "$WORK/chat.json" 2>/dev/null && R=1 || R=0
-    check "pubsub reverse (remote c-ipfs -> local kubo-ffi)" "$R"
+    check "pubsub reverse (remote c-ipfs -> local $BACKEND)" "$R"
 else
     echo "SKIP: pubsub legs (no remote identity)"
 fi

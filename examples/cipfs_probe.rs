@@ -65,7 +65,7 @@ fn patch_config(repo: &Path, swarm: &str, api: &str) {
     let obj = cfg.as_object().expect("config object");
     let mut out = String::from("{");
     let mut first = true;
-    let mut emit = |k: &str, out: &mut String, first: &mut bool| {
+    let emit = |k: &str, out: &mut String, first: &mut bool| {
         let Some(v) = obj.get(k) else { return };
         if !*first {
             out.push(',');

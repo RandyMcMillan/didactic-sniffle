@@ -54,6 +54,10 @@ cipfs-backend = ["dep:cipfs"]
 name = "cipfs_probe"
 required-features = ["cipfs-backend"]
 
+[[example]]
+name = "cipfs_chat"
+required-features = ["cipfs-backend"]
+
 [dev-dependencies]
 ratatui = "0.30"
 crossterm = "0.29"
