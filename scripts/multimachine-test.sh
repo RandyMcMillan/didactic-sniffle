@@ -49,6 +49,7 @@ FAILURES=0
 WORK="$(mktemp -d /tmp/gnostr-mm.XXXXXX)"
 AGENT_PID=""
 SUB_PID=""
+SHIP_PID=""
 MESH_UP=""
 
 say() { echo "== $*"; }
@@ -165,6 +166,8 @@ bus_log() {  # mirror a milestone (best-effort, never fails the gate)
 cleanup() {
     [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null
     [ -n "$SUB_PID" ] && kill "$SUB_PID" 2>/dev/null
+    [ -n "$SHIP_PID" ] && kill "$SHIP_PID" 2>/dev/null
+    [ -n "${TAIL_PID:-}" ] && kill "$TAIL_PID" 2>/dev/null
     exec 3>&- 2>/dev/null || true
     rm -rf "$WORK"
 }
@@ -203,6 +206,22 @@ TARGET_DIR="$(cd "$ROOT" && cargo metadata --no-deps --format-version 1 \
 AGENT="$TARGET_DIR/debug/examples/$AGENT_BIN"
 [ -x "$AGENT" ] || { echo "error: $AGENT missing"; exit 1; }
 echo "backend: $BACKEND ($AGENT_BIN)"
+
+# SHIP_LOGS=1: live-ship the node's debug logs as NIP-04 DMs to the
+# repo nostr account (scripts/nostr-log-ship.sh) — the out-of-band
+# debug channel, readable from anywhere while the gate runs.
+if [ "${SHIP_LOGS:-0}" = "1" ]; then
+    : > "$WORK/ship-src.log"
+    CIPFS_BIN="$BIN" POOL_LOG_TO="${POOL_LOG_TO:-}" \
+        "$ROOT/scripts/nostr-log-ship.sh" "$WORK/ship-src.log" \
+        > "$WORK/ship.out" 2>&1 &
+    SHIP_PID=$!
+    sleep 2
+    SHIP_FROM=$(sed -n 's/.*sender pub : \([0-9a-f]*\).*/\1/p' \
+        "$WORK/ship.out" | head -1)
+    echo "ship-logs: live DM stream from ${SHIP_FROM:-?}"
+    echo "  read back: scripts/nostr-log-read.sh --sec <repo-sec> --from ${SHIP_FROM:-<pub>}"
+fi
 TS=$(date +%s)
 echo "run key pub: $RUNPUB"
 
@@ -227,6 +246,10 @@ if [ -n "$DID" ]; then
         < "$WORK/in" > "$WORK/chat.json" 2> "$WORK/chat.err" &
     AGENT_PID=$!
     exec 3>"$WORK/in"   # hold the fifo open
+    if [ -n "$SHIP_PID" ]; then
+        tail -n +1 -F "$WORK/chat.err" >> "$WORK/ship-src.log" 2>/dev/null &
+        TAIL_PID=$!
+    fi
     for _ in $(seq 1 10); do
         sleep 2
         grep -q '^connected' "$WORK/chat.err" 2>/dev/null && break

@@ -96,6 +96,9 @@ Env knobs:
   NIP-04 DMs to the repo nostr account (default receiver: the CI
   identity behind `NOSTR_SECKEY`); secret-ish lines are dropped and
   counted. Out-of-band, NAT-proof, works when the mesh itself is down.
+  `SHIP_LOGS=1 scripts/multimachine-test.sh` wires it into the gate:
+  the local node's live diagnostics stream to the account while the
+  gate runs (the gate prints the shipper's sender pub for `--from`).
 - `scripts/nostr-log-read.sh --sec <hex> [--from <pub>]` reads them
   back, decrypted, oldest-first.
 
