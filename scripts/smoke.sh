@@ -139,11 +139,20 @@ echo "  sidecar up after ~${i}s"
 
 case "$CHECK" in
   height_balance)
-    echo "== wait for chain height >= 101 =="
+    # The custom signet mints through the verified-quorum gate: on a
+    # small shared runner (4-core CI, debug build) blocks crawl at
+    # ~40 s each while the quorum pipeline warms, so 200 s is a dev-box
+    # budget, not a CI one (observed: height 5 at the 200 s cutoff,
+    # smoke matrix 2026-12-09). Signet gets 900 s; override with
+    # SMOKE_HEIGHT_WAIT.
+    HEIGHT_WAIT="${SMOKE_HEIGHT_WAIT:-200}"
+    [ "$NET" = "signet-custom" ] && [ -z "${SMOKE_HEIGHT_WAIT:-}" ] \
+      && HEIGHT_WAIT=900
+    echo "== wait for chain height >= 101 (budget ${HEIGHT_WAIT}s) =="
     i=0
     until [ "$(num "$(chain_height)")" -ge 101 ]; do
       i=$((i + 1))
-      [ "$i" -gt 200 ] && { echo "FAIL: height never reached 101 (at $(num "$(chain_height)"))"; tail -30 smoke-run.log; exit 1; }
+      [ "$i" -gt "$HEIGHT_WAIT" ] && { echo "FAIL: height never reached 101 (at $(num "$(chain_height)"))"; tail -30 smoke-run.log; exit 1; }
       sleep 1
     done
     echo "  height: $(chain_height)"
