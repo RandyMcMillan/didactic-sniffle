@@ -45,6 +45,10 @@ lean-spec = { path = "lean-spec" }
 # optional in-process mesh backend next to the kubo Go FFI. Off by
 # default; cipfs-sys downloads the pinned per-platform libipfs.a at
 # build time (CIPFS_LIB_DIR overrides with a local build).
+# Floor 0.4.4; when a release lands the tcp/0 start-segfault and
+# config key-order fixes, bump this and retest — the order-preserving
+# config patch and fixed-port workarounds in examples/cipfs_{probe,
+# chat}.rs can then be simplified.
 cipfs = { version = "0.4.4", optional = true }
 
 [features]

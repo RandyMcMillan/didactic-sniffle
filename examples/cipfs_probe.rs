@@ -19,6 +19,15 @@ use std::time::Duration;
 
 const TOPIC: &str = "gnostr-pool/cipfs-spike/v1";
 
+/// A free localhost port, probed by binding :0 and releasing (the C
+/// stack segfaults on tcp/0 configs, so it needs a concrete port).
+fn free_port() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port().to_string())
+        .unwrap_or_else(|_| "4701".into())
+}
+
 /// Loopback-only, ephemeral-port, no-bootstrap patch on the repo config
 /// file, applied after init and before start. The c-ipfs C config
 /// reader is ORDER-SENSITIVE — it fails with "Addresses token not
@@ -119,9 +128,11 @@ fn main() {
     // probe ordering; a cipfs start after the Go runtime is up is
     // exercised by the rest of the probe regardless).
     cipfs::init_repo(&cipfs_repo).expect("cipfs init");
-    // Fixed ports for the C stack: port 0 (ephemeral) is untested
-    // territory in its config parsing; kubo gets tcp/0 as usual.
-    patch_config(&cipfs_repo, "4701", "4711");
+    // Concrete ports for the C stack: tcp/0 segfaults its start, so
+    // probe free ones (kubo takes tcp/0 as usual).
+    let c_swarm = free_port();
+    let c_api = free_port();
+    patch_config(&cipfs_repo, &c_swarm, &c_api);
     println!("step: cipfs init done");
     let cnode = cipfs::Node::start(&cipfs_repo, true).expect("cipfs start");
     println!("step: cipfs start done");

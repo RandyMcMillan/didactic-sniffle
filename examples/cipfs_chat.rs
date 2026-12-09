@@ -30,7 +30,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 const PROTOCOL: &str = env!("GNOSTR_POOL_PROTOCOL");
-const TOPIC_CHAT: &str = concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
+const TOPIC_CHAT: &str =
+    concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
+
+/// A free localhost port, probed by binding :0 and releasing (fine for
+/// tests; the C stack needs a concrete port in its config).
+fn free_port() -> String {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port().to_string())
+        .unwrap_or_else(|_| "4701".into())
+}
 
 /// Order-preserving config patch (see cipfs_probe for why: the C
 /// config reader walks tokens forward, and tcp/0 segfaults its start).
@@ -102,8 +112,11 @@ fn main() {
     let mut say: Option<String> = None;
     let mut linger: u64 = 10;
     let mut json = false;
-    let mut swarm_port = "4701".to_string();
-    let mut api_port = "4711".to_string();
+    // Defaults: probed free ports (the C stack segfaults on tcp/0, so
+    // ephemeral-at-bind is out; probing avoids fixed-port collisions
+    // between concurrent runs).
+    let mut swarm_port = String::new();
+    let mut api_port = String::new();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -141,6 +154,12 @@ fn main() {
     let repo = std::env::temp_dir()
         .join(format!("cipfs-chat-{}", std::process::id()));
     std::fs::create_dir_all(&repo).expect("repo dir");
+    if swarm_port.is_empty() {
+        swarm_port = free_port();
+    }
+    if api_port.is_empty() {
+        api_port = free_port();
+    }
     cipfs::init_repo(&repo).expect("cipfs init");
     patch_config(&repo, &swarm_port, &api_port);
     let node = cipfs::Node::start(&repo, true).expect("cipfs start");
