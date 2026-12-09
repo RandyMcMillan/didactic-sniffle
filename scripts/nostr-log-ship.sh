@@ -93,13 +93,21 @@ echo "  receiver   : $POOL_LOG_TO"
 echo "  relays     : $DM_RELAYS"
 echo "  shipping   : $*"
 
-send_dm() {  # send_dm <text> — best-effort across DM_RELAYS
+send_dm() {  # send_dm <text> — best-effort: retry per relay, log rejects
     local envelope ok r
     envelope=$("$BIN/c-gnostr" --sec "$RUNKEY" --dm "$POOL_LOG_TO" \
         --content "$1" --envelope 2>/dev/null) || return 1
     for r in $DM_RELAYS; do
-        ok=$(printf '%s\n' "$envelope" | timeout 20 websocat -1 "$r" 2>/dev/null | head -2)
-        printf '%s' "$ok" | grep -q ',true' && return 0
+        # Public relays intermittently drop a valid EVENT with no OK
+        # frame at all (observed 2026-12-09: same envelope NO-REPLY
+        # three times, then accepted twice) — one retry absorbs most
+        # of it; the reject line keeps the relay's reason visible.
+        for _ in 1 2; do
+            ok=$(printf '%s\n' "$envelope" | timeout 20 websocat -1 "$r" 2>/dev/null | head -2)
+            printf '%s' "$ok" | grep -q ',true' && return 0
+            sleep 2
+        done
+        echo "nostr-log-ship: $r no-accept: ${ok:-<silence>}" >&2
     done
     return 1
 }
