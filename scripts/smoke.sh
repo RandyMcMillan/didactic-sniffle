@@ -101,6 +101,13 @@ if pgrep -f 'gnostr-pool-orchestrator|rbitcoin-node' >/dev/null 2>&1; then
 fi
 echo "== build =="
 cargo build --bin gnostr-pool-orchestrator
+# Pre-build the sidecar binaries the launchers would otherwise compile
+# at RUNTIME (pool_server.rs and the cpu-miner launcher shell out to
+# cargo build): on a cold cache (CI runners) those builds are still in
+# flight at teardown and the leftover check fails on the orphaned
+# cargo. Warm here, the launchers' builds become no-ops.
+cargo build -q --bin gnostr-pool-server --manifest-path pleblottery/Cargo.toml
+cargo build -q --bin cpu_miner_sv2 --manifest-path miner/Cargo.toml
 
 echo "== boot: $BOOT =="
 "$BIN" $BOOT >smoke-run.log 2>&1 &
@@ -187,10 +194,17 @@ esac
 echo "== teardown =="
 kill -INT "$RUN" 2>/dev/null || true
 wait "$RUN" 2>/dev/null || true
-sleep 2
-if pgrep -f 'gnostr-pool-orchestrator|rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|bitcoin-qt|bitcoin-gui|template-provider/.bitcoin-' >/dev/null 2>&1; then
+# The child reaper SIGTERMs the cluster and escalates on a grace
+# timeout; a slow runner (cold caches, few cores) needs more than a
+# fixed 2 s — poll up to 60 s before declaring leftovers.
+LEFT='gnostr-pool-orchestrator|rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|bitcoin-qt|bitcoin-gui|template-provider/.bitcoin-'
+for _ in $(seq 1 30); do
+  pgrep -f "$LEFT" >/dev/null 2>&1 || break
+  sleep 2
+done
+if pgrep -f "$LEFT" >/dev/null 2>&1; then
   echo "FAIL: leftover processes:"
-  pgrep -fl 'gnostr-pool-orchestrator|rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|bitcoin-qt|bitcoin-gui|template-provider/.bitcoin-'
+  pgrep -fl "$LEFT"
   exit 1
 fi
 echo "PASS ($NET)"
