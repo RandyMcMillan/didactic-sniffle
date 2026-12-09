@@ -23,8 +23,8 @@
 //! unchanged).
 
 use serde::Deserialize;
-use stratum_apps::stratum_core::bitcoin::hashes::{sha256d, Hash};
-use stratum_apps::stratum_core::bitcoin::{consensus, Transaction};
+use stratum_apps::stratum_core::bitcoin::hashes::{Hash, sha256d};
+use stratum_apps::stratum_core::bitcoin::{Transaction, consensus};
 
 /// The pool's `GET /api/delegation` payload. Byte fields are base64;
 /// decoded form is [`DecodedDelegation`]. `null` (no anchor on the
@@ -107,7 +107,10 @@ pub async fn fetch_delegation(url: &str) -> Option<DecodedDelegation> {
     let parsed: Option<Delegation> = match serde_json::from_str(&body) {
         Ok(p) => p,
         Err(e) => {
-            tracing::info!("anchor fetch: json error: {e} body {}", &body[..body.len().min(80)]);
+            tracing::info!(
+                "anchor fetch: json error: {e} body {}",
+                &body[..body.len().min(80)]
+            );
             return None;
         }
     };
@@ -190,9 +193,7 @@ fn replace_witness_commitment(
     commitment: &[u8; 32],
 ) -> Option<Vec<u8>> {
     const MAGIC: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
-    let pos = coinbase
-        .windows(MAGIC.len())
-        .rposition(|w| w == MAGIC)?;
+    let pos = coinbase.windows(MAGIC.len()).rposition(|w| w == MAGIC)?;
     let start = pos + MAGIC.len();
     let mut out = coinbase.to_vec();
     out[start..start + 32].copy_from_slice(commitment);
@@ -383,7 +384,10 @@ mod tests {
             .windows(extranonce.len())
             .position(|w| w == extranonce)
             .expect("extranonce in the coinbase");
-        (full[..pos].to_vec(), full[pos + extranonce.len()..].to_vec())
+        (
+            full[..pos].to_vec(),
+            full[pos + extranonce.len()..].to_vec(),
+        )
     }
 
     /// The delegation for the fixture above, as the pool would serve it.
@@ -410,9 +414,9 @@ mod tests {
     /// side. Regenerate only with a design change, never to silence a
     /// mismatch.
     const ANCHOR_ROOT_42: [u8; 32] = [
-        0x5c, 0x3d, 0x2a, 0xdd, 0xe7, 0xe0, 0xc9, 0xe3, 0xc4, 0xa4, 0x60,
-        0xa9, 0x1d, 0xf6, 0xee, 0x02, 0x50, 0xc5, 0x0b, 0x26, 0x21, 0xcf,
-        0x2e, 0xde, 0xde, 0xe7, 0xd3, 0x26, 0x19, 0x7c, 0x33, 0x23,
+        0x5c, 0x3d, 0x2a, 0xdd, 0xe7, 0xe0, 0xc9, 0xe3, 0xc4, 0xa4, 0x60, 0xa9,
+        0x1d, 0xf6, 0xee, 0x02, 0x50, 0xc5, 0x0b, 0x26, 0x21, 0xcf, 0x2e, 0xde,
+        0xde, 0xe7, 0xd3, 0x26, 0x19, 0x7c, 0x33, 0x23,
     ];
 
     #[test]
@@ -423,11 +427,11 @@ mod tests {
         let mut full_extranonce = b"pool-prefix".to_vec();
         full_extranonce.extend_from_slice(&42u64.to_le_bytes());
         let (prefix, suffix) = coinbase_parts(&full_extranonce);
-        let root =
-            anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
-                .expect("reconstruction succeeds");
+        let root = anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
+            .expect("reconstruction succeeds");
         assert_eq!(
-            root, ANCHOR_ROOT_42,
+            root,
+            ANCHOR_ROOT_42,
             "miner/pool anchor-root drift — root was {}",
             root.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );

@@ -7,10 +7,9 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => print!(
-            "{}",
-            pleblottery::delegation_spec::emit_delegation_lean()
-        ),
+        None => {
+            print!("{}", pleblottery::delegation_spec::emit_delegation_lean())
+        }
         Some("-V") | Some("--version") => {
             println!(
                 "gnostr-delegation-spec-emit {} ({})",
@@ -28,7 +27,9 @@ fn main() {
             );
         }
         Some(other) => {
-            eprintln!("gnostr-delegation-spec-emit: unknown argument {other:?}");
+            eprintln!(
+                "gnostr-delegation-spec-emit: unknown argument {other:?}"
+            );
             std::process::exit(2);
         }
     }

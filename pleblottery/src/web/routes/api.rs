@@ -357,7 +357,8 @@ mod tests {
             nonce_offset: 42,
         };
         let axum::Json(v) = get_delegation(State(state_with(Some(d)))).await;
-        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let b64 =
+            |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         assert_eq!(v["template_id"], 7);
         assert_eq!(v["tx_index"], 1);
         assert_eq!(v["nonce_offset"], 42);

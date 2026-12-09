@@ -177,8 +177,7 @@ pub fn submit_with_retry_with(
 /// re-sent pointlessly before this classification existed.
 fn should_retry(detail: &str) -> bool {
     let d = detail.to_ascii_lowercase();
-    const TRANSPORT: [&str; 4] =
-        ["transport", "curl", "timed out", "non-json"];
+    const TRANSPORT: [&str; 4] = ["transport", "curl", "timed out", "non-json"];
     TRANSPORT.iter().any(|t| d.contains(t))
 }
 
@@ -335,13 +334,10 @@ mod tests {
     /// standardness is not rbitcoin's).
     #[test]
     fn deterministic_refusal_falls_through_to_the_next_endpoint() {
-        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| {
-            match ep {
-                Endpoint::Http { .. } => {
-                    Submission::ok(ep, Some("cd".repeat(32)))
-                }
-                _ => Submission::refused(ep, "nonstandard"),
-            }
+        let send: &dyn Fn(&Endpoint, &str) -> Submission = &|ep, _hex| match ep
+        {
+            Endpoint::Http { .. } => Submission::ok(ep, Some("cd".repeat(32))),
+            _ => Submission::refused(ep, "nonstandard"),
         };
         let out = submit_with_retry_with(
             &endpoints(),

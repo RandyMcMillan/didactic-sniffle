@@ -549,7 +549,13 @@ mod tests {
         // Backdated beyond 5s.
         assert!(!model_window_sane(now, now - 6.0, now - 2.0, lead, max_len));
         // Too far in the future.
-        assert!(!model_window_sane(now, now + 31.0, now + 35.0, lead, max_len));
+        assert!(!model_window_sane(
+            now,
+            now + 31.0,
+            now + 35.0,
+            lead,
+            max_len
+        ));
         // Zero duration.
         assert!(!model_window_sane(now, now, now, lead, max_len));
         // Stretched past the protocol maximum.
@@ -604,12 +610,12 @@ mod tests {
         // all hash distinctly, because the digit-pure numeric fields
         // force the split points.
         let triples: [(f64, &str, u64); 6] = [
-            (1.0, "2|3", 4),  // "1|2|3|4"
-            (1.0, "2", 34),   // "1|2|34" — not "1|2|3|4"
+            (1.0, "2|3", 4),   // "1|2|3|4"
+            (1.0, "2", 34),    // "1|2|34" — not "1|2|3|4"
             (1.0, "2|3|4", 0), // "1|2|3|4|0"
-            (12.0, "3", 4),   // "12|3|4"
-            (1.0, "", 0),     // "1||0"
-            (1.0, "|", 0),    // "1|||0"
+            (12.0, "3", 4),    // "12|3|4"
+            (1.0, "", 0),      // "1||0"
+            (1.0, "|", 0),     // "1|||0"
         ];
         let mut hashes = std::collections::HashSet::new();
         for &(start, miner, nonce) in &triples {
@@ -621,9 +627,16 @@ mod tests {
         }
         // The well-formedness premise: f64 renderings never contain
         // '|' — including the special values.
-        for v in [0.0f64, -0.0, 1.5, -42.0, 1e300, f64::INFINITY,
-            f64::NEG_INFINITY, f64::NAN]
-        {
+        for v in [
+            0.0f64,
+            -0.0,
+            1.5,
+            -42.0,
+            1e300,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
             assert!(
                 !format!("{v}").contains('|'),
                 "f64 Display must be pipe-free ({v})"

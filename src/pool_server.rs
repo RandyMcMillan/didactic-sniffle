@@ -48,18 +48,14 @@ pub fn start_mining_status(ipfs_home: PathBuf) {
         let info = btc(&["getblockchaininfo"]);
         let height_of = |key: &str| {
             info.as_deref()
-                .and_then(|s| {
-                    serde_json::from_str::<serde_json::Value>(s).ok()
-                })
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
                 .and_then(|v| v[key].as_u64())
         };
         let blocks = height_of("blocks").unwrap_or_default();
         let headers = height_of("headers").unwrap_or(blocks);
         let ibd = info
             .as_deref()
-            .and_then(|s| {
-                serde_json::from_str::<serde_json::Value>(s).ok()
-            })
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
             .and_then(|v| v["initialblockdownload"].as_bool())
             .unwrap_or(false);
         let tip = btc(&["getbestblockhash"]).unwrap_or_default();

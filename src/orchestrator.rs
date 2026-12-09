@@ -8,7 +8,6 @@
 //! stack boot the full pool + miner mesh. The binary itself is a one-line
 //! call into [`run`].
 
-use std::sync::Arc;
 use crate::chain::{self, btc, BtcNode};
 use crate::child_reaper;
 use crate::cli;
@@ -24,6 +23,7 @@ use crate::util;
 use crate::PubSubSubscription;
 use clap::Parser;
 use std::process::Command;
+use std::sync::Arc;
 
 /// Boot one miner node and join a running mesh through the given peer.
 ///
@@ -546,10 +546,12 @@ fn open_browser_when_serving(port: u16) {
             )
             .is_some()
             {
-                let opener =
-                    if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-                match std::process::Command::new(opener).arg(&url).spawn()
-                {
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                match std::process::Command::new(opener).arg(&url).spawn() {
                     Ok(_) => log::info!("opened {url} in the browser"),
                     Err(e) => {
                         log::debug!("browser open failed ({opener}): {e}")
@@ -736,7 +738,14 @@ pub fn run() {
                     "chain node not answering — relaunching (resumes \
                      IBD from disk)"
                 );
-                let _ = chain::ensure_chain_node(&dd, net, private_pool, sbt, &ch, mb);
+                let _ = chain::ensure_chain_node(
+                    &dd,
+                    net,
+                    private_pool,
+                    sbt,
+                    &ch,
+                    mb,
+                );
             }
         });
     }

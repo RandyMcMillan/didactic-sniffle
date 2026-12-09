@@ -130,12 +130,11 @@ impl Sv2TemplateDistributionClientHandler
             .map(|b| b.to_vec())
             .collect();
         let template_id = transaction_data.template_id;
-        let mut delegation = crate::delegation::detect_delegation(&txs).map(
-            |mut d| {
+        let mut delegation =
+            crate::delegation::detect_delegation(&txs).map(|mut d| {
                 d.template_id = template_id;
                 d
-            },
-        );
+            });
         {
             let mut state = self.shared_state.write().await;
             // The miner's correlation key (E3.5): the template's coinbase

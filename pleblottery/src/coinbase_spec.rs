@@ -308,10 +308,7 @@ pub enum GateDecision {
     Distribute,
 }
 
-pub fn model_quorum_gate(
-    configured: bool,
-    has_payable: bool,
-) -> GateDecision {
+pub fn model_quorum_gate(configured: bool, has_payable: bool) -> GateDecision {
     if !configured {
         GateDecision::Fallback
     } else if has_payable {
@@ -542,8 +539,9 @@ mod tests {
                 [vec![0x51, 0x20], vec![0u8; 32]].concat(),
             ),
         };
-        let split_total: usize =
-            (0..crate::coinbase::MAX_SPLIT_OUTPUTS).map(|_| p2tr.size()).sum();
+        let split_total: usize = (0..crate::coinbase::MAX_SPLIT_OUTPUTS)
+            .map(|_| p2tr.size())
+            .sum();
         let reserve = crate::coinbase::MAX_SPLIT_OUTPUTS * 34;
         assert!(
             split_total > reserve,

@@ -648,7 +648,9 @@ mod tests {
             .expect("bc1… is Bitcoin-network");
         assert_eq!(
             prod.script_pubkey(),
-            ScriptBuf::new_p2wpkh(&WPubkeyHash::from_byte_array(PAYOUT_PROGRAM))
+            ScriptBuf::new_p2wpkh(&WPubkeyHash::from_byte_array(
+                PAYOUT_PROGRAM
+            ))
         );
     }
 

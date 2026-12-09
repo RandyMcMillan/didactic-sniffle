@@ -242,9 +242,7 @@ const B64: &[u8; 64] =
 pub fn model_encode_idx(bytes: &[u8]) -> Vec<u64> {
     let mut out = Vec::new();
     for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .fold(0u64, |acc, &c| (acc << 8) | c as u64)
+        let n = chunk.iter().fold(0u64, |acc, &c| (acc << 8) | c as u64)
             << (8 * (3 - chunk.len()));
         let chars = match chunk.len() {
             3 => 4,

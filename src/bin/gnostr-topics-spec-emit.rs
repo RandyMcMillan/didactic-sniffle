@@ -7,10 +7,7 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => print!(
-            "{}",
-            gnostr_pool_ffi::topics_spec::emit_topics_lean()
-        ),
+        None => print!("{}", gnostr_pool_ffi::topics_spec::emit_topics_lean()),
         Some("-V") | Some("--version") => {
             println!(
                 "gnostr-topics-spec-emit {} ({})",
@@ -28,9 +25,7 @@ fn main() {
             );
         }
         Some(other) => {
-            eprintln!(
-                "gnostr-topics-spec-emit: unknown argument {other:?}"
-            );
+            eprintln!("gnostr-topics-spec-emit: unknown argument {other:?}");
             std::process::exit(2);
         }
     }

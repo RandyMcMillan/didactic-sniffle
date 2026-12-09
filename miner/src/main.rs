@@ -43,8 +43,7 @@ async fn main() -> ExitCode {
                     "Client connection error: {e} — reconnecting in 5s"
                 );
                 client.shutdown().await;
-                tokio::time::sleep(std::time::Duration::from_secs(5))
-                    .await;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
             Err(e) => {
                 tracing::error!("Client error: {e}");

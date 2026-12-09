@@ -287,12 +287,13 @@ impl HandleMiningMessagesFromServerOwnedAsync for ChannelManager {
         // pending request after a short delay. Each rejection re-arms one
         // retry, so the open lands as soon as the pool is ready; Success
         // removes the pending entry and stops the chain.
-        if open_standard_mining_channel_error.error_code.as_utf8_or_hex()
+        if open_standard_mining_channel_error
+            .error_code
+            .as_utf8_or_hex()
             == "not-ready-to-open-channel"
         {
             let request_id = open_standard_mining_channel_error.request_id;
-            if let Some(request) =
-                self.pending_opens.get(&request_id).cloned()
+            if let Some(request) = self.pending_opens.get(&request_id).cloned()
             {
                 let sender = self.upstream_sender.clone();
                 let token = self.cancellation_token.clone();

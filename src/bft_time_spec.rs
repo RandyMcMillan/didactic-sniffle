@@ -494,12 +494,9 @@ mod tests {
         // run_strictly_increasing demonstrated: backward jumps, frozen
         // candidates, and advancing candidates all emit a strictly
         // increasing sequence, and the forced step is exactly 1 µs.
-        let mut c = ModelClock {
-            last: 1_000_000,
-        };
+        let mut c = ModelClock { last: 1_000_000 };
         let cands = [
-            999_999, 1_000_000, 1_000_000, 500, 1_000_100, 1_000_100,
-            2_000_000,
+            999_999, 1_000_000, 1_000_000, 500, 1_000_100, 1_000_100, 2_000_000,
         ];
         let mut prev = c.last;
         for &cand in &cands {
@@ -527,9 +524,7 @@ mod tests {
     #[test]
     fn slew_permille_clamps_any_correction() {
         // slewPermille_in_band demonstrated, including the extremes.
-        for c in
-            [i64::MIN, -1_000_000, -6, -5, 0, 5, 6, 1_000_000, i64::MAX]
-        {
+        for c in [i64::MIN, -1_000_000, -6, -5, 0, 5, 6, 1_000_000, i64::MAX] {
             let s = model_slew_permille(c);
             assert!((995..=1005).contains(&s), "band at correction {c}");
         }

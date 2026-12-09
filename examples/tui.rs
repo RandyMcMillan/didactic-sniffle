@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode};
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, EnterAlternateScreen,
+    LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
 use gnostr_pool_ffi::{self, Node};
@@ -90,7 +91,13 @@ fn decode_op(hex: &str) -> Vec<String> {
         let text: String = (0..push.len() - 1)
             .step_by(2)
             .filter_map(|i| u8::from_str_radix(&push[i..i + 2], 16).ok())
-            .map(|b| if (32..127).contains(&b) { b as char } else { '.' })
+            .map(|b| {
+                if (32..127).contains(&b) {
+                    b as char
+                } else {
+                    '.'
+                }
+            })
             .collect();
         out.push(format!("data {text}"));
     }
@@ -127,9 +134,9 @@ fn main() -> std::io::Result<()> {
             loop {
                 match sub.next(Duration::from_secs(1)) {
                     Ok(Some(msg)) => {
-                        let Ok(v) =
-                            serde_json::from_slice::<serde_json::Value>(&msg.data)
-                        else {
+                        let Ok(v) = serde_json::from_slice::<serde_json::Value>(
+                            &msg.data,
+                        ) else {
                             continue;
                         };
                         if v["type"].as_str() != Some("mempool") {
@@ -143,18 +150,27 @@ fn main() -> std::io::Result<()> {
                             .map(|a| {
                                 a.iter()
                                     .map(|t| Tx {
-                                        txid: t["txid"].as_str().unwrap_or("").into(),
+                                        txid: t["txid"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .into(),
                                         vsize: t["vsize"].as_u64().unwrap_or(0),
                                         fee: t["fee"].as_f64().unwrap_or(0.0),
-                                        kind: t["kind"].as_str().unwrap_or("other").into(),
-                                        vin: t["vin"].as_u64().unwrap_or(0) as usize,
-                                        vout: t["vout"].as_u64().unwrap_or(0) as usize,
+                                        kind: t["kind"]
+                                            .as_str()
+                                            .unwrap_or("other")
+                                            .into(),
+                                        vin: t["vin"].as_u64().unwrap_or(0)
+                                            as usize,
+                                        vout: t["vout"].as_u64().unwrap_or(0)
+                                            as usize,
                                         ops: t["ops"]
                                             .as_array()
                                             .map(|o| {
                                                 o.iter()
                                                     .filter_map(|x| {
-                                                        x.as_str().map(String::from)
+                                                        x.as_str()
+                                                            .map(String::from)
                                                     })
                                                     .collect()
                                             })

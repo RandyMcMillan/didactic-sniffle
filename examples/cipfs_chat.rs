@@ -64,12 +64,10 @@ fn patch_config(repo: &Path, swarm_port: &str, api_port: &str) {
         .collect();
     let mut cfg: serde_json::Value =
         serde_json::from_str(&raw).expect("repo config parses");
-    cfg["Addresses"]["Swarm"] = serde_json::json!(
-        [format!("/ip4/0.0.0.0/tcp/{swarm_port}")]
-    );
-    cfg["Addresses"]["API"] = serde_json::json!(
-        format!("/ip4/127.0.0.1/tcp/{api_port}")
-    );
+    cfg["Addresses"]["Swarm"] =
+        serde_json::json!([format!("/ip4/0.0.0.0/tcp/{swarm_port}")]);
+    cfg["Addresses"]["API"] =
+        serde_json::json!(format!("/ip4/127.0.0.1/tcp/{api_port}"));
     if let Some(m) = cfg.pointer_mut("/Discovery/MDNS/Enabled") {
         *m = serde_json::json!(false);
     }
@@ -151,8 +149,8 @@ fn main() {
         };
     }
 
-    let repo = std::env::temp_dir()
-        .join(format!("cipfs-chat-{}", std::process::id()));
+    let repo =
+        std::env::temp_dir().join(format!("cipfs-chat-{}", std::process::id()));
     std::fs::create_dir_all(&repo).expect("repo dir");
     if swarm_port.is_empty() {
         swarm_port = free_port();
@@ -164,7 +162,10 @@ fn main() {
     patch_config(&repo, &swarm_port, &api_port);
     let node = cipfs::Node::start(&repo, true).expect("cipfs start");
     let peer = node.peer_id().expect("peer id");
-    diag!("cipfs-chat {PROTOCOL} — name '{name}', repo '{}'", repo.display());
+    diag!(
+        "cipfs-chat {PROTOCOL} — name '{name}', repo '{}'",
+        repo.display()
+    );
     diag!("peer {peer}");
     if let Ok(addrs) = node.listening_addrs() {
         for a in addrs.lines().filter(|l| !l.is_empty()) {

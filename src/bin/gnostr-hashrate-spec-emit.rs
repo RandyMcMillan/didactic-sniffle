@@ -7,10 +7,9 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => print!(
-            "{}",
-            gnostr_pool_ffi::hashrate_spec::emit_hashrate_lean()
-        ),
+        None => {
+            print!("{}", gnostr_pool_ffi::hashrate_spec::emit_hashrate_lean())
+        }
         Some("-V") | Some("--version") => {
             println!(
                 "gnostr-hashrate-spec-emit {} ({})",
@@ -28,9 +27,7 @@ fn main() {
             );
         }
         Some(other) => {
-            eprintln!(
-                "gnostr-hashrate-spec-emit: unknown argument {other:?}"
-            );
+            eprintln!("gnostr-hashrate-spec-emit: unknown argument {other:?}");
             std::process::exit(2);
         }
     }

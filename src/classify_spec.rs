@@ -248,8 +248,7 @@ mod tests {
         vouts_sats: &[u64],
         op_hex: Option<&str>,
     ) -> serde_json::Value {
-        let vin: Vec<_> =
-            (0..vins).map(|_| serde_json::json!({})).collect();
+        let vin: Vec<_> = (0..vins).map(|_| serde_json::json!({})).collect();
         let mut vout: Vec<_> = vouts_sats
             .iter()
             .map(|&s| {

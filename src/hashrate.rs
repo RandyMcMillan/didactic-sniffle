@@ -1281,9 +1281,7 @@ mod tests {
         for sr in [1.5f64, 99.0, 0.5, 2.001, 0.499, 2.0] {
             std::fs::write(
                 &path,
-                format!(
-                    "{{\"logical_ts\":1700000000.0,\"slew_rate\":{sr}}}"
-                ),
+                format!("{{\"logical_ts\":1700000000.0,\"slew_rate\":{sr}}}"),
             )
             .unwrap();
             clock.now();

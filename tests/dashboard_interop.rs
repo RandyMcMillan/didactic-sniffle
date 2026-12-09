@@ -56,12 +56,10 @@ fn spawn_pool_node(home: &Path, name: &str) -> (Node, String, u16) {
     init_repo(&dir.to_string_lossy()).expect("init_repo");
     let swarm_port = free_port();
     let cfg_path = dir.join("config");
-    let mut cfg: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(&cfg_path).unwrap(),
-    )
-    .unwrap();
-    cfg["Pubsub"] =
-        serde_json::json!({"Enabled": true, "Router": "gossipsub"});
+    let mut cfg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap())
+            .unwrap();
+    cfg["Pubsub"] = serde_json::json!({"Enabled": true, "Router": "gossipsub"});
     cfg["Bootstrap"] = serde_json::json!([]);
     cfg["Routing"] = serde_json::json!({"Type": "none"});
     cfg["Discovery"] = serde_json::json!({"MDNS": {"Enabled": false}});
@@ -73,11 +71,8 @@ fn spawn_pool_node(home: &Path, name: &str) -> (Node, String, u16) {
     cfg["Addresses"] = serde_json::json!(
         {"Swarm": [format!("/ip4/127.0.0.1/tcp/{swarm_port}")]}
     );
-    std::fs::write(
-        &cfg_path,
-        serde_json::to_string_pretty(&cfg).unwrap(),
-    )
-    .unwrap();
+    std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap())
+        .unwrap();
     let node =
         Node::start(&dir.to_string_lossy(), true).expect("pool node start");
     let peer = node.peer_id().expect("pool peer id");
@@ -91,10 +86,14 @@ fn dashboard_peer_interop() {
     let topics = MeshTopics::derive(None, "regtest");
     let port = free_port();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("dashboard");
-    let dash =
-        Dashboard::start(&home.join("dash-repo"), &assets, port, &topics,
-            "regtest")
-        .expect("dashboard start");
+    let dash = Dashboard::start(
+        &home.join("dash-repo"),
+        &assets,
+        port,
+        &topics,
+        "regtest",
+    )
+    .expect("dashboard start");
     let base = format!("http://127.0.0.1:{port}");
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -149,15 +148,10 @@ fn dashboard_peer_interop() {
     // subscription, with the exact schema the time-sync sidecar samples
     // (type/peer/proto/chain/ts — src/time_sync.rs).
     let (pool, pool_peer, pool_port) = spawn_pool_node(&home, "pool-0");
-    let dash_addr =
-        format!("/ip4/127.0.0.1/tcp/{pool_port}/p2p/{pool_peer}");
+    let dash_addr = format!("/ip4/127.0.0.1/tcp/{pool_port}/p2p/{pool_peer}");
     assert!(dash.connect(&dash_addr), "dashboard dials the pool peer");
     let deadline = Instant::now() + Duration::from_secs(15);
-    while !pool
-        .swarm_peers()
-        .iter()
-        .any(|p| p.contains(&dash_peer))
-    {
+    while !pool.swarm_peers().iter().any(|p| p.contains(&dash_peer)) {
         assert!(Instant::now() < deadline, "pool never saw the dashboard");
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -165,8 +159,7 @@ fn dashboard_peer_interop() {
     let sub = pool.pubsub_subscribe(&ctrl).expect("pool subscribe");
     let deadline = Instant::now() + Duration::from_secs(30);
     let heartbeat = loop {
-        let remaining =
-            deadline.saturating_duration_since(Instant::now());
+        let remaining = deadline.saturating_duration_since(Instant::now());
         assert!(!remaining.is_zero(), "no dashboard heartbeat received");
         match sub.next(remaining.min(Duration::from_secs(10))) {
             Ok(Some(m)) if m.from == dash_peer => break m,

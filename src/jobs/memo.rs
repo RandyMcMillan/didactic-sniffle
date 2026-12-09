@@ -379,8 +379,9 @@ mod tests {
     /// tree (zero_tail_irrelevant).
     #[test]
     fn nonce_roundtrips_and_sits_after_flags() {
-        let data = build_section(&KEY, &TIP, 7, Some(0x0102030405060708), None, &[])
-            .unwrap();
+        let data =
+            build_section(&KEY, &TIP, 7, Some(0x0102030405060708), None, &[])
+                .unwrap();
         assert_eq!(data.len(), 32 + 1 + 8);
         assert_eq!(data[32], FLAG_NONCE);
         assert_eq!(

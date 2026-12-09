@@ -87,9 +87,7 @@ mod tests {
                     continue;
                 }
                 let model = share_work(accepted, 1u64 << bits);
-                let prod = crate::hashrate::window_score(
-                    accepted, bits, 1.0,
-                );
+                let prod = crate::hashrate::window_score(accepted, bits, 1.0);
                 assert_eq!(
                     prod, model as f64,
                     "model must match production (accepted {accepted}, \
@@ -109,8 +107,7 @@ mod tests {
         let mut prev = crate::hashrate::window_score(0, bits, secs);
         assert_eq!(prev, 0.0, "no shares, no score");
         for accepted in 1..10_000u64 {
-            let score =
-                crate::hashrate::window_score(accepted, bits, secs);
+            let score = crate::hashrate::window_score(accepted, bits, secs);
             assert!(
                 score >= prev,
                 "score must not decrease (accepted {accepted})"

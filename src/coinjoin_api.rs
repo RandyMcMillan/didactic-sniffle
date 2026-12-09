@@ -110,7 +110,8 @@ fn parse_request(stream: &mut TcpStream) -> Option<Request> {
     let mut content_length = 0usize;
     let mut token = None;
     for line in lines {
-        if let Some(v) = line.to_ascii_lowercase().strip_prefix("x-pool-token:") {
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("x-pool-token:")
+        {
             token = Some(v.trim().to_string());
         }
         if let Some(v) =
@@ -163,7 +164,12 @@ fn handle(
     audit: Arc<dyn Fn() -> String + Send + Sync>,
 ) -> std::io::Result<()> {
     let Some(req) = parse_request(&mut stream) else {
-        return reply(&mut stream, "400 Bad Request", "text/plain", "unreadable request");
+        return reply(
+            &mut stream,
+            "400 Bad Request",
+            "text/plain",
+            "unreadable request",
+        );
     };
     let body = match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/v1/mempool") => {
@@ -188,7 +194,8 @@ fn handle(
                         &mut stream,
                         "404 Not Found",
                         "application/json",
-                        &json!({"error": "tx not in the mempool snapshot"}).to_string(),
+                        &json!({"error": "tx not in the mempool snapshot"})
+                            .to_string(),
                     )
                 }
             }
@@ -205,14 +212,16 @@ fn handle(
                 );
             };
             let hex = v["hex"].as_str().unwrap_or_default();
-            if hex.is_empty() || hex.len() % 2 != 0
+            if hex.is_empty()
+                || hex.len() % 2 != 0
                 || !hex.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 return reply(
                     &mut stream,
                     "400 Bad Request",
                     "application/json",
-                    &json!({"error": "hex must be even-length hex"}).to_string(),
+                    &json!({"error": "hex must be even-length hex"})
+                        .to_string(),
                 );
             }
             match submit(hex) {
@@ -239,14 +248,23 @@ fn handle(
             audit()
         }
         ("GET", _) => {
-            return reply(&mut stream, "404 Not Found", "application/json",
+            return reply(
+                &mut stream,
+                "404 Not Found",
+                "application/json",
                 &json!({"error": "unknown path", "paths": [
                     "/v1/mempool", "/v1/tx/<txid>", "/v1/economy",
-                    "/v1/submit", "/v1/audit"]}).to_string())
+                    "/v1/submit", "/v1/audit"]})
+                .to_string(),
+            )
         }
         _ => {
-            return reply(&mut stream, "405 Method Not Allowed", "application/json",
-                &json!({"error": "method not allowed"}).to_string())
+            return reply(
+                &mut stream,
+                "405 Method Not Allowed",
+                "application/json",
+                &json!({"error": "method not allowed"}).to_string(),
+            )
         }
     };
     reply(&mut stream, "200 OK", "application/json", &body)

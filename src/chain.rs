@@ -148,29 +148,29 @@ impl ChainNet {
     }
 
     /// Validate an operator-supplied payout address for `net` — the
-/// mainnet-readiness seam (the design destination: mainnet mining
-/// with operator-supplied payout config, never a committed key; the
-/// test-vector key is PUBLIC, so real coins to it are spendable by
-/// anyone). Defaults stay `ChainNet::payout_addr`; an override must
-/// parse and match the chain's network — the machine-checked basis is
-/// the GnostrAddress separation theorems (bc1/tb1/bcrt1 can never
-/// collide).
-pub fn validated_payout_addr(
-    addr: &str,
-    net: ChainNet,
-) -> Result<String, String> {
-    use std::str::FromStr;
-    let parsed = bitcoin::Address::from_str(addr)
-        .map_err(|e| format!("payout address does not parse: {e}"))?;
-    parsed
-        .require_network(net.bitcoin_network())
-        .map(|a| a.to_string())
-        .map_err(|e| {
-            format!("payout address does not match {}: {e}", net.as_str())
-        })
-}
+    /// mainnet-readiness seam (the design destination: mainnet mining
+    /// with operator-supplied payout config, never a committed key; the
+    /// test-vector key is PUBLIC, so real coins to it are spendable by
+    /// anyone). Defaults stay `ChainNet::payout_addr`; an override must
+    /// parse and match the chain's network — the machine-checked basis is
+    /// the GnostrAddress separation theorems (bc1/tb1/bcrt1 can never
+    /// collide).
+    pub fn validated_payout_addr(
+        addr: &str,
+        net: ChainNet,
+    ) -> Result<String, String> {
+        use std::str::FromStr;
+        let parsed = bitcoin::Address::from_str(addr)
+            .map_err(|e| format!("payout address does not parse: {e}"))?;
+        parsed
+            .require_network(net.bitcoin_network())
+            .map(|a| a.to_string())
+            .map_err(|e| {
+                format!("payout address does not match {}: {e}", net.as_str())
+            })
+    }
 
-/// Only regtest bootstraps its own chain (the maturity pad below
+    /// Only regtest bootstraps its own chain (the maturity pad below
     /// height 101). Testnet5 is mined for real or not at all; custom
     /// signet mints via `--signet-block-time` when the operator asks.
     pub fn bootstrap(self) -> bool {
@@ -429,7 +429,8 @@ impl ChainNet {
     /// chains the pool bootstraps with a kick block.
     pub fn pool_mintable(self, challenge: &str) -> bool {
         self.bootstrap()
-            || (self == ChainNet::Signet && challenge == SIGNET_CHALLENGE_OP_TRUE)
+            || (self == ChainNet::Signet
+                && challenge == SIGNET_CHALLENGE_OP_TRUE)
     }
 
     /// The mesh namespace scope for this chain configuration: a custom
@@ -996,8 +997,7 @@ fn kill_by_exe(exe: &str, must_contain: Option<&str>) {
             continue;
         }
         let pid_s = pid.to_string();
-        let Some(comm) = util::run("ps", &["-o", "comm=", "-p", &pid_s])
-        else {
+        let Some(comm) = util::run("ps", &["-o", "comm=", "-p", &pid_s]) else {
             continue;
         };
         let comm = comm.trim();
@@ -1005,9 +1005,8 @@ fn kill_by_exe(exe: &str, must_contain: Option<&str>) {
             continue;
         }
         if let Some(arg) = must_contain {
-            let argv =
-                util::run("ps", &["-o", "command=", "-p", &pid_s])
-                    .unwrap_or_default();
+            let argv = util::run("ps", &["-o", "command=", "-p", &pid_s])
+                .unwrap_or_default();
             if !argv.contains(arg) {
                 continue;
             }
@@ -1036,7 +1035,8 @@ fn ensure_rbitcoin_built() -> Option<PathBuf> {
     // shim execs a real cargo that resolves `rustc` by PATH lookup.
     let cargo = util::cargo_bin();
     let mut cmd = Command::new(&cargo);
-    cmd.args(["build", "-p", "rbitcoin-node"]).current_dir(&rbitcoin);
+    cmd.args(["build", "-p", "rbitcoin-node"])
+        .current_dir(&rbitcoin);
     if let Some(shim_dir) = Path::new(&cargo).parent() {
         let mut paths = vec![shim_dir.to_path_buf()];
         if let Some(p) = std::env::var_os("PATH") {
@@ -1106,8 +1106,7 @@ fn rbitcoin_help_has_flag(help: &str, flag: &str) -> bool {
 /// prints help to stderr (clap convention), so a stdout-only read
 /// sees nothing and every flag looks missing.
 fn help_text(bin: &Path) -> String {
-    let Ok(out) = std::process::Command::new(bin).arg("--help").output()
-    else {
+    let Ok(out) = std::process::Command::new(bin).arg("--help").output() else {
         return String::new();
     };
     format!(
@@ -1585,8 +1584,8 @@ fn header_walk_pass() -> Option<u64> {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let headers = rpc_batch(WALLET_RPC_PORT, &header_calls)
-            .or_else(|| {
+        let headers =
+            rpc_batch(WALLET_RPC_PORT, &header_calls).or_else(|| {
                 log::debug!("header walk: getblockheader batch failed @{h}");
                 None
             })?;
@@ -2047,9 +2046,7 @@ pub fn kick_bootstrap_block(net: ChainNet, challenge: &str) {
                     "bootstrap: kick block {hash} — TP gates open, \
                      the pool mines from here"
                 );
-                println!(
-                    "bootstrap: kick block {hash} — pool templates live"
-                );
+                println!("bootstrap: kick block {hash} — pool templates live");
                 return;
             }
             None => {
@@ -2674,10 +2671,7 @@ fn build_join(
                         &[
                             "sendtoaddress",
                             &a,
-                            &format!(
-                                "{:.8}",
-                                (amount + 25_000) as f64 / 1e8
-                            ),
+                            &format!("{:.8}", (amount + 25_000) as f64 / 1e8),
                             "",
                             "",
                             "true",
@@ -2713,10 +2707,9 @@ fn build_join(
     let mut legs: Vec<(String, bool, String, Option<secp256k1::PublicKey>)> =
         Vec::new();
     for (name, _, sidecar) in &parties {
-        let a = ncall(*sidecar, Some(name), &["getnewaddress"])
-            .ok_or_else(|| {
-                format!("{} getnewaddress failed", short_name(name))
-            })?;
+        let a = ncall(*sidecar, Some(name), &["getnewaddress"]).ok_or_else(
+            || format!("{} getnewaddress failed", short_name(name)),
+        )?;
         label_addr_both(name, &a, "coinjoin join");
         let pk = ncall(*sidecar, Some(name), &["getaddressinfo", &a])
             .and_then(|r| {
@@ -2871,7 +2864,9 @@ fn submit_join(
     // designer's alice-wallet report). The sidecar relays to rbitcoin
     // for mining; both accept zero fee.
     let out = crate::jobs::submit::submit_with_retry(
-        &[crate::jobs::submit::Endpoint::Rpc { port: WALLET_RPC_PORT }],
+        &[crate::jobs::submit::Endpoint::Rpc {
+            port: WALLET_RPC_PORT,
+        }],
         &hex_tx,
         2,
         Duration::from_secs(3),
@@ -3560,14 +3555,13 @@ pub fn start_reward_split(
                     .and_then(|t| serde_json::from_str(&t).ok())
                     .unwrap_or_default();
 
-            let rates =
-                aggregate_rates(
-                    &pool_scores,
-                    &accounts,
-                    now,
-                    stale_after,
-                    run_start,
-                );
+            let rates = aggregate_rates(
+                &pool_scores,
+                &accounts,
+                now,
+                stale_after,
+                run_start,
+            );
             // Miners with at least one fresh, payable score — the quorum-hold
             // view: every miner with a reward account must be in this set.
             let scored: std::collections::HashSet<String> =
@@ -3593,14 +3587,13 @@ pub fn start_reward_split(
                 first_score_at = None;
             }
 
-            let rates =
-                aggregate_rates(
-                    &pool_scores,
-                    &accounts,
-                    now,
-                    stale_after,
-                    run_start,
-                );
+            let rates = aggregate_rates(
+                &pool_scores,
+                &accounts,
+                now,
+                stale_after,
+                run_start,
+            );
             let total: f64 = rates.iter().map(|(_, _, r)| r).sum();
 
             let path = coinbase_outputs_path(&ipfs_home);
@@ -3861,7 +3854,8 @@ mod tests {
             );
             assert!(
                 !rb.iter()
-                    .any(|a| a == &format!("--connect=127.0.0.1:{WALLET_P2P_PORT}")),
+                    .any(|a| a
+                        == &format!("--connect=127.0.0.1:{WALLET_P2P_PORT}")),
                 "{net:?} must not dial the sidecar"
             );
         }
@@ -4247,10 +4241,11 @@ mod tests {
             .is_err(),
             "a bcrt1… address must not pay a signet coinbase"
         );
-        assert!(
-            ChainNet::validated_payout_addr("not-an-address", ChainNet::Signet)
-                .is_err()
-        );
+        assert!(ChainNet::validated_payout_addr(
+            "not-an-address",
+            ChainNet::Signet
+        )
+        .is_err());
     }
 
     /// The private-pool preflight matches flags out of --help text.
@@ -4394,8 +4389,11 @@ mod tests {
             ]
         );
         for dir in &custom {
-            assert_ne!(dir.as_path(), Path::new("/w/signet"),
-                "a custom-signet clean must never wipe the signet root");
+            assert_ne!(
+                dir.as_path(),
+                Path::new("/w/signet"),
+                "a custom-signet clean must never wipe the signet root"
+            );
         }
     }
 
@@ -4412,10 +4410,8 @@ mod tests {
     /// root, another custom signet's fingerprint) must survive.
     #[test]
     fn custom_signet_clean_wipes_all_three_stores() {
-        let base = std::env::temp_dir().join(format!(
-            "gnostr-clean3-{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir()
+            .join(format!("gnostr-clean3-{}", std::process::id()));
         let wallet = base.join("data-wallet");
         let qt = base.join("data-qt");
         let fp = signet_challenge_fingerprint(SIGNET_CHALLENGE_OP_TRUE);
@@ -4475,10 +4471,8 @@ mod tests {
     /// --clean away from deletion before this scoping.)
     #[test]
     fn regtest_clean_never_wipes_the_shared_roots() {
-        let base = std::env::temp_dir().join(format!(
-            "gnostr-wipe-test-{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir()
+            .join(format!("gnostr-wipe-test-{}", std::process::id()));
         let wallet = base.join("data-wallet");
         let qt = base.join("data-qt");
         for root in [&wallet, &qt] {
@@ -4811,20 +4805,20 @@ mod tests {
     #[test]
     fn aggregate_scores_from_a_previous_run_never_enter_the_split() {
         let run_start = NOW - 10.0; // this run booted 10s ago
-        let pool_scores = vec![
-            (
-                "pool-1".into(),
-                scores(&[
-                    // Previous run's attestation: 30s old — fresh by
-                    // stale_after (180s), but from BEFORE this run.
-                    ("miner-old@a", 500.0, NOW - 30.0),
-                    // This run's attestation: counts.
-                    ("miner-new@b", 100.0, NOW - 1.0),
-                ]),
-            ),
-        ];
-        let accts = accounts(&[("miner-old@a", "addrA"), ("miner-new@b", "addrB")]);
-        let rates = aggregate_rates(&pool_scores, &accts, NOW, 180.0, run_start);
+        let pool_scores = vec![(
+            "pool-1".into(),
+            scores(&[
+                // Previous run's attestation: 30s old — fresh by
+                // stale_after (180s), but from BEFORE this run.
+                ("miner-old@a", 500.0, NOW - 30.0),
+                // This run's attestation: counts.
+                ("miner-new@b", 100.0, NOW - 1.0),
+            ]),
+        )];
+        let accts =
+            accounts(&[("miner-old@a", "addrA"), ("miner-new@b", "addrB")]);
+        let rates =
+            aggregate_rates(&pool_scores, &accts, NOW, 180.0, run_start);
         assert_eq!(rates.len(), 1, "only the current run's attestation");
         assert_eq!(rates[0].0, "miner-new@b");
         // Without the floor the old score would have entered — pin the

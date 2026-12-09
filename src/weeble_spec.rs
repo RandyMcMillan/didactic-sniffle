@@ -94,10 +94,7 @@ mod parity_tests {
             assert_eq!(wbl as u64, ti / h, "weeble({t}, {h})");
             assert_eq!(wob as u64, ti % h, "wobble({t}, {h})");
             // the identity the verifier relies on
-            assert_eq!(
-                wbl * h as f64 + wob,
-                (ti / h * h + ti % h) as f64
-            );
+            assert_eq!(wbl * h as f64 + wob, (ti / h * h + ti % h) as f64);
         }
     }
 

@@ -58,7 +58,10 @@ pub struct AnchorDelegation {
 impl AnchorDelegation {
     /// The template txids (internal byte order), in list order.
     pub fn txids(&self) -> Vec<[u8; 32]> {
-        self.txs.iter().map(|b| txid_of(b).unwrap_or([0; 32])).collect()
+        self.txs
+            .iter()
+            .map(|b| txid_of(b).unwrap_or([0; 32]))
+            .collect()
     }
 }
 
@@ -263,9 +266,7 @@ fn replace_witness_commitment(
     commitment: &[u8; 32],
 ) -> Option<Vec<u8>> {
     const MAGIC: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
-    let pos = coinbase
-        .windows(MAGIC.len())
-        .rposition(|w| w == MAGIC)?;
+    let pos = coinbase.windows(MAGIC.len()).rposition(|w| w == MAGIC)?;
     let start = pos + MAGIC.len();
     let mut out = coinbase.to_vec();
     out[start..start + 32].copy_from_slice(commitment);
@@ -307,8 +308,7 @@ fn memo_nonce_offset(tx: &[u8]) -> Option<usize> {
     let (script_off, script_len) = last_script?;
     let script = tx.get(script_off..script_off + script_len)?;
     let payload = opreturn_payload(script)?;
-    if payload.len() > NONCE_PAYLOAD_OFFSET && payload[32] & FLAG_NONCE != 0
-    {
+    if payload.len() > NONCE_PAYLOAD_OFFSET && payload[32] & FLAG_NONCE != 0 {
         // nonce sits at payload[33..41]; map back into the raw script.
         let push_header = script.len() - payload.len();
         Some(script_off + push_header + NONCE_PAYLOAD_OFFSET)
@@ -369,8 +369,8 @@ fn opreturn_payload(script: &[u8]) -> Option<&[u8]> {
             (script.len() == 3 + n).then(|| &script[3..])
         }
         0x4d => {
-            let n = u16::from_le_bytes([*script.get(2)?, *script.get(3)?])
-                as usize;
+            let n =
+                u16::from_le_bytes([*script.get(2)?, *script.get(3)?]) as usize;
             (script.len() == 4 + n).then(|| &script[4..])
         }
         _ => None,
@@ -474,7 +474,10 @@ mod tests {
             .copy_from_slice(&42u64.to_le_bytes());
         let section_start = d.nonce_offset - NONCE_PAYLOAD_OFFSET;
         assert_eq!(mutated[section_start - 2], 0x6a, "OP_RETURN before it");
-        assert_eq!(&mutated[d.nonce_offset..d.nonce_offset + 8], &42u64.to_le_bytes());
+        assert_eq!(
+            &mutated[d.nonce_offset..d.nonce_offset + 8],
+            &42u64.to_le_bytes()
+        );
     }
 
     #[test]
@@ -484,15 +487,17 @@ mod tests {
     }
 
     #[test]
-    fn block_root_reconstructs_with_and_without_mutation() {        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
+    fn block_root_reconstructs_with_and_without_mutation() {
+        let txs = vec![filler_tx(9), join_tx(0), filler_tx(8)];
         let d = detect_delegation(&txs).unwrap();
         let cb = [0xaa; 32];
         // Unmutated: block_root equals the independently-built tree over
         // [coinbase, ...txids].
-        let expected = merkle_root(
-            &[&[cb][..], &d.txids()[..]].concat(),
+        let expected = merkle_root(&[&[cb][..], &d.txids()[..]].concat());
+        assert_eq!(
+            block_root(cb, &d.txids(), d.tx_index, d.txids()[d.tx_index]),
+            expected
         );
-        assert_eq!(block_root(cb, &d.txids(), d.tx_index, d.txids()[d.tx_index]), expected);
         // Mutated anchor: the root changes, and matches a tree built with
         // the mutated leaf in the anchor's place.
         let mutated = [0xbb; 32];
@@ -569,13 +574,9 @@ mod tests {
         let mut full_extranonce = b"pool-prefix".to_vec();
         full_extranonce.extend_from_slice(&anchor_nonce.to_le_bytes());
         let (prefix, suffix, _coinbase_full) = coinbase_parts(&full_extranonce);
-        let (root, coinbase, mutated_anchor) = anchor_share_root(
-            &prefix,
-            &suffix,
-            &full_extranonce,
-            &d,
-        )
-        .expect("reconstruction succeeds");
+        let (root, coinbase, mutated_anchor) =
+            anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
+                .expect("reconstruction succeeds");
         // The anchor carries the share's nonce at the delegation offset.
         assert_eq!(
             &mutated_anchor[d.nonce_offset..d.nonce_offset + 8],
@@ -606,10 +607,7 @@ mod tests {
         // coinbase txid and the mutated anchor txid.
         let cb_txid = txid_of(&coinbase).unwrap();
         let a_txid = txid_of(&mutated_anchor).unwrap();
-        assert_eq!(
-            root,
-            block_root(cb_txid, &d.txids(), d.tx_index, a_txid)
-        );
+        assert_eq!(root, block_root(cb_txid, &d.txids(), d.tx_index, a_txid));
         // A short extranonce is invalid.
         assert!(anchor_share_root(&prefix, &suffix, &[1, 2, 3], &d).is_none());
     }
@@ -629,13 +627,13 @@ mod tests {
             anchor_share_root(&prefix, &suffix, &full_extranonce, &d)
                 .expect("reconstruction succeeds");
         let expected: [u8; 32] = [
-            0x5c, 0x3d, 0x2a, 0xdd, 0xe7, 0xe0, 0xc9, 0xe3, 0xc4, 0xa4,
-            0x60, 0xa9, 0x1d, 0xf6, 0xee, 0x02, 0x50, 0xc5, 0x0b, 0x26,
-            0x21, 0xcf, 0x2e, 0xde, 0xde, 0xe7, 0xd3, 0x26, 0x19, 0x7c,
-            0x33, 0x23,
+            0x5c, 0x3d, 0x2a, 0xdd, 0xe7, 0xe0, 0xc9, 0xe3, 0xc4, 0xa4, 0x60,
+            0xa9, 0x1d, 0xf6, 0xee, 0x02, 0x50, 0xc5, 0x0b, 0x26, 0x21, 0xcf,
+            0x2e, 0xde, 0xde, 0xe7, 0xd3, 0x26, 0x19, 0x7c, 0x33, 0x23,
         ];
         assert_eq!(
-            root, expected,
+            root,
+            expected,
             "pool/miner anchor-root drift — pool root was {}",
             root.iter().map(|b| format!("{b:02x}")).collect::<String>()
         );

@@ -445,9 +445,8 @@ fn byzantine_clock_injectors() {
     }
 
     let topic = format!("gnostr-test/byz-clock/{}", std::process::id());
-    let sub = Arc::new(
-        observer.node.pubsub_subscribe(&topic).expect("subscribe"),
-    );
+    let sub =
+        Arc::new(observer.node.pubsub_subscribe(&topic).expect("subscribe"));
 
     // Publish the heartbeats over the real mesh: honest publishers
     // advertise true time, the Byzantine one advertises now + 1h. The
@@ -488,10 +487,8 @@ fn byzantine_clock_injectors() {
     let to_ms = |x: f64| ((x + frame) * 1000.0).round() as u64;
     let truth = to_ms(0.0);
     let window_of = |es: &[Estimation]| {
-        let lowers: Vec<u64> =
-            es.iter().map(|e| to_ms(e.d - e.a)).collect();
-        let uppers: Vec<u64> =
-            es.iter().map(|e| to_ms(e.d + e.a)).collect();
+        let lowers: Vec<u64> = es.iter().map(|e| to_ms(e.d - e.a)).collect();
+        let uppers: Vec<u64> = es.iter().map(|e| to_ms(e.d + e.a)).collect();
         model_window(&lowers, &uppers, f)
     };
     let (m_min, m_max) =
@@ -507,10 +504,7 @@ fn byzantine_clock_injectors() {
     let mut state = SyncState::new(f, &home.join("clock-ckpt"));
     state.apply_bft_sync(&estimates);
     assert!(
-        matches!(
-            state.status,
-            ClockStatus::Synced | ClockStatus::Slewing
-        ),
+        matches!(state.status, ClockStatus::Synced | ClockStatus::Slewing),
         "honest majority syncs (status {:?})",
         state.status
     );

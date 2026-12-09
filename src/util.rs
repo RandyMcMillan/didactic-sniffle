@@ -77,7 +77,12 @@ pub fn log_wrap_width() -> usize {
             xpixel: u16,
             ypixel: u16,
         }
-        let mut ws = Winsize { row: 0, col: 0, xpixel: 0, ypixel: 0 };
+        let mut ws = Winsize {
+            row: 0,
+            col: 0,
+            xpixel: 0,
+            ypixel: 0,
+        };
         // SAFETY: TIOCGWINSZ writes a winsize into the provided pointer;
         // fd 2 is always valid to query (failure leaves ws untouched).
         let rc = unsafe {
@@ -349,17 +354,13 @@ mod wrap_tests {
                 assert!(line.starts_with("          "), "{line}");
             }
             assert!(
-                line.chars().count() <= 40
-                    || !line.trim_start().contains(' '),
+                line.chars().count() <= 40 || !line.trim_start().contains(' '),
                 "overlong lines only when one token overflows: {line}"
             );
         }
         assert!(out.contains("1..=333000"), "tokens stay whole");
         // Round-trips: removing the indent yields the original words.
-        let joined: Vec<&str> = out
-            .lines()
-            .map(|l| l.trim())
-            .collect();
+        let joined: Vec<&str> = out.lines().map(|l| l.trim()).collect();
         assert_eq!(
             joined.join(" "),
             "signet bridge: carried headers 1..=333000 to the chain \

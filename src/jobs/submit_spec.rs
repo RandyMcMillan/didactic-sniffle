@@ -301,63 +301,42 @@ mod tests {
     fn trace_parity_with_production() {
         // head_accept_only_head: the private endpoint accepts, nothing
         // else is ever contacted.
-        let (visits, accepted) =
-            scripted_trace(3, 2, &|i| i == 0, &|_| false);
+        let (visits, accepted) = scripted_trace(3, 2, &|i| i == 0, &|_| false);
         assert!(accepted);
-        assert_eq!(
-            visits,
-            model_policy_trace(3, 2, &|i| i == 0, &|_| false)
-        );
+        assert_eq!(visits, model_policy_trace(3, 2, &|i| i == 0, &|_| false));
         assert_eq!(visits, vec![0], "private accept contacts only [0]");
 
         // accept_is_last at a middle endpoint.
-        let (visits, accepted) =
-            scripted_trace(3, 2, &|i| i == 1, &|_| false);
+        let (visits, accepted) = scripted_trace(3, 2, &|i| i == 1, &|_| false);
         assert!(accepted);
-        assert_eq!(
-            visits,
-            model_policy_trace(3, 2, &|i| i == 1, &|_| false)
-        );
+        assert_eq!(visits, model_policy_trace(3, 2, &|i| i == 1, &|_| false));
         assert_eq!(visits, vec![0, 1]);
 
         // All refuse with TRANSPORT failures: full sweeps, every
         // endpoint once per round, in priority order — never the same
         // endpoint back-to-back (n ≥ 2).
-        let (visits, accepted) =
-            scripted_trace(3, 3, &|_| false, &|_| true);
+        let (visits, accepted) = scripted_trace(3, 3, &|_| false, &|_| true);
         assert!(!accepted);
-        assert_eq!(
-            visits,
-            model_policy_trace(3, 3, &|_| false, &|_| true)
-        );
+        assert_eq!(visits, model_policy_trace(3, 3, &|_| false, &|_| true));
         assert_eq!(visits.len(), 9);
         assert!(visits.windows(2).all(|w| w[0] != w[1]));
 
         // All refuse DETERMINISTICALLY (the block-803 class): exactly
         // one sweep — identical bytes are never re-sent.
-        let (visits, accepted) =
-            scripted_trace(3, 3, &|_| false, &|_| false);
+        let (visits, accepted) = scripted_trace(3, 3, &|_| false, &|_| false);
         assert!(!accepted);
-        assert_eq!(
-            visits,
-            model_policy_trace(3, 3, &|_| false, &|_| false)
-        );
+        assert_eq!(visits, model_policy_trace(3, 3, &|_| false, &|_| false));
         assert_eq!(visits, vec![0, 1, 2], "no futile rounds");
 
         // rounds = 0 still sweeps once (production's rounds.max(1)).
-        let (visits, accepted) =
-            scripted_trace(2, 0, &|_| false, &|_| false);
+        let (visits, accepted) = scripted_trace(2, 0, &|_| false, &|_| false);
         assert!(!accepted);
-        assert_eq!(
-            visits,
-            model_policy_trace(2, 0, &|_| false, &|_| false)
-        );
+        assert_eq!(visits, model_policy_trace(2, 0, &|_| false, &|_| false));
         assert_eq!(visits, vec![0, 1]);
 
         // trace_length_le across the battery.
         for rounds in [0u32, 1, 2, 5] {
-            let (visits, _) =
-                scripted_trace(3, rounds, &|_| false, &|_| true);
+            let (visits, _) = scripted_trace(3, rounds, &|_| false, &|_| true);
             assert!(
                 visits.len() <= rounds.max(1) as usize * 3,
                 "bounded work (rounds {rounds})"
@@ -392,8 +371,7 @@ mod tests {
                 detail: "curl to :9 failed (transport)".to_string(),
             }
         };
-        let out =
-            submit_with_retry_with(&eps, "ab", 3, Duration::ZERO, &send);
+        let out = submit_with_retry_with(&eps, "ab", 3, Duration::ZERO, &send);
         assert!(out.accepted);
         assert_eq!(
             visits.into_inner(),

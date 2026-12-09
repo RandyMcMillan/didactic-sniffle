@@ -183,11 +183,7 @@ pub fn classify_tx(e: &serde_json::Value) -> &'static str {
     let vins = e["vin"].as_array().map(|a| a.len()).unwrap_or(0);
     let vouts: Vec<f64> = e["vout"]
         .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v["value"].as_f64())
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(|v| v["value"].as_f64()).collect())
         .unwrap_or_default();
     let ops: Vec<&str> = e["vout"]
         .as_array()
@@ -209,10 +205,12 @@ pub fn classify_tx(e: &serde_json::Value) -> &'static str {
     // (the join amount), like mempool.space's CoinJoin badge.
     if vins >= 2 {
         let mut sorted = vouts.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let equal_pair = sorted.windows(2).any(|w| {
-            w[0] > 0.0 && (w[1] - w[0]).abs() < f64::EPSILON
+        sorted.sort_by(|a, b| {
+            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
         });
+        let equal_pair = sorted
+            .windows(2)
+            .any(|w| w[0] > 0.0 && (w[1] - w[0]).abs() < f64::EPSILON);
         if equal_pair && vouts.len() >= 3 {
             return "coinjoin";
         }
@@ -281,8 +279,8 @@ fn opreturn_payload(script_hex: &str) -> Option<Vec<u8>> {
             (script.len() == 3 + n).then(|| script[3..].to_vec())
         }
         0x4d => {
-            let n = u16::from_le_bytes([*script.get(2)?, *script.get(3)?])
-                as usize;
+            let n =
+                u16::from_le_bytes([*script.get(2)?, *script.get(3)?]) as usize;
             (script.len() == 4 + n).then(|| script[4..].to_vec())
         }
         _ => None,
@@ -298,8 +296,7 @@ fn sealed_memo_count(e: &serde_json::Value) -> Option<u64> {
     opreturn_hexes(e).iter().find_map(|h| {
         let payload = opreturn_payload(h)?;
         let section = crate::jobs::memo::parse_section(&payload).ok()?;
-        (!section.entries.is_empty())
-            .then_some(section.entries.len() as u64)
+        (!section.entries.is_empty()).then_some(section.entries.len() as u64)
     })
 }
 
@@ -772,7 +769,9 @@ mod tests {
     use super::*;
 
     fn vin(n: usize) -> serde_json::Value {
-        serde_json::json!((0..n).map(|_| serde_json::json!({})).collect::<Vec<_>>())
+        serde_json::json!((0..n)
+            .map(|_| serde_json::json!({}))
+            .collect::<Vec<_>>())
     }
     fn vout(vals: &[f64], nulldata: Option<&str>) -> serde_json::Value {
         let mut v: Vec<serde_json::Value> = vals
@@ -796,7 +795,12 @@ mod tests {
     #[test]
     fn classify_tx_badges_every_economy_shape() {
         // The audit anchor: OP_RETURN + 8-byte window + two 32B pushes.
-        let anchor_hex = format!("6a08{}20{}20{}", "00".repeat(8), "ab".repeat(32), "cd".repeat(32));
+        let anchor_hex = format!(
+            "6a08{}20{}20{}",
+            "00".repeat(8),
+            "ab".repeat(32),
+            "cd".repeat(32)
+        );
         assert_eq!(anchor_hex.len(), 152);
         assert_eq!(
             classify_tx(&entry(1, &[50.0], Some(&anchor_hex))),
@@ -819,12 +823,22 @@ mod tests {
         assert_eq!(classify_tx(&entry(6, &[0.004], None)), "consolidation");
         // Miner memo joins: tip+memo nulldata is an opreturn, not anchor.
         let memo_hex = format!("6a4c4a{}{}", "ab".repeat(32), "deadbeef");
-        assert_eq!(classify_tx(&entry(2, &[0.001, 0.001, 0.001, 0.002], Some(&memo_hex))), "coinjoin");
+        assert_eq!(
+            classify_tx(&entry(
+                2,
+                &[0.001, 0.001, 0.001, 0.002],
+                Some(&memo_hex)
+            )),
+            "coinjoin"
+        );
         // Sweep and payment.
         assert_eq!(classify_tx(&entry(1, &[0.5], None)), "sweep");
         assert_eq!(classify_tx(&entry(1, &[0.4, 0.1], None)), "payment");
         // A bare OP_RETURN with no other shape.
-        assert_eq!(classify_tx(&entry(1, &[49.0], Some("6a026869"))), "opreturn");
+        assert_eq!(
+            classify_tx(&entry(1, &[49.0], Some("6a026869"))),
+            "opreturn"
+        );
     }
 
     #[test]
@@ -906,16 +920,15 @@ mod tests {
             )),
             Some(4)
         );
-        let pt_only =
-            crate::jobs::memo::build_section(
-                &crate::jobs::memo::demo_pool_memo_key(),
-                &tip,
-                9,
-                None,
-                Some(b"hi"),
-                &[],
-            )
-            .unwrap();
+        let pt_only = crate::jobs::memo::build_section(
+            &crate::jobs::memo::demo_pool_memo_key(),
+            &tip,
+            9,
+            None,
+            Some(b"hi"),
+            &[],
+        )
+        .unwrap();
         assert_eq!(
             sealed_memo_count(&entry(
                 2,
@@ -960,10 +973,7 @@ mod tests {
     /// (every poll errored silently, the UI showed dashes).
     #[test]
     fn gbt_params_carry_the_signet_rule_on_signet_scopes() {
-        assert_eq!(
-            gbt_params("signet"),
-            "{\"rules\":[\"segwit\",\"signet\"]}"
-        );
+        assert_eq!(gbt_params("signet"), "{\"rules\":[\"segwit\",\"signet\"]}");
         assert_eq!(
             gbt_params("signet-4ae81572"),
             "{\"rules\":[\"segwit\",\"signet\"]}"

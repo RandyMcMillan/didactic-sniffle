@@ -282,13 +282,8 @@ theorem fee_within_cap (ins : List Nat) (amount cap : Nat)
 }
 
 /// Executable mirror of the Lean `inSum`/`outSum` balance predicate.
-pub fn model_balanced(
-    in_values: &[u64],
-    out_values: &[u64],
-    fee: u64,
-) -> bool {
-    in_values.iter().sum::<u64>()
-        == out_values.iter().sum::<u64>() + fee
+pub fn model_balanced(in_values: &[u64], out_values: &[u64], fee: u64) -> bool {
+    in_values.iter().sum::<u64>() == out_values.iter().sum::<u64>() + fee
 }
 
 #[cfg(test)]
@@ -396,7 +391,17 @@ mod tests {
             sig2.as_slice(),
             &k2.public_key_compressed()[..],
         ]);
-        JoinFixture { tx, k1, k2, spk1, spk2, v1, v2, sig1, sig2 }
+        JoinFixture {
+            tx,
+            k1,
+            k2,
+            spk1,
+            spk2,
+            v1,
+            v2,
+            sig1,
+            sig2,
+        }
     }
 
     fn digest_of(
@@ -455,9 +460,8 @@ mod tests {
     fn tampering_with_one_leg_leaves_the_other_signatures_valid() {
         let f = build_join();
         let mut tampered = f.tx.clone();
-        tampered.output[1].script_pubkey = spk_of(&JobKey::from_seed(
-            "coinjoin-spec-thief",
-        ));
+        tampered.output[1].script_pubkey =
+            spk_of(&JobKey::from_seed("coinjoin-spec-thief"));
         let d0 = digest_of(&tampered, 0, &f.spk1, f.v1);
         let d1 = digest_of(&tampered, 1, &f.spk2, f.v2);
         assert!(
@@ -469,9 +473,8 @@ mod tests {
             "leg 1 was redirected: its signature must fail"
         );
         let mut tampered = f.tx.clone();
-        tampered.output[0].script_pubkey = spk_of(&JobKey::from_seed(
-            "coinjoin-spec-thief",
-        ));
+        tampered.output[0].script_pubkey =
+            spk_of(&JobKey::from_seed("coinjoin-spec-thief"));
         let d0 = digest_of(&tampered, 0, &f.spk1, f.v1);
         let d1 = digest_of(&tampered, 1, &f.spk2, f.v2);
         assert!(
@@ -492,9 +495,8 @@ mod tests {
     fn redirecting_an_output_invalidates_the_join() {
         let f = build_join();
         let mut stolen = f.tx.clone();
-        stolen.output[0].script_pubkey = spk_of(&JobKey::from_seed(
-            "coinjoin-spec-thief",
-        ));
+        stolen.output[0].script_pubkey =
+            spk_of(&JobKey::from_seed("coinjoin-spec-thief"));
         let d0 = digest_of(&stolen, 0, &f.spk1, f.v1);
         assert!(
             !f.k1.verify_der(&d0, &f.sig1),

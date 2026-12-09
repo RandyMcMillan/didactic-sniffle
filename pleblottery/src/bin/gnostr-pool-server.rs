@@ -106,11 +106,8 @@ impl BitcoindTemplateProvider {
         } else {
             &["segwit"]
         };
-        self.rpc_call(
-            "getblocktemplate",
-            serde_json::json!([{"rules": rules}]),
-        )
-        .await
+        self.rpc_call("getblocktemplate", serde_json::json!([{"rules": rules}]))
+            .await
     }
 
     /// Starts the background sync loop that polls bitcoind
@@ -198,9 +195,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (_tp, tp_address) = match std::env::var("PLEBLOTTERY_TP_ADDR") {
         Ok(addr) if !addr.trim().is_empty() => {
             println!("📦 Using external SV2 Template Provider at {addr}");
-            let parsed = addr
-                .parse()
-                .expect("PLEBLOTTERY_TP_ADDR must be host:port");
+            let parsed =
+                addr.parse().expect("PLEBLOTTERY_TP_ADDR must be host:port");
             (None, parsed)
         }
         _ => {
@@ -271,7 +267,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let web_state = shared_state.clone();
         tokio::spawn(async move {
             if let Err(e) = pleblottery::web::server::start_web_server(
-                &web_config, web_state,
+                &web_config,
+                web_state,
             )
             .await
             {
@@ -308,8 +305,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     // Validate against the detected network; warn if the config disagrees.
-    if let Some(detected) = pleblottery::config::parse_bitcoin_network(&chain)
-    {
+    if let Some(detected) = pleblottery::config::parse_bitcoin_network(&chain) {
         if let Some(declared) = config.mining_server_config.bitcoin_network {
             if declared != detected {
                 eprintln!(

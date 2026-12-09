@@ -7,10 +7,9 @@
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => print!(
-            "{}",
-            gnostr_pool_ffi::coinjoin_spec::emit_coinjoin_lean()
-        ),
+        None => {
+            print!("{}", gnostr_pool_ffi::coinjoin_spec::emit_coinjoin_lean())
+        }
         Some("-V") | Some("--version") => {
             println!(
                 "gnostr-coinjoin-spec-emit {} ({})",
@@ -28,9 +27,7 @@ fn main() {
             );
         }
         Some(other) => {
-            eprintln!(
-                "gnostr-coinjoin-spec-emit: unknown argument {other:?}"
-            );
+            eprintln!("gnostr-coinjoin-spec-emit: unknown argument {other:?}");
             std::process::exit(2);
         }
     }

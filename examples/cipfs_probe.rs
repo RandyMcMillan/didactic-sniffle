@@ -141,9 +141,8 @@ fn main() {
     gnostr_pool_ffi::init_repo_networked(kubo_repo.to_str().unwrap())
         .expect("kubo init");
     patch_config(&kubo_repo, "0", "0");
-    let kubo =
-        gnostr_pool_ffi::Node::start(kubo_repo.to_str().unwrap(), true)
-            .expect("kubo start");
+    let kubo = gnostr_pool_ffi::Node::start(kubo_repo.to_str().unwrap(), true)
+        .expect("kubo start");
     println!("step: kubo start done");
 
     // Connect kubo -> cipfs over loopback.
@@ -177,10 +176,15 @@ fn main() {
             break;
         }
     }
-    check("mesh grafted (both sides see the other on the topic)", grafted);
+    check(
+        "mesh grafted (both sides see the other on the topic)",
+        grafted,
+    );
 
     // Forward: cipfs publishes, kubo receives.
-    cnode.publish(TOPIC, b"cipfs-to-kubo").expect("cipfs publish");
+    cnode
+        .publish(TOPIC, b"cipfs-to-kubo")
+        .expect("cipfs publish");
     let mut fwd = false;
     for _ in 0..15 {
         if let Ok(Some(m)) = ksub.next(Duration::from_secs(1)) {
@@ -193,7 +197,8 @@ fn main() {
     check("pubsub forward (cipfs -> kubo)", fwd);
 
     // Reverse: kubo publishes, cipfs receives.
-    kubo.pubsub_publish(TOPIC, b"kubo-to-cipfs").expect("kubo publish");
+    kubo.pubsub_publish(TOPIC, b"kubo-to-cipfs")
+        .expect("kubo publish");
     let mut rev = false;
     for _ in 0..15 {
         if let Ok(Some(m)) = csub.next(1000) {
