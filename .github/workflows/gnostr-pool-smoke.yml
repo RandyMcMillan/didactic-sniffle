@@ -37,10 +37,33 @@ permissions:
   contents: read
 
 jobs:
-  smoke-regtest:
-    name: smoke.sh regtest on macOS
-    runs-on: macos-latest
+  # One matrix job, every self-contained network type on both OSes.
+  # signet-global dials the public signet from the runner (outbound
+  # only) and checks peers + IBD headers — inherently flakier than the
+  # private nets; fail-fast stays off so one leg never cancels the
+  # rest. testnet5 is deliberately NOT here: it needs its own build
+  # (make testnet5, plus Qt for bitcoin-gui) — run it on a provisioned
+  # box via make smoke NET=testnet5; the script SKIPs loudly without
+  # the build.
+  smoke:
+    name: smoke.sh ${{ matrix.net }} on ${{ matrix.oskey }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, oskey: macos, net: regtest }
+          - { os: macos-latest, oskey: macos, net: signet-custom }
+          - { os: macos-latest, oskey: macos, net: signet-global }
+          - { os: ubuntu-latest, oskey: linux, net: regtest }
+          - { os: ubuntu-latest, oskey: linux, net: signet-custom }
+          - { os: ubuntu-latest, oskey: linux, net: signet-global }
+    env:
+      # One cargo fingerprint for the whole job (the workspace job's
+      # SIGBUS lesson): debuginfo is the disk filler, warnings are
+      # unaffected.
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -73,8 +96,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: rbitcoin/third_party/bitcoin/build
-          key: macos-core-${{ steps.core-pin.outputs.sha }}
-          restore-keys: macos-core-
+          key: ${{ matrix.oskey }}-core-${{ steps.core-pin.outputs.sha }}
+          restore-keys: ${{ matrix.oskey }}-core-
 
       - name: Build Core (bitcoind + bitcoin-cli)
         run: make core
@@ -82,54 +105,5 @@ jobs:
       - name: Build rbitcoin-node
         run: cargo build -p rbitcoin-node --manifest-path rbitcoin/Cargo.toml
 
-      - name: Smoke — regtest
-        run: scripts/smoke.sh regtest
-
-  smoke-regtest-ubuntu:
-    name: smoke.sh regtest on Ubuntu
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    env:
-      # One cargo fingerprint for the whole job (the workspace job's
-      # SIGBUS lesson): debuginfo is the disk filler, warnings are
-      # unaffected.
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@v4
-
-      # See the macOS leg: `submodules:` takes no path; init explicitly.
-      - name: Init the rbitcoin submodule
-        run: git submodule update --init --depth 1 rbitcoin
-
-      - name: Toolchain setup (disk, Go, capnp, Rust, cache)
-        uses: ./.github/actions/rust-setup
-        with:
-          workspaces: |
-            .
-            rbitcoin
-          core-deps: 'true'
-
-      - name: Init the Core submodule (before any cache restore)
-        run: git -C rbitcoin submodule update --init third_party/bitcoin
-
-      - name: Resolve the Core pin
-        id: core-pin
-        shell: bash
-        run: |
-          echo "sha=$(git -C rbitcoin ls-tree HEAD third_party/bitcoin | awk '{print $3}')" >> "$GITHUB_OUTPUT"
-
-      - name: Cache the Core build tree
-        uses: actions/cache@v4
-        with:
-          path: rbitcoin/third_party/bitcoin/build
-          key: linux-core-${{ steps.core-pin.outputs.sha }}
-          restore-keys: linux-core-
-
-      - name: Build Core (bitcoind + bitcoin-cli)
-        run: make core
-
-      - name: Build rbitcoin-node
-        run: cargo build -p rbitcoin-node --manifest-path rbitcoin/Cargo.toml
-
-      - name: Smoke — regtest
-        run: scripts/smoke.sh regtest
+      - name: Smoke — ${{ matrix.net }}
+        run: scripts/smoke.sh ${{ matrix.net }}
