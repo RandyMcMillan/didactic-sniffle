@@ -122,9 +122,12 @@ for stock kubo and documents intent.
 
 ## Build
 
-Prereqs: Rust (edition 2021), Go (>= 1.21), and for the GUI/testnet5
-targets cmake + Ninja + Qt6 (`brew install qt`; Homebrew Qt6 is keg-only —
-the Makefile hands cmake its prefix).
+Prereqs: Rust (edition 2021), Go (>= 1.21), and for `make core` (also
+the GUI/testnet5 targets) cmake + Ninja + Boost >= 1.74 (`brew install
+boost` / `apt install libboost-dev` — Core's cmake does
+`find_package(Boost ... CONFIG)`); the GUI/testnet5 targets add Qt6
+(`brew install qt`; Homebrew Qt6 is keg-only — the Makefile hands cmake
+its prefix).
 
 - `cargo build` — builds the Go FFI archive then the workspace.
 - `cargo build --bins --examples` — the pre-commit gate (zero warnings).
