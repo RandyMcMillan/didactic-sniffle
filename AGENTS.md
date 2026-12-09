@@ -198,6 +198,7 @@ every RPC probe lie, and the scripts refuse to start in that state.
   encodes: connect BEFORE the remote sub starts (the c-ipfs sub
   announce fires at sub time), and the c-ipfs sub stream's `data`
   field is multibase base64url (a `u` prefix before the payload).
+  Full topology, env knobs, and wire facts: docs/MULTIMACHINE.md.
 - `scripts/nostr-log-ship.sh <log...>` + `scripts/nostr-log-read.sh
   --sec <hex> [--from <pub>]` — pipe debug logs to the repo nostr
   account as NIP-04 DMs and read them back: encrypted (never public
