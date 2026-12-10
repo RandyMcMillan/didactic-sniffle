@@ -54,13 +54,16 @@ fix ships.
    `tests/backend_mesh.rs` — two nodes claimed through the REAL
    `claim_and_start` path, mesh-grafted, pubsub round-tripped, green
    on BOTH backends.
-2. **Soak** — the proof ladder before any default flip:
-   `cargo test --test ffi_mesh -- --ignored` topologies on the cipfs
-   backend (incl. `GNOSTR_TEST_MESH_N=60` linear), then a full
-   canonical-command cluster with the backend flag, then a
-   share-volume soak (the 12-bit share target's publish rate is the
-   historical stressor), with `SHIP_LOGS=1` on for the out-of-band
-   record.
+2. **Soak** — the proof ladder before any default flip.
+   DONE: `tests/backend_mesh.rs` duplex + N-node linear chains green
+   on both backends; full cluster (regtest, pools 2, miners 1) mined
+   ~830 blocks in 240 s with the verified quorum live; share-volume
+   stress (custom signet, 1 s blocks, pools 2, miners 10, tx-spam)
+   held 31 verified splits at quorum ~2.3 MH/s for 360 s with zero
+   panics and clean teardown (v0.45.1, trail in the git note on
+   12a7b6d95). REMAINING: a 60-node chain
+   (`GNOSTR_BACKEND_MESH_N=60`), an overnight-length soak, and a
+   recurring nightly cipfs soak leg for trend evidence.
 3. **Default flip criteria** — soak green for a week of nightlies,
    interop with stock kubo peers (the droplet daemon) clean, and the
    tcp/0 fix shipped upstream. kubo stays available behind the
