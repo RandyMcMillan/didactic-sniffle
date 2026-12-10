@@ -15,6 +15,7 @@ pub mod hashrate_spec;
 pub mod ipfs_node;
 pub mod jobs;
 pub mod kubo_api;
+pub mod node_ops;
 pub mod orchestrator;
 pub mod paths;
 pub mod pool_server;

@@ -13,7 +13,8 @@
 //! NOTE: `start_api` exposes the writable CoreAPI; the listener is loopback
 //! only, on the non-default port the caller passes (8199 in the demo).
 
-use crate::{Node, PubSubSubscription};
+use crate::node_ops::{KuboNode, MeshSubscription, NodeOps};
+use crate::Node;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -46,9 +47,9 @@ const POOL_CONFIG: &str = r#"{
 
 /// A running in-process dashboard node.
 pub struct Dashboard {
-    node: Arc<Node>,
+    node: Arc<dyn NodeOps>,
     /// Subscription handles — dropping one unsubscribes, so they live here.
-    _subs: Vec<PubSubSubscription>,
+    _subs: Vec<Box<dyn MeshSubscription>>,
     stop: Arc<AtomicBool>,
     heartbeat: Option<JoinHandle<()>>,
     repo: PathBuf,
@@ -82,7 +83,10 @@ impl Dashboard {
             heal_agent_suffix(repo, chain);
         }
 
-        let node = Arc::new(Node::start(&repo_str, true)?);
+        // kubo backend for now; the backend selector lands with the
+        // ipfs_node wiring (docs/CIPFS_MIGRATION.md phase 1).
+        let node: Arc<dyn NodeOps> =
+            Arc::new(KuboNode::new(Node::start(&repo_str, true)?));
 
         // Join all pool topics so this node is part of each mesh even before
         // the UI is opened (the UI additionally streams via
@@ -128,7 +132,10 @@ impl Dashboard {
             })
         };
 
-        if !node.add_static("/dashboard", &assets.to_string_lossy()) {
+        if node
+            .add_static("/dashboard", &assets.to_string_lossy())
+            .is_err()
+        {
             eprintln!(
                 "warning: dashboard: failed to mount {}",
                 assets.display()
@@ -148,16 +155,12 @@ impl Dashboard {
                 env!("BUILD_GIT_HASH")
             );
             if std::fs::write(www.join("build-info.json"), info).is_ok()
-                && !node.add_static("/build", &www.to_string_lossy())
+                && node.add_static("/build", &www.to_string_lossy()).is_err()
             {
                 eprintln!("warning: dashboard: failed to mount /build");
             }
         }
-        node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))
-            .ok_or_else(|| {
-                crate::last_error()
-                    .unwrap_or_else(|| "dashboard start_api failed".into())
-            })?;
+        node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))?;
 
         Ok(Dashboard {
             node,
@@ -171,11 +174,11 @@ impl Dashboard {
 
     /// Dial a peer multiaddr from the dashboard node (mesh joins).
     pub fn connect(&self, addr: &str) -> bool {
-        self.node.connect(addr)
+        self.node.connect(addr).is_ok()
     }
 
     pub fn peer_id(&self) -> Option<String> {
-        self.node.peer_id()
+        self.node.peer_id().ok()
     }
 
     pub fn repo(&self) -> &Path {
