@@ -61,9 +61,11 @@ fix ships.
    stress (custom signet, 1 s blocks, pools 2, miners 10, tx-spam)
    held 31 verified splits at quorum ~2.3 MH/s for 360 s with zero
    panics and clean teardown (v0.45.1, trail in the git note on
-   12a7b6d95). REMAINING: a 60-node chain
-   (`GNOSTR_BACKEND_MESH_N=60`), an overnight-length soak, and a
-   recurring nightly cipfs soak leg for trend evidence.
+   12a7b6d95). The 60-node linear chain is green on BOTH backends —
+   and cipfs is 2.2x FASTER (98.6 s vs kubo's 218.5 s for 60-node
+   boot + settle + end-to-end propagation). REMAINING: an
+   overnight-length soak and a recurring nightly cipfs soak leg for
+   trend evidence.
 3. **Default flip criteria** — soak green for a week of nightlies,
    interop with stock kubo peers (the droplet daemon) clean, and the
    tcp/0 fix shipped upstream. kubo stays available behind the
