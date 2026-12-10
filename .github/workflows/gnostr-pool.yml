@@ -89,7 +89,10 @@ jobs:
   nostr-ci-event:
     name: Broadcast CI outcome (nostr)
     needs: rust-workspace
-    if: ${{ needs.rust-workspace.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    # Success AND failure both announce (red master runs were silent on
+    # the wire — the c-ipfs release-ritual DM pattern); cancelled runs
+    # stay quiet (usually superseded, not news).
+    if: ${{ (needs.rust-workspace.result == 'success' || needs.rust-workspace.result == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -110,7 +113,8 @@ jobs:
           binary: c-ipfs
           seckey: ${{ secrets.NOSTR_SECKEY }}
           relays: ${{ vars.NOSTR_RELAYS || 'wss://offchain.pub wss://nos.lol' }}
-          content: "gnostr-pool CI green: master ${{ github.sha }} — run ${{ github.run_id }}"
+          content: "gnostr-pool CI ${{ needs.rust-workspace.result }}: master ${{ github.sha }} — run ${{ github.run_id }}"
           tags: |
             t=gnostr-pool-ci
             c=${{ github.sha }}
+            r=${{ needs.rust-workspace.result }}
