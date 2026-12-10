@@ -8,6 +8,7 @@
 
 use crate::child_reaper::pid_alive;
 use crate::kubo_api;
+use crate::node_ops::{KuboNode, NodeOps};
 use crate::util;
 use crate::{init_repo, init_repo_networked, Node};
 use std::path::{Path, PathBuf};
@@ -247,8 +248,9 @@ pub struct MeshNode {
     pub api: u16,
     pub swarm: u16,
     pub peer: String,
-    /// In-process kubo node (FFI). Dropping the last handle stops the node.
-    pub handle: Arc<Node>,
+    /// In-process mesh node behind the backend trait (#49; kubo today,
+    /// the selector lands next). Dropping the last handle stops the node.
+    pub handle: Arc<dyn NodeOps>,
 }
 
 /// Claim the next workable index and start the node, retrying past indices
@@ -325,7 +327,7 @@ pub fn claim_and_start(
                 api,
                 swarm,
                 peer,
-                handle: Arc::new(node),
+                handle: Arc::new(KuboNode::new(node)),
             });
         }
         node.stop();

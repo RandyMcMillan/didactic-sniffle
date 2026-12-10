@@ -36,6 +36,10 @@ pub trait NodeOps: Send + Sync {
         topic: &str,
     ) -> Result<Box<dyn MeshSubscription>, String>;
     fn pubsub_peers(&self, topic: &str) -> Result<Vec<String>, String>;
+    /// Add raw bytes to unixfs, returning the CID (the discovery
+    /// sidecar publishes the proto id this way). Both backends bottom
+    /// out in the same C entry point (ipfs_ffi_unixfs_add_bytes).
+    fn unixfs_add(&self, data: &[u8]) -> Result<String, String>;
     fn start_api(&self, multiaddr: &str) -> Result<String, String>;
     fn add_static(&self, prefix: &str, dir: &str) -> Result<(), String>;
     fn stop(&self);
@@ -97,6 +101,10 @@ impl NodeOps for KuboNode {
 
     fn pubsub_peers(&self, topic: &str) -> Result<Vec<String>, String> {
         self.node.pubsub_peers(topic)
+    }
+
+    fn unixfs_add(&self, data: &[u8]) -> Result<String, String> {
+        self.node.unixfs_add_bytes(data)
     }
 
     fn start_api(&self, multiaddr: &str) -> Result<String, String> {
@@ -199,6 +207,10 @@ impl NodeOps for CipfsNode {
                 .map(str::to_string)
                 .collect()
         })
+    }
+
+    fn unixfs_add(&self, data: &[u8]) -> Result<String, String> {
+        self.with(|n| n.add_bytes(data))
     }
 
     fn start_api(&self, multiaddr: &str) -> Result<String, String> {

@@ -9,7 +9,7 @@
 use crate::child_reaper::track;
 use crate::ipfs_node::MeshNode;
 use crate::kubo_api;
-use crate::{Node, PubSubSubscription};
+use crate::node_ops::{MeshSubscription, NodeOps};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -52,7 +52,7 @@ pub fn start_ipfs_log_drain(home: &Path) {
 pub fn heartbeat(
     name: String,
     ident: String,
-    node: Arc<Node>,
+    node: Arc<dyn NodeOps>,
     peer: String,
     chain: String,
     home: PathBuf,
@@ -100,8 +100,8 @@ pub fn heartbeat(
 /// `hold` and must stay alive for the node's lifetime (dropping one
 /// unsubscribes).
 pub fn subscribe_pool_topics(
-    node: &Node,
-    hold: &mut Vec<PubSubSubscription>,
+    node: &dyn NodeOps,
+    hold: &mut Vec<Box<dyn MeshSubscription>>,
     topics: &crate::topics::MeshTopics,
 ) {
     for t in topics.all() {
@@ -120,11 +120,11 @@ pub fn subscribe_pool_topics(
 /// other providers it finds; gossipsub takes it from there.
 pub fn start_discovery_sidecar(
     api: u16,
-    node: Arc<Node>,
+    node: Arc<dyn NodeOps>,
     topics: &crate::topics::MeshTopics,
 ) {
     let proto_id = topics.proto_id.clone();
-    let cid = match node.unixfs_add_bytes(proto_id.as_bytes()) {
+    let cid = match node.unixfs_add(proto_id.as_bytes()) {
         Ok(c) => c,
         Err(e) => {
             eprintln!(
@@ -304,7 +304,7 @@ fn sealed_memo_count(e: &serde_json::Value) -> Option<u64> {
 /// for the dashboard's mempool tab. `btc` is the caller's chain-RPC getter
 /// (moved here with the sidecars; the chain module lands in move 5e).
 pub fn start_mempool_feed(
-    node: Arc<Node>,
+    node: Arc<dyn NodeOps>,
     btc: fn(&[&str]) -> Option<String>,
     topics: &crate::topics::MeshTopics,
     chain: &str,
@@ -414,7 +414,7 @@ fn gbt_params(chain_scope: &str) -> &'static str {
 
 /// now — on the templates topic every 2s for the dashboard's local tab.
 pub fn start_template_feed(
-    node: Arc<Node>,
+    node: Arc<dyn NodeOps>,
     btc: fn(&[&str]) -> Option<String>,
     topics: &crate::topics::MeshTopics,
     chain: &str,

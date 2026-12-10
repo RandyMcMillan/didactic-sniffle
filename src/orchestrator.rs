@@ -15,12 +15,12 @@ use crate::cli::Args;
 use crate::cpu_miner;
 use crate::dashboard;
 use crate::ipfs_node::{self, MeshNode, NodeKind};
+use crate::node_ops::MeshSubscription;
 use crate::paths;
 use crate::pool_server;
 use crate::sidecars;
 use crate::swarm;
 use crate::util;
-use crate::PubSubSubscription;
 use clap::Parser;
 use std::process::Command;
 use std::sync::Arc;
@@ -35,7 +35,7 @@ pub fn connect_only(
     btc_node: &BtcNode,
     gaps_toml: Option<&str>,
     delay_ms: Option<&str>,
-    subs: &mut Vec<PubSubSubscription>,
+    subs: &mut Vec<Box<dyn MeshSubscription>>,
     topics: &crate::topics::MeshTopics,
     mp_cache: &crate::coinjoin_api::FeedCache,
 ) {
@@ -93,7 +93,7 @@ pub fn connect_only(
     if swarm::connect_node(node.api, &target) {
         println!("connected via {target}");
     }
-    sidecars::subscribe_pool_topics(&node.handle, subs, topics);
+    sidecars::subscribe_pool_topics(node.handle.as_ref(), subs, topics);
     // Connect-only joins an existing mesh of unknown size: keep the
     // conservative default budget (f=1).
     sidecars::start_time_sync(&node, &paths::ipfs_home(), topics, 4);
@@ -184,7 +184,7 @@ pub fn cluster_mesh(
     btc_node: &BtcNode,
     pools: u32,
     dashboard_port: u16,
-    subs: &mut Vec<PubSubSubscription>,
+    subs: &mut Vec<Box<dyn MeshSubscription>>,
     topics: &crate::topics::MeshTopics,
     mp_cache: &crate::coinjoin_api::FeedCache,
 ) -> (Vec<MeshNode>, Vec<MeshNode>) {
@@ -288,7 +288,7 @@ pub fn cluster_mesh(
 
     // Join every topic mesh, then time sync, heartbeats + mempool feed.
     for n in &all {
-        sidecars::subscribe_pool_topics(&n.handle, subs, topics);
+        sidecars::subscribe_pool_topics(n.handle.as_ref(), subs, topics);
     }
     for n in &all {
         sidecars::start_time_sync(n, &paths::ipfs_home(), topics, all.len());
@@ -810,7 +810,7 @@ pub fn run() {
     let _ = std::fs::create_dir_all(paths::ipfs_home());
     // Pubsub subscription handles — dropping one unsubscribes, so they are
     // held here for the whole run.
-    let mut subs: Vec<crate::PubSubSubscription> = Vec::new();
+    let mut subs: Vec<Box<dyn MeshSubscription>> = Vec::new();
 
     // The CoinJoin API's mempool cache, fed by the mempool feed wherever
     // it starts (cluster or connect-only mode).
