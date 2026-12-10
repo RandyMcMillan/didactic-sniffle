@@ -153,6 +153,16 @@ pub enum Backend {
     Cipfs,
 }
 
+/// Wire-format expectation for HTTP pubsub streams: the c-ipfs stack
+/// serves multibase payloads. Unlike backend(), this reads ONLY the env
+/// and never panics without the feature — sidecar binaries are
+/// HTTP-only, built without cipfs-backend, and still need to know what
+/// their node's wire looks like (their boot-selection panic was killing
+/// every sidecar on the cipfs soak, 2026-12-10).
+pub fn http_wire_multibase() -> bool {
+    std::env::var("GNOSTR_POOL_BACKEND").as_deref() == Ok("cipfs")
+}
+
 pub fn backend() -> Backend {
     let want = std::env::var("GNOSTR_POOL_BACKEND").unwrap_or_default();
     #[cfg(feature = "cipfs-backend")]

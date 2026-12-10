@@ -48,8 +48,7 @@ pub fn spawn_subscription(
         // starving the verified-hashrate quorum on the first full-cluster
         // cipfs soak, 2026-12-10). Backend-keyed, not heuristic: a kubo
         // payload may legitimately start with 'u'.
-        let multibase = crate::ipfs_node::backend()
-            != crate::ipfs_node::Backend::Kubo;
+        let multibase = crate::ipfs_node::http_wire_multibase();
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(env) = serde_json::from_str::<serde_json::Value>(&line)
             else {
