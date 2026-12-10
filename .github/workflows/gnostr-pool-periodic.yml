@@ -11,6 +11,13 @@
 # everywhere else. Pattern credit: c-ipfs ci-periodic.yml (6-hourly at
 # an offset minute; macOS as the periodic-only leg with a wider
 # timeout).
+#
+# The cipfs-mesh job is the #49 flip-criterion vehicle (docs/
+# CIPFS_MIGRATION.md §3): the recurring cipfs soak evidence. Every
+# tick it builds the workspace tests with --features cipfs-backend
+# (cipfs-sys downloads the pinned libipfs.a at build time — no
+# pre-install) and runs the whole backend_mesh suite on the cipfs
+# stack, including the mixed kubo-cipfs-kubo chain.
 
 name: gnostr-pool periodic (macOS)
 
@@ -87,3 +94,45 @@ jobs:
       # seconds each. The 6-hourly cadence is where they belong.
       - name: ffi_mesh integration tests
         run: cargo test --test ffi_mesh -- --ignored
+
+  cipfs-mesh:
+    name: cipfs backend mesh suite (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      # The root crate's build.rs compiles the Go FFI regardless of the
+      # backend feature, so Go is needed here too.
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "ipfs/ffi/go.mod"
+          cache: true
+          cache-dependency-path: ipfs/ffi/go.sum
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: llvm-tools
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      # cipfs-sys downloads the pinned per-platform libipfs.a during
+      # this build (CIPFS_LIB_DIR would override; CI wants the release).
+      # Same zero-warning gate and environmental carve-out as the macos
+      # job.
+      - name: Build tests with the cipfs backend
+        run: |
+          cargo build --tests --features cipfs-backend 2>&1 | tee build-cipfs.log
+          ! grep -E '^warning|^error' build-cipfs.log | grep -v 'stripping debug info'
+
+      # The whole suite follows the selector: the roundtrip and the
+      # linear chain run ON cipfs, and mixed_backends_chain flips the
+      # selector per claim for the kubo-cipfs-kubo seam test.
+      - name: backend_mesh suite on the cipfs backend
+        env:
+          GNOSTR_POOL_BACKEND: cipfs
+        run: cargo test --features cipfs-backend --test backend_mesh -- --ignored

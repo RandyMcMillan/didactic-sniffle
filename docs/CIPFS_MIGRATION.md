@@ -68,13 +68,15 @@ fix ships.
    trend evidence.
 3. **Default flip criteria** (readiness audit 2026-12-10:
    capability-complete, flip PENDING EVIDENCE):
-   - a week of green recurring soaks — NOT MET (all soaks so far are
-     single green runs over one day; org CI is restored as of
-     2026-12-10 but the 6-hourly periodic workflow has NO cipfs leg,
-     so no recurring vehicle exists yet — candidates: a LOCAL nightly
-     soak cron (feature-build + 240 s regtest soak + result to the
-     repo nostr account, trend readable via nostr-log-read) or a
-     cipfs leg in gnostr-pool-periodic.yml — needs a designer call);
+   - a week of green recurring soaks — VEHICLE LIVE as of 2026-12-10:
+     the `cipfs-mesh` job in gnostr-pool-periodic.yml runs the whole
+     backend_mesh suite on the cipfs stack (roundtrip, linear chain,
+     mixed kubo-cipfs-kubo) plus a zero-warning feature build every
+     6 hours; the week clock starts at its first green run. A LOCAL
+     full-cluster variant stays one env var away
+     (`GNOSTR_POOL_BACKEND=cipfs scripts/smoke.sh regtest` — smoke.sh
+     adds the feature to its build); a daily full-cluster CI leg
+     (needs the nested Core submodule + `make core`) is deferred;
    - MIXED-BACKEND interop — MET at mesh level (2026-12-10):
      `mixed_backends_chain` in `tests/backend_mesh.rs` boots a
      kubo→cipfs→kubo chain in one process (the selector is read per

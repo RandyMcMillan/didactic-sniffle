@@ -100,7 +100,15 @@ if pgrep -f 'gnostr-pool-orchestrator|rbitcoin-node' >/dev/null 2>&1; then
   exit 1
 fi
 echo "== build =="
-cargo build --bin gnostr-pool-orchestrator
+# GNOSTR_POOL_BACKEND=cipfs soaks the c-ipfs stack (#49): the build
+# must carry the feature — a feature-less rebuild would boot a binary
+# whose selector panics on env=cipfs (ipfs_node::backend guards).
+FEATURE_ARGS=""
+if [ "${GNOSTR_POOL_BACKEND:-}" = "cipfs" ]; then
+  FEATURE_ARGS="--features cipfs-backend"
+  echo "== backend: cipfs (feature build) =="
+fi
+cargo build --bin gnostr-pool-orchestrator $FEATURE_ARGS
 # Pre-build the sidecar binaries the launchers would otherwise compile
 # at RUNTIME (pool_server.rs and the cpu-miner launcher shell out to
 # cargo build): on a cold cache (CI runners) those builds are still in

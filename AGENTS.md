@@ -184,6 +184,8 @@ every RPC probe lie, and the scripts refuse to start in that state.
   testnet5: the mining pipeline, SKIPping loudly without the
   testnet5 build), teardown, leftover-process check. Exits nonzero
   on any failed check. `make smoke NET=<name>` runs it.
+  `GNOSTR_POOL_BACKEND=cipfs` soaks the c-ipfs stack instead — the
+  script adds `--features cipfs-backend` to its build automatically.
 - `scripts/realworld-test.sh` — acceptance probe against a DEPLOYED
   cluster (drives `examples/realworld.rs`); remote target via
   `REALWORLD_BASE` / `REALWORLD_CHAIN` / `REALWORLD_WALLET`.
@@ -378,9 +380,11 @@ gaps and win on conflicts.
   was v0.6.0, which forced 0.6.1) — scan `git tag -l 'v<X>*'` before
   choosing any future minor; v0.44.0 is the first free one (2026-12-07).
 - Push only when asked. Check `git status` / `git log` before committing —
-  the owner works in the same tree in parallel. Never force-push; never
-  touch `.github/` (the workflows there are vendored from the upstream
-  kubo fork this repo descends from, not project CI).
+  the owner works in the same tree in parallel. Never force-push. In
+  `.github/`, the `gnostr-pool*.yml` workflows and the `actions/`
+  directory are PROJECT CI — owner-approved to edit (2026-12-10); every
+  other workflow there is vendored from the upstream kubo fork this
+  repo descends from — never touch those.
 
 ## Security considerations
 
