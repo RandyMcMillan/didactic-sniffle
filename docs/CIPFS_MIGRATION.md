@@ -84,6 +84,13 @@ fix ships.
   the multimachine gate exercises current wire behavior (note the
   0.4.5 gossipsub verifier change rejecting pre-0.4.5 senders).
 
+Consumption model (designer call, 2026-12-10): crates.io crate +
+sha256-verified release tarballs only — NO c-ipfs submodule for now.
+Revisit when pre-release validation against their master or a
+source-built libipfs.a (CIPFS_LIB_DIR) is actually needed; the
+adoption shape is on-demand init, tag-pinned to the crate floor,
+never edited in-tree (the rbitcoin pattern).
+
 Landed from our ask list already: linux/aarch64 + sha256sum fallback
 in `cipfs-sys/build.rs` (`1267e00`), relay behavior matrix +
 relay-silence failure mode docs (`520d37e`), the config key-order fix
