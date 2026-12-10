@@ -1370,18 +1370,18 @@ dependencies = [
 
 [[package]]
 name = "cipfs"
-version = "0.4.4"
+version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65ebc24c63cbc4e6fc934e79806c6f6a61dd8ff22633017f09b6922808aab326"
+checksum = "bbdd07f2ff94546bd921d585b90671d57c7d678e2baa0e1d2e0c8780e76d2b51"
 dependencies = [
  "cipfs-sys",
 ]
 
 [[package]]
 name = "cipfs-sys"
-version = "0.4.4"
+version = "0.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a76d57f779467efcfc841b5c4afb2646f65414c37a7b831cbfd9c5cc624db034"
+checksum = "f7ed12e4497013651fc2ff45dfb7175331a86b481a02c0ec84a9f57a050ecf2b"
 
 [[package]]
 name = "cipher"

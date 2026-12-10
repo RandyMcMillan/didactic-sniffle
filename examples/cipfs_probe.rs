@@ -28,36 +28,18 @@ fn free_port() -> String {
         .unwrap_or_else(|_| "4701".into())
 }
 
-/// Loopback-only, ephemeral-port, no-bootstrap patch on the repo config
-/// file, applied after init and before start. The c-ipfs C config
-/// reader is ORDER-SENSITIVE — it fails with "Addresses token not
-/// found" on valid JSON whose keys were re-sorted (serde_json's Map is
-/// alphabetical) — so the patch keeps the init-written key order: the
-/// top-level order is scanned from the raw text and the file is
-/// re-emitted in exactly that order, with values patched in place.
-/// Applied identically to both stacks (kubo tolerates any order).
+/// Loopback-only, ephemeral-style config patch, applied after init and
+/// before start. Plain parse-patch-write: the c-ipfs config reader is
+/// order-insensitive since 0.4.9 (section-scoped token lookup,
+/// c-ipfs 34c3baa), so serde_json's alphabetical re-serialization is
+/// fine. Ports stay CONCRETE (probed free): the tcp/0 embedded-start
+/// segfault is still open upstream.
 fn patch_config(repo: &Path, swarm: &str, api: &str) {
     let cfg_path = repo.join("config");
-    let raw = std::fs::read_to_string(&cfg_path).expect("repo config");
-    // Top-level keys sit at the SHALLOWEST indent (the c-ipfs writer
-    // uses one space, kubo's two) — scan that indent's keys in order.
-    let min_indent = raw
-        .lines()
-        .filter(|l| l.trim_start().starts_with('"'))
-        .map(|l| l.len() - l.trim_start().len())
-        .filter(|i| *i > 0)
-        .min()
-        .unwrap_or(1);
-    let order: Vec<String> = raw
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            t.starts_with('"') && l.len() - t.len() == min_indent
-        })
-        .filter_map(|l| l.trim_start().split('"').nth(1).map(str::to_string))
-        .collect();
-    let mut cfg: serde_json::Value =
-        serde_json::from_str(&raw).expect("repo config parses");
+    let mut cfg: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&cfg_path).expect("repo config"),
+    )
+    .expect("repo config parses");
     cfg["Addresses"]["Swarm"] =
         serde_json::json!([format!("/ip4/127.0.0.1/tcp/{swarm}")]);
     cfg["Addresses"]["API"] =
@@ -71,35 +53,11 @@ fn patch_config(repo: &Path, swarm: &str, api: &str) {
     // c-ipfs stack treats unknown keys as inert.
     cfg["Pubsub"]["Enabled"] = serde_json::json!(true);
     cfg["Pubsub"]["Router"] = serde_json::json!("gossipsub");
-    let obj = cfg.as_object().expect("config object");
-    let mut out = String::from("{");
-    let mut first = true;
-    let emit = |k: &str, out: &mut String, first: &mut bool| {
-        let Some(v) = obj.get(k) else { return };
-        if !*first {
-            out.push(',');
-        }
-        let body = serde_json::to_string_pretty(v)
-            .expect("value")
-            .replace('\n', "\n  ");
-        out.push_str(&format!(
-            "\n  {}: {}",
-            serde_json::to_string(k).expect("key"),
-            body
-        ));
-        *first = false;
-    };
-    for k in &order {
-        emit(k, &mut out, &mut first);
-    }
-    // Keys the patch ADDED (not in the scanned order) go last.
-    for k in obj.keys() {
-        if !order.iter().any(|o| o == k) {
-            emit(k, &mut out, &mut first);
-        }
-    }
-    out.push_str("\n}\n");
-    std::fs::write(&cfg_path, out).expect("config write");
+    std::fs::write(
+        &cfg_path,
+        serde_json::to_string_pretty(&cfg).expect("config serialize"),
+    )
+    .expect("config write");
 }
 
 fn main() {

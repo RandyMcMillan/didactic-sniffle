@@ -21,8 +21,8 @@
 //!
 //! C-stack constraints found by the spike (AGENTS.md): fixed ports
 //! only (tcp/0 segfaults its embedded start — hence --swarm-port/
-//! --api-port), config key ORDER preserved when patching, pubsub via
-//! Pubsub.Enabled + Router=gossipsub.
+//! --api-port), pubsub via Pubsub.Enabled + Router=gossipsub. (The
+//! config key-ORDER constraint died in c-ipfs 0.4.9.)
 
 use std::io::BufRead;
 use std::path::Path;
@@ -42,66 +42,34 @@ fn free_port() -> String {
         .unwrap_or_else(|_| "4701".into())
 }
 
-/// Order-preserving config patch (see cipfs_probe for why: the C
-/// config reader walks tokens forward, and tcp/0 segfaults its start).
+/// Config patch, applied after init and before start. Plain
+/// parse-patch-write: the c-ipfs config reader is order-insensitive
+/// since 0.4.9 (c-ipfs 34c3baa). Swarm binds all interfaces (WAN
+/// dialable); ports stay CONCRETE (probed free by default) because the
+/// tcp/0 embedded-start segfault is still open upstream.
 fn patch_config(repo: &Path, swarm_port: &str, api_port: &str) {
     let cfg_path = repo.join("config");
-    let raw = std::fs::read_to_string(&cfg_path).expect("repo config");
-    let min_indent = raw
-        .lines()
-        .filter(|l| l.trim_start().starts_with('"'))
-        .map(|l| l.len() - l.trim_start().len())
-        .filter(|i| *i > 0)
-        .min()
-        .unwrap_or(1);
-    let order: Vec<String> = raw
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            t.starts_with('"') && l.len() - t.len() == min_indent
-        })
-        .filter_map(|l| l.trim_start().split('"').nth(1).map(str::to_string))
-        .collect();
-    let mut cfg: serde_json::Value =
-        serde_json::from_str(&raw).expect("repo config parses");
-    cfg["Addresses"]["Swarm"] =
-        serde_json::json!([format!("/ip4/0.0.0.0/tcp/{swarm_port}")]);
-    cfg["Addresses"]["API"] =
-        serde_json::json!(format!("/ip4/127.0.0.1/tcp/{api_port}"));
+    let mut cfg: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(&cfg_path).expect("repo config"),
+    )
+    .expect("repo config parses");
+    cfg["Addresses"]["Swarm"] = serde_json::json!(
+        [format!("/ip4/0.0.0.0/tcp/{swarm_port}")]
+    );
+    cfg["Addresses"]["API"] = serde_json::json!(
+        format!("/ip4/127.0.0.1/tcp/{api_port}")
+    );
     if let Some(m) = cfg.pointer_mut("/Discovery/MDNS/Enabled") {
         *m = serde_json::json!(false);
     }
     cfg["Bootstrap"] = serde_json::json!([]);
     cfg["Pubsub"]["Enabled"] = serde_json::json!(true);
     cfg["Pubsub"]["Router"] = serde_json::json!("gossipsub");
-    let obj = cfg.as_object().expect("config object");
-    let mut out = String::from("{");
-    let mut first = true;
-    let emit = |k: &str, out: &mut String, first: &mut bool| {
-        let Some(v) = obj.get(k) else { return };
-        if !*first {
-            out.push(',');
-        }
-        let body = serde_json::to_string_pretty(v)
-            .expect("value")
-            .replace('\n', "\n  ");
-        out.push_str(&format!(
-            "\n  {}: {}",
-            serde_json::to_string(k).expect("key"),
-            body
-        ));
-        *first = false;
-    };
-    for k in &order {
-        emit(k, &mut out, &mut first);
-    }
-    for k in obj.keys() {
-        if !order.iter().any(|o| o == k) {
-            emit(k, &mut out, &mut first);
-        }
-    }
-    out.push_str("\n}\n");
-    std::fs::write(&cfg_path, out).expect("config write");
+    std::fs::write(
+        &cfg_path,
+        serde_json::to_string_pretty(&cfg).expect("config serialize"),
+    )
+    .expect("config write");
 }
 
 fn main() {
