@@ -68,25 +68,73 @@ impl Dashboard {
         chain: &str,
     ) -> Result<Self, String> {
         let repo_str = repo.to_string_lossy().to_string();
-        if !repo.join("config").exists() {
-            crate::init_repo_with_config(
-                &repo_str,
-                &POOL_CONFIG.replace(
-                    "__AGENT_SUFFIX__",
-                    &crate::ipfs_node::agent_suffix(chain),
-                ),
-            )?;
-        } else {
-            // Existing repos may predate the suffix baked into POOL_CONFIG;
-            // heal it so the agent identity is right regardless of when the
-            // repo was made.
-            heal_agent_suffix(repo, chain);
-        }
-
-        // kubo backend for now; the backend selector lands with the
-        // ipfs_node wiring (docs/CIPFS_MIGRATION.md phase 1).
-        let node: Arc<dyn NodeOps> =
-            Arc::new(KuboNode::new(Node::start(&repo_str, true)?));
+        let node: Arc<dyn NodeOps> = match crate::ipfs_node::backend() {
+            crate::ipfs_node::Backend::Kubo => {
+                if !repo.join("config").exists() {
+                    crate::init_repo_with_config(
+                        &repo_str,
+                        &POOL_CONFIG.replace(
+                            "__AGENT_SUFFIX__",
+                            &crate::ipfs_node::agent_suffix(chain),
+                        ),
+                    )?;
+                } else {
+                    // Existing repos may predate the suffix baked into
+                    // POOL_CONFIG; heal it so the agent identity is right
+                    // regardless of when the repo was made.
+                    heal_agent_suffix(repo, chain);
+                }
+                Arc::new(KuboNode::new(Node::start(&repo_str, true)?))
+            }
+            #[cfg(feature = "cipfs-backend")]
+            crate::ipfs_node::Backend::Cipfs => {
+                // The C stack inits its own repo (identity + LMDB), then
+                // POOL_CONFIG's values land as file patches; the swarm
+                // gets a probed port because tcp/0 segfaults its start.
+                if !repo.join("config").exists() {
+                    cipfs::init_repo(repo).map_err(|e| e.0)?;
+                }
+                let swarm_port = crate::node_ops::free_loopback_port();
+                // Addresses.API is bound by the c-ipfs online start
+                // itself, so it is patched to the dashboard port here and
+                // the explicit start_api below is kubo-only.
+                crate::ipfs_node::patch_config(
+                    repo,
+                    vec![
+                        (
+                            vec!["Addresses", "API"],
+                            format!("/ip4/127.0.0.1/tcp/{port}").into(),
+                        ),
+                        (vec!["Pubsub", "Enabled"], true.into()),
+                        (vec!["Pubsub", "Router"], "gossipsub".into()),
+                        (vec!["Bootstrap"], serde_json::json!([])),
+                        (
+                            vec!["Addresses", "Swarm"],
+                            serde_json::json!([format!(
+                                "/ip4/127.0.0.1/tcp/{swarm_port}"
+                            )]),
+                        ),
+                        (vec!["Routing", "Type"], "none".into()),
+                        (vec!["Discovery", "MDNS", "Enabled"], true.into()),
+                        (
+                            vec![
+                                "API",
+                                "HTTPHeaders",
+                                "Access-Control-Allow-Origin",
+                            ],
+                            serde_json::json!(["*"]),
+                        ),
+                        (
+                            vec!["Version", "AgentSuffix"],
+                            crate::ipfs_node::agent_suffix(chain).into(),
+                        ),
+                    ],
+                );
+                Arc::new(crate::node_ops::CipfsNode::new(
+                    cipfs::Node::start(repo, true).map_err(|e| e.0)?,
+                ))
+            }
+        };
 
         // Join all pool topics so this node is part of each mesh even before
         // the UI is opened (the UI additionally streams via
@@ -160,7 +208,11 @@ impl Dashboard {
                 eprintln!("warning: dashboard: failed to mount /build");
             }
         }
-        node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))?;
+        if crate::ipfs_node::backend() == crate::ipfs_node::Backend::Kubo {
+            node.start_api(&format!("/ip4/127.0.0.1/tcp/{port}"))?;
+        } else if !crate::ipfs_node::ipfs_node_wait(port) {
+            return Err("dashboard API never became ready".into());
+        }
 
         Ok(Dashboard {
             node,

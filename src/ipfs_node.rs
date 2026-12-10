@@ -141,6 +141,37 @@ pub fn patch_config(repo: &Path, patches: Vec<(Vec<&str>, serde_json::Value)>) {
     }
 }
 
+/// Mesh node backend (#49, docs/CIPFS_MIGRATION.md): kubo Go FFI by
+/// default; GNOSTR_POOL_BACKEND=cipfs selects the c-ipfs C stack when
+/// the binary was built with --features cipfs-backend. An env request
+/// for cipfs on a binary without the feature is a hard error — a soak
+/// silently running the wrong stack is worse than no soak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Kubo,
+    #[cfg(feature = "cipfs-backend")]
+    Cipfs,
+}
+
+pub fn backend() -> Backend {
+    let want = std::env::var("GNOSTR_POOL_BACKEND").unwrap_or_default();
+    #[cfg(feature = "cipfs-backend")]
+    if want == "cipfs" {
+        return Backend::Cipfs;
+    }
+    #[cfg(not(feature = "cipfs-backend"))]
+    if want == "cipfs" {
+        panic!(
+            "GNOSTR_POOL_BACKEND=cipfs but this binary lacks \
+             --features cipfs-backend"
+        );
+    }
+    if !want.is_empty() && want != "kubo" {
+        eprintln!("warning: unknown GNOSTR_POOL_BACKEND '{want}', using kubo");
+    }
+    Backend::Kubo
+}
+
 /// Create the repo if missing (FFI default config, Ed25519 identity), then
 /// pin the pool's config keys in `<repo>/config`. Replaces the old `ipfs init`
 /// + `ipfs config` shell-outs; in-process nodes read this config at start.
@@ -174,6 +205,18 @@ fn ipfs_node_init(
             "/repo/flatfs/shard/v1/next-to-last/2\n",
         );
     }
+    patch_config(path, pool_patches(swarm, api, public, chain));
+}
+
+/// The pool's config key set, shared by both backends (the c-ipfs
+/// reader is section-scoped since 0.4.9 and ignores keys it does not
+/// know; the kubo fork reads them all).
+fn pool_patches(
+    swarm: u16,
+    api: u16,
+    public: bool,
+    chain: &str,
+) -> Vec<(Vec<&'static str>, serde_json::Value)> {
     // Public mode listens on all interfaces (TCP + QUIC) so remote pools can
     // be dialed and hole punching has a non-loopback listener to upgrade to;
     // LAN mode stays on loopback. API and Gateway stay on loopback either way.
@@ -187,6 +230,7 @@ fn ipfs_node_init(
     };
     let mut patches: Vec<(Vec<&str>, serde_json::Value)> = vec![
         (vec!["Pubsub", "Enabled"], true.into()),
+        (vec!["Pubsub", "Router"], "gossipsub".into()),
         (vec!["Discovery", "MDNS", "Enabled"], true.into()),
         // NOTE: Swarm.EnableHolePunching + Swarm.RelayClient/Service.Enabled
         // are forced OFF here: enabling the relay stack makes core.NewNode
@@ -228,7 +272,27 @@ fn ipfs_node_init(
         patches.push((vec!["Bootstrap"], serde_json::json!([])));
         patches.push((vec!["Routing", "Type"], "none".into()));
     }
-    patch_config(path, patches);
+    patches
+}
+
+/// cipfs backend repo init: the C stack initializes its OWN repo
+/// (identity + LMDB datastore), then the pool's key set is patched in —
+/// the same file-level JSON patch the kubo path uses (the reader is
+/// section-scoped since c-ipfs 0.4.9). Kubo's flatfs SHARDING
+/// self-repair does not apply (LMDB datastore).
+#[cfg(feature = "cipfs-backend")]
+fn cipfs_node_init(
+    path: &Path,
+    swarm: u16,
+    api: u16,
+    public: bool,
+    chain: &str,
+) -> Result<(), String> {
+    if !path.join("config").exists() {
+        cipfs::init_repo(path).map_err(|e| e.0)?;
+    }
+    patch_config(path, pool_patches(swarm, api, public, chain));
+    Ok(())
 }
 
 /// Poll the node's `/id` until the API answers (or ~30s elapse).
@@ -294,27 +358,59 @@ pub fn claim_and_start(
 
         let path = home.join(&name);
         let (swarm, api) = (swarm_b + i, api_b + i);
-        log::debug!("{name}: init repo {}", path.display());
-        ipfs_node_init(&path, swarm, api, public, chain);
-        log::debug!("{name}: starting in-process kubo node");
-        let node = match Node::start(&path.to_string_lossy(), true) {
-            Ok(n) => n,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&lock_dir);
-                eprintln!("{name} failed to start: {e}; trying next index");
-                continue;
+        // API binding differs by backend: kubo's FFI Node::start leaves
+        // the API down (explicit start_api below), while the c-ipfs
+        // online start binds Addresses.API from the config itself — an
+        // explicit second bind fails "in use" against its OWN listener
+        // (found by tests/backend_mesh.rs).
+        let node: Arc<dyn NodeOps> = match backend() {
+            Backend::Kubo => {
+                log::debug!("{name}: init repo {} (kubo)", path.display());
+                ipfs_node_init(&path, swarm, api, public, chain);
+                let n = match Node::start(&path.to_string_lossy(), true) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&lock_dir);
+                        eprintln!(
+                            "{name} failed to start: {e}; trying next index"
+                        );
+                        continue;
+                    }
+                };
+                log::debug!("{name}: binding API on 127.0.0.1:{api}");
+                if n.start_api(&format!("/ip4/127.0.0.1/tcp/{api}")).is_none() {
+                    n.stop();
+                    let _ = std::fs::remove_dir_all(&lock_dir);
+                    eprintln!("{name} API bind failed; trying next index");
+                    continue;
+                }
+                Arc::new(KuboNode::new(n))
+            }
+            #[cfg(feature = "cipfs-backend")]
+            Backend::Cipfs => {
+                log::debug!("{name}: init repo {} (cipfs)", path.display());
+                if let Err(e) =
+                    cipfs_node_init(&path, swarm, api, public, chain)
+                {
+                    let _ = std::fs::remove_dir_all(&lock_dir);
+                    eprintln!(
+                        "{name} cipfs init failed: {e}; trying next index"
+                    );
+                    continue;
+                }
+                match cipfs::Node::start(&path, true) {
+                    Ok(n) => Arc::new(crate::node_ops::CipfsNode::new(n)),
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&lock_dir);
+                        eprintln!(
+                            "{name} failed to start: {}; trying next index",
+                            e.0
+                        );
+                        continue;
+                    }
+                }
             }
         };
-        log::debug!("{name}: binding API on 127.0.0.1:{api}");
-        if node
-            .start_api(&format!("/ip4/127.0.0.1/tcp/{api}"))
-            .is_none()
-        {
-            node.stop();
-            let _ = std::fs::remove_dir_all(&lock_dir);
-            eprintln!("{name} API bind failed; trying next index");
-            continue;
-        }
         // No start_gateway: kubo_node_start_gateway wedges the API server
         // (listener accepts, HTTP never answers) and the demo serves no
         // gateway content from pool/miner nodes.
@@ -327,7 +423,7 @@ pub fn claim_and_start(
                 api,
                 swarm,
                 peer,
-                handle: Arc::new(KuboNode::new(node)),
+                handle: node,
             });
         }
         node.stop();

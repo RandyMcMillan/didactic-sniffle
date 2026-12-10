@@ -39,16 +39,21 @@ fix ships.
 
 ## Remaining phases
 
-1. **Backend abstraction in `src/`** — a `MeshNode` trait over the
-   node ops the pool uses (start/stop, connect, swarm_peers,
-   pubsub publish/subscribe/peers/ls, peer_id, listening_addrs,
-   start_api/start_gateway/add_static), implemented by the existing
-   `gnostr_pool_ffi::Node` and by `cipfs::Node`. Selected by cargo
-   feature (`cipfs-backend`, already reserved) with kubo the default.
-   Wiring points: `src/ipfs_node.rs` (node lifecycle), `src/pubsub.rs`
-   (today HTTP-transport; the cipfs backend uses direct FFI calls —
-   simpler than the kubo path, no HTTP hop), `src/dashboard.rs`
-   (gateway + static dirs).
+1. **Backend abstraction in `src/` — LANDED** (Phase 1):
+   `src/node_ops.rs` defines `NodeOps` (the surveyed node operations,
+   Result-normalized) with `KuboNode` (default) and `CipfsNode`
+   (feature `cipfs-backend`) implementations; `dashboard.rs`,
+   `ipfs_node.rs` (the `MeshNode` record's handle), `sidecars.rs` and
+   `orchestrator.rs` all run on `Arc<dyn NodeOps>`. The selector is
+   `GNOSTR_POOL_BACKEND=cipfs` (hard error when the binary lacks the
+   feature). Backend asymmetries found and encoded: the c-ipfs online
+   start binds Addresses.API itself (kubo needs the explicit
+   start_api — double-binding fails "in use" against its own
+   listener), and its swarm/API ports must be concrete (tcp/0
+   segfault, still open upstream). Validation vehicle:
+   `tests/backend_mesh.rs` — two nodes claimed through the REAL
+   `claim_and_start` path, mesh-grafted, pubsub round-tripped, green
+   on BOTH backends.
 2. **Soak** — the proof ladder before any default flip:
    `cargo test --test ffi_mesh -- --ignored` topologies on the cipfs
    backend (incl. `GNOSTR_TEST_MESH_N=60` linear), then a full

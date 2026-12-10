@@ -12,6 +12,16 @@
 
 use std::time::Duration;
 
+/// A free loopback TCP port, probed by binding :0 and releasing. Used
+/// where a backend needs a CONCRETE port in its config — the c-ipfs
+/// embedded start segfaults on tcp/0 (open upstream).
+pub fn free_loopback_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .expect("probe a free loopback port")
+}
+
 /// One pubsub message, backend-agnostic.
 #[derive(Debug)]
 pub struct MeshMessage {
