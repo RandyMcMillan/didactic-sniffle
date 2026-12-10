@@ -19,21 +19,10 @@ use std::time::Duration;
 
 const TOPIC: &str = "gnostr-pool/cipfs-spike/v1";
 
-/// A free localhost port, probed by binding :0 and releasing (the C
-/// stack segfaults on tcp/0 configs, so it needs a concrete port).
-fn free_port() -> String {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map(|a| a.port().to_string())
-        .unwrap_or_else(|_| "4701".into())
-}
-
-/// Loopback-only, ephemeral-style config patch, applied after init and
+/// Loopback-only, ephemeral-port config patch, applied after init and
 /// before start. Plain parse-patch-write: the c-ipfs config reader is
-/// order-insensitive since 0.4.9 (section-scoped token lookup,
-/// c-ipfs 34c3baa), so serde_json's alphabetical re-serialization is
-/// fine. Ports stay CONCRETE (probed free): the tcp/0 embedded-start
-/// segfault is still open upstream.
+/// order-insensitive since 0.4.9 (c-ipfs 34c3baa) and tcp/0 works
+/// since 0.4.17 — both spike-era constraints are gone upstream.
 fn patch_config(repo: &Path, swarm: &str, api: &str) {
     let cfg_path = repo.join("config");
     let mut cfg: serde_json::Value = serde_json::from_str(
@@ -86,11 +75,8 @@ fn main() {
     // probe ordering; a cipfs start after the Go runtime is up is
     // exercised by the rest of the probe regardless).
     cipfs::init_repo(&cipfs_repo).expect("cipfs init");
-    // Concrete ports for the C stack: tcp/0 segfaults its start, so
-    // probe free ones (kubo takes tcp/0 as usual).
-    let c_swarm = free_port();
-    let c_api = free_port();
-    patch_config(&cipfs_repo, &c_swarm, &c_api);
+    // tcp/0 works since the c-ipfs port-0 fix (v0.4.17).
+    patch_config(&cipfs_repo, "0", "0");
     println!("step: cipfs init done");
     let cnode = cipfs::Node::start(&cipfs_repo, true).expect("cipfs start");
     println!("step: cipfs start done");

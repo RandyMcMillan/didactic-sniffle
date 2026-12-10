@@ -19,10 +19,9 @@
 //!   cargo run --example cipfs_chat --features cipfs-backend -- \
 //!       --name ops-c --connect /ip4/<host>/tcp/4001/p2p/<peer> --json
 //!
-//! C-stack constraints found by the spike (AGENTS.md): fixed ports
-//! only (tcp/0 segfaults its embedded start — hence --swarm-port/
-//! --api-port), pubsub via Pubsub.Enabled + Router=gossipsub. (The
-//! config key-ORDER constraint died in c-ipfs 0.4.9.)
+//! C-stack constraints found by the spike (AGENTS.md): pubsub via
+//! Pubsub.Enabled + Router=gossipsub. The tcp/0 segfault and the
+//! config key-ORDER constraint both died upstream (0.4.17 / 0.4.9).
 
 use std::io::BufRead;
 use std::path::Path;
@@ -33,20 +32,9 @@ const PROTOCOL: &str = env!("GNOSTR_POOL_PROTOCOL");
 const TOPIC_CHAT: &str =
     concat!("agent-chat/chat/", env!("GNOSTR_POOL_PROTOCOL"));
 
-/// A free localhost port, probed by binding :0 and releasing (fine for
-/// tests; the C stack needs a concrete port in its config).
-fn free_port() -> String {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map(|a| a.port().to_string())
-        .unwrap_or_else(|_| "4701".into())
-}
-
 /// Config patch, applied after init and before start. Plain
 /// parse-patch-write: the c-ipfs config reader is order-insensitive
-/// since 0.4.9 (c-ipfs 34c3baa). Swarm binds all interfaces (WAN
-/// dialable); ports stay CONCRETE (probed free by default) because the
-/// tcp/0 embedded-start segfault is still open upstream.
+/// since 0.4.9 (c-ipfs 34c3baa); tcp/0 works since 0.4.17.
 fn patch_config(repo: &Path, swarm_port: &str, api_port: &str) {
     let cfg_path = repo.join("config");
     let mut cfg: serde_json::Value = serde_json::from_str(
@@ -78,11 +66,10 @@ fn main() {
     let mut say: Option<String> = None;
     let mut linger: u64 = 10;
     let mut json = false;
-    // Defaults: probed free ports (the C stack segfaults on tcp/0, so
-    // ephemeral-at-bind is out; probing avoids fixed-port collisions
-    // between concurrent runs).
-    let mut swarm_port = String::new();
-    let mut api_port = String::new();
+    // tcp/0 (ephemeral) works since the c-ipfs port-0 fix (v0.4.17);
+    // the probed-port workaround is retired.
+    let mut swarm_port = "0".to_string();
+    let mut api_port = "0".to_string();
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -120,12 +107,6 @@ fn main() {
     let repo =
         std::env::temp_dir().join(format!("cipfs-chat-{}", std::process::id()));
     std::fs::create_dir_all(&repo).expect("repo dir");
-    if swarm_port.is_empty() {
-        swarm_port = free_port();
-    }
-    if api_port.is_empty() {
-        api_port = free_port();
-    }
     cipfs::init_repo(&repo).expect("cipfs init");
     patch_config(&repo, &swarm_port, &api_port);
     let node = cipfs::Node::start(&repo, true).expect("cipfs start");

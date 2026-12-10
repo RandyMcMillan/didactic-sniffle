@@ -80,16 +80,17 @@ fix ships.
      the probe/gate level, not as a mixed pool);
    - stock-kubo peer interop (the droplet daemon) — MET (the
      multimachine gate, both directions, repeatedly);
-   - tcp/0 upstream fix — NOT MET and PROPOSED FOR DEMOTION to a
-     follow-up: the pool never binds tcp/0 (claimed concrete ports),
-     so holding the flip for it is unjustified (designer to ratify).
+   - tcp/0 upstream fix — MET (fixed in c-ipfs v0.4.17, verified live
+     on our 0.5.0 pin; the demotion question is moot).
    kubo stays available behind the inverse flag for one release
    cycle after the flip.
 
 ## Open upstream items (c-ipfs)
 
-- `tcp/0` embedded-start segfault (blocker for dropping the port
-  workaround; harmless in production configs, which use real ports).
+- ~~`tcp/0` embedded-start segfault~~ FIXED upstream (c-ipfs 2439230,
+  shipped v0.4.17; regression test encodes our exact usage shape,
+  2263024). Verified live on 0.5.0; the probed-port workaround is
+  retired from both examples.
 - `nostr decrypt` CLI verb (lets `scripts/nostr-log-read.sh` drop its
   python/openssl oracle) — partially addressed: 0.4.9's rust CLI
   gained `dm send/recv` (`d3a173a`); evaluate switching the
