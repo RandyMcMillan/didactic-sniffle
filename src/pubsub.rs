@@ -101,9 +101,11 @@ pub fn publish(api: u16, topic: &str, payload: &str) {
         "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
         encode_topic(topic)
     );
-    let form = reqwest::blocking::multipart::Form::new().part(
-        "file",
-        reqwest::blocking::multipart::Part::text(payload.to_string()),
-    );
-    let _ = client().post(&url).multipart(form).send();
+    // Raw-body publish (kubo's canonical form) — NOT multipart: the
+    // c-ipfs multipart parser fails on reqwest-shaped bodies and
+    // publishes the RAW MULTIPART ENVELOPE as the message, which is how
+    // hashrate attestations arrived as boundary-delimited garbage and
+    // the verified-hashrate quorum starved on the cipfs soak
+    // (2026-12-10). Both stacks accept the raw body.
+    let _ = client().post(&url).body(payload.to_string()).send();
 }
