@@ -361,6 +361,13 @@ gaps and win on conflicts.
   Regressions get diagnosed, gated (zero-warning build + tests),
   committed with the tag-version trailer, and pushed under an explicit
   push order.
+- **Protocol correctness first, always** (owner directive 2026-12-10,
+  mirroring the c-ipfs convention): protocol correctness outranks
+  features, and every status summary — end of session, release prep,
+  standing check-ins — includes a Protocol section: what is verified
+  working, what is known-broken (with the reference), and what
+  protocol work is next. Say the protocol state out loud even when
+  nobody asked.
 - Launch exception: when the owner is away and the stack is broken, the
   cadence authorizes a clean restart (`scripts/clean.sh` + the owner's
   command shape) — the general no-competing-launches rule resumes when
