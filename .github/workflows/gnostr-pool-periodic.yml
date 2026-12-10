@@ -132,7 +132,11 @@ jobs:
       # The whole suite follows the selector: the roundtrip and the
       # linear chain run ON cipfs, and mixed_backends_chain flips the
       # selector per claim for the kubo-cipfs-kubo seam test.
+      # --test-threads=1 is load-bearing (see the test file header):
+      # concurrent test fns race the cipfs stack's boot/port probing.
       - name: backend_mesh suite on the cipfs backend
         env:
           GNOSTR_POOL_BACKEND: cipfs
-        run: cargo test --features cipfs-backend --test backend_mesh -- --ignored
+        run: >-
+          cargo test --features cipfs-backend --test backend_mesh --
+          --ignored --test-threads=1

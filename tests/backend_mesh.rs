@@ -6,12 +6,15 @@
 //! directly and stays the kubo-FFI harness; THIS test follows the
 //! selector.)
 //!
-//! Run on either backend:
+//! Run on either backend (--test-threads=1 is load-bearing: every test
+//! boots a whole mesh, and concurrent test fns race the cipfs stack's
+//! concurrent boot / port-index probing — reproduced 2026-12-10,
+//! concurrent red / serialized green, locally and in CI):
 //!
-//!   cargo test --test backend_mesh -- --ignored
+//!   cargo test --test backend_mesh -- --ignored --test-threads=1
 //!
 //!   GNOSTR_POOL_BACKEND=cipfs cargo test --features cipfs-backend \
-//!       --test backend_mesh -- --ignored
+//!       --test backend_mesh -- --ignored --test-threads=1
 
 use gnostr_pool_ffi::ipfs_node::{self, NodeKind};
 use std::time::Duration;
