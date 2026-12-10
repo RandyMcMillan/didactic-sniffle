@@ -14,7 +14,6 @@
 //!       --test backend_mesh -- --ignored
 
 use gnostr_pool_ffi::ipfs_node::{self, NodeKind};
-use gnostr_pool_ffi::node_ops::NodeOps;
 use std::time::Duration;
 
 #[test]
@@ -185,4 +184,107 @@ fn claimed_mesh_scales_linearly() {
     }
     let _ = std::fs::remove_dir_all(&home);
     println!("claimed_mesh_scales_linearly: {n} nodes on {backend}");
+}
+
+/// Mixed-backend mesh — the flip criterion's core: kubo and cipfs
+/// nodes claimed through the SAME production launch path in ONE mesh.
+/// The selector reads GNOSTR_POOL_BACKEND per claim, so flipping the
+/// env between claims mixes backends in-process. Chain shape
+/// kubo -> cipfs -> kubo: node a's publish must cross TWO interop
+/// seams to reach node c, and c's reply crosses them back.
+#[test]
+#[ignore = "boots real in-process nodes"]
+fn mixed_backends_chain() {
+    #[cfg(not(feature = "cipfs-backend"))]
+    {
+        println!("SKIP: needs --features cipfs-backend");
+        return;
+    }
+    #[cfg(feature = "cipfs-backend")]
+    {
+        let home = std::env::temp_dir()
+            .join(format!("backend-mixed-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut skip = Vec::new();
+        let mut locks = Vec::new();
+        let claim = |skip: &mut Vec<String>, locks: &mut Vec<String>| {
+            ipfs_node::claim_and_start(
+                NodeKind::Miner,
+                skip,
+                locks,
+                false,
+                &home,
+                "regtest",
+            )
+            .expect("claim")
+        };
+
+        std::env::set_var("GNOSTR_POOL_BACKEND", "kubo");
+        let a = claim(&mut skip, &mut locks);
+        std::env::set_var("GNOSTR_POOL_BACKEND", "cipfs");
+        let b = claim(&mut skip, &mut locks);
+        std::env::set_var("GNOSTR_POOL_BACKEND", "kubo");
+        let c = claim(&mut skip, &mut locks);
+        println!("a(kubo)={} b(cipfs)={} c(kubo)={}", a.peer, b.peer, c.peer);
+
+        a.handle
+            .connect(&format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", b.swarm, b.peer))
+            .expect("a dials b (kubo -> cipfs)");
+        b.handle
+            .connect(&format!("/ip4/127.0.0.1/tcp/{}/p2p/{}", c.swarm, c.peer))
+            .expect("b dials c (cipfs -> kubo)");
+
+        let topic = "gnostr-pool/backend-mixed/v1";
+        let sa = a.handle.pubsub_subscribe(topic).expect("sub a");
+        let _sb = b.handle.pubsub_subscribe(topic).expect("sub b");
+        let sc = c.handle.pubsub_subscribe(topic).expect("sub c");
+
+        let mut settled = false;
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_secs(1));
+            let all = [&a, &b, &c].iter().all(|nd| {
+                !nd.handle.pubsub_peers(topic).unwrap_or_default().is_empty()
+            });
+            if all {
+                settled = true;
+                break;
+            }
+        }
+        assert!(settled, "mixed mesh settled");
+
+        a.handle
+            .pubsub_publish(topic, b"mixed-ping")
+            .expect("pub a");
+        let mut got = false;
+        for _ in 0..20 {
+            if let Ok(Some(m)) = sc.next(Duration::from_secs(1)) {
+                if m.data == b"mixed-ping" {
+                    got = true;
+                    break;
+                }
+            }
+        }
+        assert!(got, "kubo -> cipfs -> kubo propagation");
+
+        c.handle
+            .pubsub_publish(topic, b"mixed-pong")
+            .expect("pub c");
+        let mut got2 = false;
+        for _ in 0..20 {
+            if let Ok(Some(m)) = sa.next(Duration::from_secs(1)) {
+                if m.data == b"mixed-pong" {
+                    got2 = true;
+                    break;
+                }
+            }
+        }
+        assert!(got2, "kubo <- cipfs <- kubo propagation");
+
+        a.handle.stop();
+        b.handle.stop();
+        c.handle.stop();
+        std::env::remove_var("GNOSTR_POOL_BACKEND");
+        let _ = std::fs::remove_dir_all(&home);
+        println!("mixed_backends_chain: both seams crossed");
+    }
 }

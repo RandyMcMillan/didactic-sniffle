@@ -73,11 +73,13 @@ fix ships.
      vehicle is a LOCAL nightly soak cron: feature-build + 240 s
      regtest soak + result to the repo nostr account, trend readable
      via nostr-log-read);
-   - MIXED-BACKEND interop — NOT MET, and missing from the original
-     criteria: one kubo orchestrator and one cipfs orchestrator
-     peering into ONE mesh (the selector is process-wide, so no
-     single run mixes backends; the cross-impl duplex is proven at
-     the probe/gate level, not as a mixed pool);
+   - MIXED-BACKEND interop — MET at mesh level (2026-12-10):
+     `mixed_backends_chain` in `tests/backend_mesh.rs` boots a
+     kubo→cipfs→kubo chain in one process (the selector is read per
+     `claim_and_start`, so the test flips `GNOSTR_POOL_BACKEND`
+     between claims) and both seams carry gossipsub traffic. The
+     full two-orchestrator WAN version of this criterion rides the
+     Phase-2 hardware (the 1GB droplet cannot host a pool side);
    - stock-kubo peer interop (the droplet daemon) — MET (the
      multimachine gate, both directions, repeatedly);
    - tcp/0 upstream fix — MET (fixed in c-ipfs v0.4.17, verified live
