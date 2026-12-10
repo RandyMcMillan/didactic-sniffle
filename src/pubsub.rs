@@ -40,8 +40,16 @@ pub fn spawn_subscription(
     let stdout = child.stdout.take().expect("subscription stdout");
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        // kubo streams one JSON envelope per line; the message payload is the
-        // base64url "data" field.
+        // kubo streams one JSON envelope per line; the message payload is
+        // the base64url "data" field. The c-ipfs stack serves the field as
+        // MULTIBASE base64url — a 'u' prefix before the unpadded payload —
+        // so on the cipfs backend the prefix is stripped before decoding
+        // (undecodable-with-prefix messages were silently dropped here,
+        // starving the verified-hashrate quorum on the first full-cluster
+        // cipfs soak, 2026-12-10). Backend-keyed, not heuristic: a kubo
+        // payload may legitimately start with 'u'.
+        let multibase = crate::ipfs_node::backend()
+            != crate::ipfs_node::Backend::Kubo;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             let Ok(env) = serde_json::from_str::<serde_json::Value>(&line)
             else {
@@ -49,6 +57,11 @@ pub fn spawn_subscription(
             };
             let Some(data) = env["data"].as_str() else {
                 continue;
+            };
+            let data = if multibase {
+                data.strip_prefix('u').unwrap_or(data)
+            } else {
+                data
             };
             let Some(bytes) = crate::topics::decode_base64url(data) else {
                 continue;
