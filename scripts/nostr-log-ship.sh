@@ -31,7 +31,7 @@ POOL_LOG_TO="${POOL_LOG_TO:-43e7619df18728c937bff52c914173683fc26dd639c3114af415
 DM_RELAYS="${DM_RELAYS:-wss://nos.lol wss://nostr.mom}"
 SHIP_INTERVAL="${SHIP_INTERVAL:-10}"
 SHIP_MAX_CHARS="${SHIP_MAX_CHARS:-1500}"
-CIPFS_VERSION="${CIPFS_VERSION:-0.4.2}"
+CIPFS_VERSION="${CIPFS_VERSION:-0.5.0}"
 SECRET_FILTER='cookie|token|seckey|password|rpcauth|-----BEGIN'
 
 [ $# -ge 1 ] || { echo "usage: $0 <logfile> [more logs...]" >&2; exit 2; }

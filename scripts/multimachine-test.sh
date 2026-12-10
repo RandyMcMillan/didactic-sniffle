@@ -43,7 +43,7 @@ CHAT_TOPIC="${CHAT_TOPIC:-agent-chat/chat/v1}"
 # publishers (the leg-2 flake, seen 2026-12-09).
 NOTE_RELAYS="${NOTE_RELAYS:-wss://offchain.pub wss://nostr.mom}"
 DM_RELAYS="${DM_RELAYS:-wss://nos.lol wss://nostr.mom}"
-CIPFS_VERSION="${CIPFS_VERSION:-0.4.2}"
+CIPFS_VERSION="${CIPFS_VERSION:-0.5.0}"
 
 FAILURES=0
 WORK="$(mktemp -d /tmp/gnostr-mm.XXXXXX)"

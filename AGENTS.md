@@ -206,9 +206,11 @@ every RPC probe lie, and the scripts refuse to start in that state.
   debugging mesh failures. Shipper: fresh sender key per run (printed
   for the reader's --from filter), secret-ish lines dropped and
   counted, batches flushed on size or interval, nos.lol-led DM relays
-  (offchain.pub WoT-blocks fresh kind-4). Reader: kind-4 REQ + p-tag
-  filter + independent decrypt (pure-python ECDH + openssl). Default
-  receiver is the repo CI identity (NOSTR_SECKEY).
+  (offchain.pub WoT-blocks fresh kind-4). Reader: dogfoods the c-ipfs
+  rust CLI (`cipfs nostr dm recv` from the 0.5.0+ tarball — p-tag
+  gate, NIP-04 decrypt, gift-wrap unwrap; the hand-rolled python
+  oracle is retired). Default receiver is the repo CI identity
+  (NOSTR_SECKEY).
 - `cargo run --example cipfs_probe --features cipfs-backend` — the #49
   spike: boots a cipfs (libipfs.a) node and a kubo-FFI node in ONE
   process and proves gossipsub duplex between them over loopback.
