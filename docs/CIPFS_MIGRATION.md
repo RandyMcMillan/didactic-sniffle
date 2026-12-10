@@ -66,10 +66,25 @@ fix ships.
    boot + settle + end-to-end propagation). REMAINING: an
    overnight-length soak and a recurring nightly cipfs soak leg for
    trend evidence.
-3. **Default flip criteria** — soak green for a week of nightlies,
-   interop with stock kubo peers (the droplet daemon) clean, and the
-   tcp/0 fix shipped upstream. kubo stays available behind the
-   inverse flag for one release cycle after the flip.
+3. **Default flip criteria** (readiness audit 2026-12-10:
+   capability-complete, flip PENDING EVIDENCE):
+   - a week of green recurring soaks — NOT MET (all soaks so far are
+     single green runs over one day; org CI is down, so the proposed
+     vehicle is a LOCAL nightly soak cron: feature-build + 240 s
+     regtest soak + result to the repo nostr account, trend readable
+     via nostr-log-read);
+   - MIXED-BACKEND interop — NOT MET, and missing from the original
+     criteria: one kubo orchestrator and one cipfs orchestrator
+     peering into ONE mesh (the selector is process-wide, so no
+     single run mixes backends; the cross-impl duplex is proven at
+     the probe/gate level, not as a mixed pool);
+   - stock-kubo peer interop (the droplet daemon) — MET (the
+     multimachine gate, both directions, repeatedly);
+   - tcp/0 upstream fix — NOT MET and PROPOSED FOR DEMOTION to a
+     follow-up: the pool never binds tcp/0 (claimed concrete ports),
+     so holding the flip for it is unjustified (designer to ratify).
+   kubo stays available behind the inverse flag for one release
+   cycle after the flip.
 
 ## Open upstream items (c-ipfs)
 
