@@ -49,7 +49,7 @@ lean-spec = { path = "lean-spec" }
 # release lands the tcp/0 start-segfault fix, bump and retest — the
 # probed-port workaround in examples/cipfs_{probe,chat}.rs
 # can then go.
-cipfs = { version = "0.4.9", optional = true }
+cipfs = { version = "0.5.0", optional = true }
 
 [features]
 cipfs-backend = ["dep:cipfs"]
