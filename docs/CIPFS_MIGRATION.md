@@ -64,8 +64,9 @@ fix ships.
    12a7b6d95). The 60-node linear chain is green on BOTH backends —
    and cipfs is 2.2x FASTER (98.6 s vs kubo's 218.5 s for 60-node
    boot + settle + end-to-end propagation). REMAINING: an
-   overnight-length soak and a recurring nightly cipfs soak leg for
-   trend evidence.
+   overnight-length soak. (The recurring-leg half of this item
+   LANDED 2026-12-10 as the 6-hourly cipfs-mesh CI job — see
+   criterion 3.)
 3. **Default flip criteria** (readiness audit 2026-12-10:
    capability-complete, flip PENDING EVIDENCE):
    - a week of green recurring soaks — VEHICLE LIVE as of 2026-12-10:
@@ -90,6 +91,37 @@ fix ships.
      on our 0.5.0 pin; the demotion question is moot).
    kubo stays available behind the inverse flag for one release
    cycle after the flip.
+
+## Multi-machine battery (planned; designer todo 2026-12-10)
+
+A full multimachine, multi-region battery modeled on c-ipfs's mm-*
+gates (`make mm-comms` / `mm-git` / `mm-watch` / `mm-matrix`; machines
+DeepSpaceMBPro ↔ M1 `git@192.168.1.75` ↔ the syd1 droplet
+`209.38.92.146`). Legs:
+
+1. **LAN pair** — orchestrator here plus a second orchestrator (or
+   join-miner) on M1: one mesh over LAN, verified quorum spanning
+   machines (mDNS + explicit `/p2p/` dial).
+2. **Two-orchestrator MIXED-backend run** — kubo orchestrator on one
+   machine, cipfs on the other: the full form of the mixed-backend
+   criterion (its mesh-level half is already MET). syd1 (1GB RAM) can
+   never host a pool side — it rides as relay/daemon only.
+3. **WAN graft** — the syd1 daemon as a remote mesh peer carrying
+   pool topics cross-region (extends the stock-daemon interop gate
+   from probe level to topic level).
+4. **Observability** — mirror leg milestones to the repo nostr
+   account (c-ipfs's `bus_log` pattern from
+   `test/scripts/test_multimachine_comms.sh`) and ship debug logs by
+   DM (`scripts/nostr-log-read.sh` is the reader).
+
+Harness: extend `scripts/realworld-test.sh` (the `REALWORLD_BASE`
+remote-target pattern) or add `scripts/mm-battery.sh` with
+per-machine preflight (ssh reachability, binary freshness) and
+per-machine teardown + leftover checks. Mind the M1 trap (c-ipfs
+AGENTS.md): its `.bashrc` banner breaks `scp` on non-interactive
+ssh — stream files over ssh instead. Cadence: manual
+`make mm-battery` first; a scheduled leg only after the battery
+proves stable.
 
 ## Open upstream items (c-ipfs)
 
