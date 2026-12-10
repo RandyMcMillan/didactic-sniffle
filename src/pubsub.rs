@@ -100,11 +100,17 @@ pub fn publish(api: u16, topic: &str, payload: &str) {
         "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
         encode_topic(topic)
     );
-    // Raw-body publish (kubo's canonical form) — NOT multipart: the
-    // c-ipfs multipart parser fails on reqwest-shaped bodies and
-    // publishes the RAW MULTIPART ENVELOPE as the message, which is how
-    // hashrate attestations arrived as boundary-delimited garbage and
-    // the verified-hashrate quorum starved on the cipfs soak
-    // (2026-12-10). Both stacks accept the raw body.
-    let _ = client().post(&url).body(payload.to_string()).send();
+    // Multipart file part — the ONLY publish form kubo accepts: its
+    // pubsub/pub handler reads a file argument
+    // (ipfs/core/commands/pubsub.go, cmdenv.GetFileArg), so the
+    // short-lived raw-body form (fb2b01da1) silently never published
+    // on kubo — the stale_anchor verifier test caught it (the `let _`
+    // swallows the 4xx). c-ipfs mangled reqwest multipart before
+    // 0.4.23 (upstream 6384f47 parses multipart + rejects malformed
+    // with 400); the 0.5.0 floor makes multipart safe on both stacks.
+    let form = reqwest::blocking::multipart::Form::new().part(
+        "file",
+        reqwest::blocking::multipart::Part::text(payload.to_string()),
+    );
+    let _ = client().post(&url).multipart(form).send();
 }
