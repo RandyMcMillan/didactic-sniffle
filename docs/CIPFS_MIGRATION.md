@@ -94,14 +94,19 @@ fix ships.
 
 ## Multi-machine battery (planned; designer todo 2026-12-10)
 
-A full multimachine, multi-region battery modeled on c-ipfs's mm-*
-gates (`make mm-comms` / `mm-git` / `mm-watch` / `mm-matrix`; machines
-DeepSpaceMBPro ↔ M1 `git@192.168.1.75` ↔ the syd1 droplet
-`209.38.92.146`). Legs:
+A full multimachine (MM), multi-region (MR) battery modeled on
+c-ipfs's mm-* gates (`make mm-comms` / `mm-git` / `mm-watch` /
+`mm-matrix`; machines DeepSpaceMBPro ↔ M1 `git@192.168.1.75` ↔ the
+syd1 droplet `209.38.92.146`). The battery chain is the CUSTOM
+SIGNET (challenge 51, `--signet-block-time 1`) — the pool's canonical
+proving ground: regtest bootstrap-mints (transport-insensitive, see
+the 2026-12-10 raw-body postmortem in the git note on 3c2b258fd) and
+global signet is public-network noise; only the custom signet
+exercises the verified-quorum mint end to end. Legs:
 
 1. **LAN pair** — orchestrator here plus a second orchestrator (or
-   join-miner) on M1: one mesh over LAN, verified quorum spanning
-   machines (mDNS + explicit `/p2p/` dial).
+   join-miner) on M1: one mesh over LAN (mDNS + explicit `/p2p/`
+   dial).
 2. **Two-orchestrator MIXED-backend run** — kubo orchestrator on one
    machine, cipfs on the other: the full form of the mixed-backend
    criterion (its mesh-level half is already MET). syd1 (1GB RAM) can
@@ -109,7 +114,25 @@ DeepSpaceMBPro ↔ M1 `git@192.168.1.75` ↔ the syd1 droplet
 3. **WAN graft** — the syd1 daemon as a remote mesh peer carrying
    pool topics cross-region (extends the stock-daemon interop gate
    from probe level to topic level).
-4. **Observability** — mirror leg milestones to the repo nostr
+4. **Connectedness assertions** (designer todo) — every leg PROVES
+   the mesh, never assumes it: per-node swarm peer counts at the
+   expected N-1, pubsub mesh membership on every pool topic
+   (`/api/v0/pubsub/ls` + peers per topic), cross-machine control-
+   topic heartbeats seen on every orchestrator, and chain-level
+   peering (each machine's rbitcoin-node peers with the others and
+   the tip hash matches everywhere — printed IN FULL per the
+   no-elision rule).
+5. **Verified mining over MM/MR infrastructure** (designer todo) —
+   remote miners' shares recomputed and attested by the pool-verified
+   hash-rate path (never self-reported), the quorum split including
+   the REMOTE miners' verified rates, and the negative leg: a
+   stale-anchor remote claim dropped under `--enforce-anchor=on`.
+   NAMED PROTOCOL RISK: the anchor freshness windows (weeble/wobble
+   grace, `grace_secs`) were tuned on localhost; WAN RTT + jitter
+   (syd1 is ~200 ms+) is exactly what this leg exists to prove or
+   break — if grace must widen for WAN, that is a protocol finding,
+   not a test tweak.
+6. **Observability** — mirror leg milestones to the repo nostr
    account (c-ipfs's `bus_log` pattern from
    `test/scripts/test_multimachine_comms.sh`) and ship debug logs by
    DM (`scripts/nostr-log-read.sh` is the reader).
