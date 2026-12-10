@@ -45,10 +45,9 @@ lean-spec = { path = "lean-spec" }
 # optional in-process mesh backend next to the kubo Go FFI. Off by
 # default; cipfs-sys downloads the pinned per-platform libipfs.a at
 # build time (CIPFS_LIB_DIR overrides with a local build).
-# Floor 0.4.9 (config key-order fix landed, c-ipfs 34c3baa). When a
-# release lands the tcp/0 start-segfault fix, bump and retest — the
-# probed-port workaround in examples/cipfs_{probe,chat}.rs
-# can then go.
+# Floor 0.5.0: config key-order fix (0.4.9), tcp/0 start fix (0.4.17 —
+# the examples' probed-port workaround is retired), multipart +
+# keepalives (0.4.23), nostr dm verbs (0.5.0).
 cipfs = { version = "0.5.0", optional = true }
 
 [features]
