@@ -213,13 +213,13 @@ every RPC probe lie, and the scripts refuse to start in that state.
   spike: boots a cipfs (libipfs.a) node and a kubo-FFI node in ONE
   process and proves gossipsub duplex between them over loopback.
   cipfs-sys downloads the pinned per-platform libipfs.a at build time
-  (`CIPFS_LIB_DIR` overrides). Integration findings encoded in the
-  probe: the c-ipfs embedded start SEGFAULTS on an ephemeral-port
-  (tcp/0) swarm/API config (give it fixed ports), its config reader
-  walks the token stream forward so the init-written key ORDER must be
-  preserved when patching, and pubsub needs `Pubsub.Enabled` +
-  `Router: gossipsub` (the vendored fork's keys, not upstream's
-  Experimental.Pubsub).
+  (`CIPFS_LIB_DIR` overrides). Constraints encoded in the probe: the
+  c-ipfs embedded start SEGFAULTS on an ephemeral-port (tcp/0)
+  swarm/API config (give it probed-concrete ports; still open
+  upstream), and pubsub needs `Pubsub.Enabled` + `Router: gossipsub`
+  (the vendored fork's keys, not upstream's Experimental.Pubsub). The
+  config key-ORDER constraint died in cipfs 0.4.9. The full migration
+  plan: docs/CIPFS_MIGRATION.md.
 - `scripts/nonce-bench.sh` — A/B benchmark of full vs gaps vs mixed nonce
   ranges (time-to-first-block, block rate, time-to-maturity).
 - `scripts/verify-spec.sh` — regenerate the Lean 4 verification modules
