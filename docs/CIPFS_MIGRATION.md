@@ -100,7 +100,26 @@ fix ships.
    kubo stays available behind the inverse flag for one release
    cycle after the flip.
 
-## Multi-machine battery (planned; designer todo 2026-12-10)
+## Multi-machine battery (tooling LANDED 2026-12-11; runs pending)
+
+Status: `scripts/mm-testnet5.sh` and `scripts/mm-signet.sh` are the
+first two executable legs — they drive a remote into a running local
+cluster and PROVE connectedness (remote peer in the local swarm),
+chain sync (signet: the remote syncs from OUR node over the
+GNOSTR_CHAIN_LISTEN/GNOSTR_CHAIN_ADDNODE wires, v0.51.0), and
+verified mining (the local verifier scores the REMOTE peer). Joins
+are DECENTRALIZED by default: the `--join` mode (v0.52.0) enters
+miner-only with no dial target — the meshes merge over mDNS;
+MM_DIAL=1 keeps the explicit dial for the WAN leg. Preflight facts:
+M1 answers ssh, arm64, no checkout yet (first run clones; needs rust
++ Go >= 1.21). Backend parity item: c-ipfs carries
+core/mdns_discovery.c but CipfsNode never enables it and it has
+never run cross-machine — kubo mDNS is the proven discovery path
+today. Remaining centralized wire, by consensus design: private-
+signet chain peering (heartbeat-carried chain addrs = the follow-up
+that decentralizes even that).
+
+Original plan (designer todo 2026-12-10), legs 1-2 now executable:
 
 A full multimachine (MM), multi-region (MR) battery modeled on
 c-ipfs's mm-* gates (`make mm-comms` / `mm-git` / `mm-watch` /
