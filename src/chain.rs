@@ -189,6 +189,7 @@ fn rbitcoin_node_argv(
     signet_block_time: u16,
     private_pool: bool,
     addnode: Option<String>,
+    listen: Option<String>,
     challenge: &str,
     mempool_mb: u32,
     log_level: Option<&str>,
@@ -235,6 +236,16 @@ fn rbitcoin_node_argv(
     if let Some(peer) = addnode {
         if !peer.trim().is_empty() {
             argv.push(format!("--connect={peer}"));
+        }
+    }
+    // rbitcoin binds loopback when --listen is omitted; a cluster
+    // that wants REMOTE chain peers (the MM battery's private-signet
+    // leg: seed-isolated chain nodes peer with the source machine)
+    // sets GNOSTR_CHAIN_LISTEN (e.g. 0.0.0.0) to open the p2p port to
+    // the LAN. Demo chains only — never a mainnet datadir.
+    if let Some(addr) = listen {
+        if !addr.trim().is_empty() {
+            argv.push(format!("--listen={addr}"));
         }
     }
     if net.is_global_signet(challenge) {
@@ -1188,9 +1199,15 @@ pub fn ensure_chain_node(
         // from the in-tree example conf (probe-verified BIP324 v2 +
         // 148 blk/s IBD, 2026-12-10) so a plain `--chain testnet5` —
         // and the smoke — syncs unaided. GNOSTR_T5_ADDNODE overrides.
-        let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok().or_else(|| {
-            (net == ChainNet::Testnet5).then(|| "tn5.21m.dev:18353".to_string())
-        });
+        let addnode = std::env::var("GNOSTR_CHAIN_ADDNODE")
+            .ok()
+            .or_else(|| std::env::var("GNOSTR_T5_ADDNODE").ok())
+            .or_else(|| {
+                (net == ChainNet::Testnet5)
+                    .then(|| "tn5.21m.dev:18353".to_string())
+            });
+        // Opt-in LAN listen for MM runs (see the builder's note).
+        let listen = std::env::var("GNOSTR_CHAIN_LISTEN").ok();
         // Follow the orchestrator's verbosity (a parameter, not a
         // global read, inside the argv builder).
         let node_log = match log::max_level() {
@@ -1204,6 +1221,7 @@ pub fn ensure_chain_node(
             signet_block_time,
             private_pool,
             addnode,
+            listen,
             challenge,
             mempool_mb,
             node_log,
@@ -3804,6 +3822,43 @@ mod tests {
     /// seeds). Custom signet and the other chains must NOT carry it —
     /// there rbitcoin is the block SOURCE and a reverse connect would
     /// be circular.
+    /// GNOSTR_CHAIN_LISTEN renders as rbitcoin's --listen (the MM
+    /// battery's LAN-reachability knob); omitted means rbitcoin's
+    /// loopback default.
+    #[test]
+    fn chain_listen_renders_when_set() {
+        let argv = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-listen"),
+            30,
+            false,
+            None,
+            Some("0.0.0.0".into()),
+            SIGNET_CHALLENGE_OP_TRUE,
+            1024,
+            None,
+        );
+        assert!(
+            argv.iter().any(|a| a == "--listen=0.0.0.0"),
+            "listen must render: {argv:?}"
+        );
+        let off = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-nolisten"),
+            30,
+            false,
+            None,
+            None,
+            SIGNET_CHALLENGE_OP_TRUE,
+            1024,
+            None,
+        );
+        assert!(
+            !off.iter().any(|a| a.starts_with("--listen")),
+            "no listen flag without the env: {off:?}"
+        );
+    }
+
     #[test]
     fn global_rbitcoin_connects_out_to_the_sidecar() {
         let global = rbitcoin_node_argv(
@@ -3811,6 +3866,7 @@ mod tests {
             Path::new("/tmp/pool-test-global"),
             0,
             false,
+            None,
             None,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
@@ -3835,6 +3891,7 @@ mod tests {
             30,
             false,
             None,
+            None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
             None,
@@ -3848,6 +3905,7 @@ mod tests {
             Path::new("/tmp/pool-test-private"),
             0,
             true,
+            None,
             None,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
@@ -3867,6 +3925,7 @@ mod tests {
                 Path::new("/tmp/pool-test-other"),
                 0,
                 false,
+                None,
                 None,
                 ch,
                 1024,
@@ -3894,6 +3953,7 @@ mod tests {
             Path::new("/tmp/pool-test-signet"),
             30,
             false,
+            None,
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
@@ -4682,6 +4742,7 @@ mod tests {
             Path::new("/tmp/pool-test-signet"),
             30,
             false,
+            None,
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
