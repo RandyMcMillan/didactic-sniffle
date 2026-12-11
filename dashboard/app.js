@@ -2283,6 +2283,23 @@ function layoutMempool(W, H) {
     for (const [b, x, y, s] of placed || []) { b.x = x; b.y = y; b.s = s; }
 }
 
+// Hit-test a mouse event against the packed tx squares (drawing happens
+// in CSS pixels, so the client-rect offset maps 1:1). Returns the txid
+// under the cursor or null.
+function mpHit(ev) {
+    const cv = el("mempool-canvas");
+    if (!cv) return null;
+    const r = cv.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    for (const [txid, b] of mp.bubbles) {
+        if (b.s != null && x >= b.x && x < b.x + b.s &&
+            y >= b.y && y < b.y + b.s) {
+            return txid;
+        }
+    }
+    return null;
+}
+
 function drawMempool() {
     const cv = el("mempool-canvas");
     if (!cv) return; // navigated away
@@ -2455,6 +2472,18 @@ if (VIEW === "local") {
 } else if (VIEW === "mempool") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
+    // The bubble canvas is a link surface too (designer ask): click a
+    // tx square to open its detail page; the cursor says so on hover.
+    const mpCv = el("mempool-canvas");
+    if (mpCv) {
+        mpCv.addEventListener("click", (ev) => {
+            const txid = mpHit(ev);
+            if (txid) window.location.href = "tx.html?txid=" + txid;
+        });
+        mpCv.addEventListener("mousemove", (ev) => {
+            mpCv.style.cursor = mpHit(ev) ? "pointer" : "default";
+        });
+    }
 } else if (VIEW === "topics") {
     // fetchSelf just drives the connection status light here.
     poll(fetchSelf, 15000);
