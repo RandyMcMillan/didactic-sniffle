@@ -21,6 +21,7 @@ pub mod paths;
 pub mod pool_server;
 pub mod pubsub;
 pub mod sidecars;
+pub mod sv1_upstream;
 pub mod swarm;
 pub mod time_sync;
 pub mod topics;
