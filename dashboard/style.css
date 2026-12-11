@@ -499,6 +499,14 @@ body[data-view="peers"] #stale-list { max-height: 30vh; overflow-y: auto; }
 }
 tr.tx-row { cursor: pointer; }
 tr.tx-row:hover td { background: rgba(255, 255, 255, 0.04); }
+/* The txid anchor in the mempool table: full value, wraps, native
+   browser link affordances (middle/Cmd-click opens a tab). */
+a.tx-link {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+a.tx-link:hover { text-decoration: underline; }
 .tx-detail { display: none; }
 .tx-detail.open { display: block; }
 .tx-detail-head {

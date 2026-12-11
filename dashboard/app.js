@@ -2078,15 +2078,18 @@ function renderTxTable(txs) {
         tr.className = "tx-row";
         tr.innerHTML =
             "<td>" + kindBadge(t.kind) + "</td>" +
-            "<td class='copyable' title='click to copy'>" + t.txid + "</td>" +
+            "<td><a class='mono tx-link' href='tx.html?txid=" + t.txid +
+            "'>" + t.txid + "</a></td>" +
             "<td>" + (t.vin ?? "—") + " &rarr; " + (t.vout ?? "—") + "</td>" +
             "<td>" + (t.vsize ?? "—") + " vB</td>" +
             "<td>" + (t.fee === 0 ? "0 <em>(pool-mined)</em>" : fmtBtc(t.fee)) + "</td>" +
             "<td>" + age + (age === "—" ? "" : "s") + "</td>";
         tr.addEventListener("click", (ev) => {
-            if (ev.target.classList.contains("copyable")) return;
-            // Each transaction opens its own PAGE (designer ask) —
-            // shareable URL, survives feed churn, room to breathe.
+            // A real anchor owns the txid cell: left-click navigates,
+            // middle/Cmd-click opens a tab — the browser's native
+            // affordances (designer ask: every tx links to its page).
+            // The row itself stays click-to-open as a convenience.
+            if (ev.target.closest("a")) return;
             window.location.href = "tx.html?txid=" + t.txid;
         });
         tb.appendChild(tr);
@@ -2099,7 +2102,9 @@ function renderTxTable(txs) {
 function showTxDetail(t) {
     const d = el("mp-tx-detail");
     if (!d) return;
-    d.innerHTML = txDetailHtml(t);
+    d.innerHTML = txDetailHtml(t) +
+        "<div class='tx-detail-meta'><a href='tx.html?txid=" + t.txid +
+        "'>open the full page &rarr;</a></div>";
     d.classList.add("open");
     el("mp-detail-close").addEventListener("click", () => d.classList.remove("open"));
 }
