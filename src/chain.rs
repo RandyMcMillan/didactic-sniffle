@@ -1094,11 +1094,36 @@ fn ensure_rbitcoin_built() -> Option<PathBuf> {
         }
         Ok(_) if bin.exists() => Some(bin),
         Ok(_) => {
+            // Fingerprint-vs-artifact skew: aggressive build caches
+            // (this box's wrapper GC) delete the BINARY while cargo's
+            // fingerprints still say fresh, so the build above was a
+            // no-op "success" (bit three boots on 2026-12-11). Bust
+            // the fingerprint with a touch and retry once before
+            // giving up.
             eprintln!(
-                "error: cargo build succeeded but {} is missing",
+                "cargo build succeeded but {} is missing — busting the \
+                 stale fingerprint and retrying once",
                 bin.display()
             );
-            None
+            let _ = std::fs::File::options()
+                .append(true)
+                .open(rbitcoin.join("crates/rbitcoin-node/src/main.rs"))
+                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            let retry = Command::new(&cargo)
+                .args(["build", "-p", "rbitcoin-node"])
+                .current_dir(&rbitcoin)
+                .env("CARGO_TARGET_DIR", util::target_dir(&rbitcoin))
+                .output();
+            if matches!(retry, Ok(ref o) if o.status.success()) && bin.exists()
+            {
+                Some(bin)
+            } else {
+                eprintln!(
+                    "error: cargo build succeeded but {} is missing",
+                    bin.display()
+                );
+                None
+            }
         }
     }
 }
