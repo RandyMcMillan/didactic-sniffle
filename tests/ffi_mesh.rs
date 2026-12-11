@@ -653,8 +653,12 @@ fn stale_anchor_claim_dropped_by_enforcing_verifier() {
 
     // The verifier attests each registered window after end + grace
     // (T0+6 in its clock, seconds away in wall time). Collect until the
-    // fresh miner's score arrives or the deadline passes.
-    let deadline = Instant::now() + Duration::from_secs(25);
+    // fresh miner's score arrives or the deadline passes. The deadline
+    // is patience, not the assertion — a quiet box attests in ~6 s, but
+    // 25 s red-failed under a concurrent full-cluster soak (2026-12-10)
+    // and on loaded CI runners; 60 s keeps the signal without the
+    // false alarm.
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut fresh_scored = false;
     let mut stale_scored = false;
     while Instant::now() < deadline && !fresh_scored {
