@@ -123,7 +123,28 @@ RUN=$!
 # SIGINT (not SIGTERM): the orchestrator's child reaper runs on INT and
 # takes the whole cluster down with it; a TERM'd orchestrator can
 # survive holding the fixed ports and poison the NEXT smoke's --clean.
-trap 'kill -INT "$RUN" 2>/dev/null || true; wait "$RUN" 2>/dev/null || true' EXIT
+# The sweep lives in the EXIT trap so FAIL paths clean up too — the old
+# success-only sweep leaked rbitcoin-node on failure (twice on
+# 2026-12-10) and the NEXT leg's already-running check refused to boot.
+LEFT='gnostr-pool-orchestrator|rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|bitcoin-qt|bitcoin-gui|template-provider/.bitcoin-'
+sweep() {
+  # Pre-boot exits (usage, already-running refusal, build failure)
+  # own no cluster — and must not "sweep" somebody else's.
+  if [ -z "${RUN:-}" ]; then return 0; fi
+  kill -INT "$RUN" 2>/dev/null || true
+  wait "$RUN" 2>/dev/null || true
+  # The child reaper SIGTERMs the cluster and escalates on a grace
+  # timeout; a slow runner (cold caches, few cores) needs more than a
+  # fixed 2 s — poll up to 60 s before declaring leftovers.
+  for _ in $(seq 1 30); do
+    pgrep -f "$LEFT" >/dev/null 2>&1 || return 0
+    sleep 2
+  done
+  echo "FAIL: leftover processes:"
+  pgrep -fl "$LEFT" || true
+  return 1
+}
+trap 'sweep || exit 1' EXIT
 
 # Wait for the boot to finish before probing any port: --clean kills stale
 # processes asynchronously, and early RPC probes would otherwise hit the
@@ -209,19 +230,7 @@ case "$CHECK" in
 esac
 
 echo "== teardown =="
-kill -INT "$RUN" 2>/dev/null || true
-wait "$RUN" 2>/dev/null || true
-# The child reaper SIGTERMs the cluster and escalates on a grace
-# timeout; a slow runner (cold caches, few cores) needs more than a
-# fixed 2 s — poll up to 60 s before declaring leftovers.
-LEFT='gnostr-pool-orchestrator|rbitcoin-node|examples/pool_server|cpu_miner_sv2|bitcoind.*data-wallet|bitcoin-qt|bitcoin-gui|template-provider/.bitcoin-'
-for _ in $(seq 1 30); do
-  pgrep -f "$LEFT" >/dev/null 2>&1 || break
-  sleep 2
-done
-if pgrep -f "$LEFT" >/dev/null 2>&1; then
-  echo "FAIL: leftover processes:"
-  pgrep -fl "$LEFT"
-  exit 1
-fi
+# set -e aborts before PASS when the sweep finds leftovers; the EXIT
+# trap re-runs it harmlessly (and is the only sweep on FAIL paths).
+sweep
 echo "PASS ($NET)"
