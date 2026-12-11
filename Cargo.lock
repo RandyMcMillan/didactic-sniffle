@@ -2620,6 +2620,7 @@ dependencies = [
  "secp256k1 0.28.2",
  "serde_json",
  "sha2 0.10.9",
+ "stratum-core 0.6.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
 ]
 
 [[package]]

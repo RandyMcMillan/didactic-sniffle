@@ -38,6 +38,12 @@ reqwest = { version = "0.12", default-features = false, features = [
 # pubkeys; only the holder reads them.
 aes-gcm = "0.10"
 hkdf = "0.12"
+# The SV2 message/codec types for the SV2->SV1 bridge's downstream
+# server (src/sv2_downstream.rs). Pinned to the gnostr-org fork branch
+# verbatim — the same source Cargo.lock already carries for the
+# stratum apps (the feature branch only exists on the fork; the
+# [patch] table below covers crates that declare the upstream URL).
+stratum-core = { git = "https://github.com/gnostr-org/stratum", branch = "2026-09-16-standard-and-extended-channel-type" }
 # lean_spec! macro for hashrate_spec (the Lean 4 verification spec of the
 # pool-verified hash-rate score). Zero-dependency workspace micro-crate.
 lean-spec = { path = "lean-spec" }

@@ -23,6 +23,7 @@ pub mod pubsub;
 pub mod sidecars;
 pub mod sv1_job_map;
 pub mod sv1_upstream;
+pub mod sv2_downstream;
 pub mod swarm;
 pub mod time_sync;
 pub mod topics;

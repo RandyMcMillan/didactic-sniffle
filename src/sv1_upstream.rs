@@ -34,10 +34,11 @@ pub struct Sv1Job {
 /// What the pool told us during the session, in order.
 #[derive(Debug)]
 pub enum Sv1Event {
-    /// subscribe result: (extranonce1, extranonce2_size).
-    Subscribed(String, u32),
-    /// authorize result.
-    Authorized(bool),
+    /// subscribe result: (request id, extranonce1, extranonce2_size).
+    Subscribed(u64, String, u32),
+    /// A bool-result response: (request id, verdict). Authorize AND
+    /// submit both answer this way; the id correlates.
+    BoolResult(u64, bool),
     SetDifficulty(f64),
     Notify(Sv1Job),
     /// Any other server push, method + raw params.
@@ -111,6 +112,32 @@ impl Sv1Client {
         )
     }
 
+    /// A second handle to the write half — submits may go out from
+    /// another thread while the reader owns next_event.
+    pub fn writer_clone(&self) -> std::io::Result<TcpStream> {
+        self.writer.try_clone()
+    }
+
+    /// Send mining.submit on an external writer with a
+    /// caller-allocated request id (the bridge's shared counter).
+    pub fn submit_on(
+        w: &mut TcpStream,
+        id: u64,
+        user: &str,
+        job_id: &str,
+        extranonce2: &str,
+        ntime: &str,
+        nonce: &str,
+    ) -> std::io::Result<()> {
+        let line = serde_json::json!({
+            "id": id, "method": "mining.submit",
+            "params": [user, job_id, extranonce2, ntime, nonce],
+        })
+        .to_string();
+        w.write_all(line.as_bytes())?;
+        w.write_all(b"\n")
+    }
+
     /// Read one server line and classify it. A read timeout surfaces
     /// as WouldBlock/TimedOut for the caller's loop to tolerate.
     pub fn next_event(&mut self) -> std::io::Result<Sv1Event> {
@@ -161,10 +188,12 @@ impl Sv1Client {
                 arr.get(1).and_then(|e| e.as_str()).unwrap_or_default();
             let en2_size =
                 arr.get(2).and_then(|e| e.as_u64()).unwrap_or(0) as u32;
-            return Ok(Sv1Event::Subscribed(extranonce1.into(), en2_size));
+            let id = v["id"].as_u64().unwrap_or(0);
+            return Ok(Sv1Event::Subscribed(id, extranonce1.into(), en2_size));
         }
         if let Some(ok) = result.as_bool() {
-            return Ok(Sv1Event::Authorized(ok));
+            let id = v["id"].as_u64().unwrap_or(0);
+            return Ok(Sv1Event::BoolResult(id, ok));
         }
         Ok(Sv1Event::Other("response".into(), v.clone()))
     }

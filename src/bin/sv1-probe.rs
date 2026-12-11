@@ -38,12 +38,12 @@ fn main() {
     let mut jobs = 0u64;
     while Instant::now() < deadline {
         match c.next_event() {
-            Ok(Sv1Event::Subscribed(en1, en2)) => {
+            Ok(Sv1Event::Subscribed(_, en1, en2)) => {
                 println!(
                     "subscribed: extranonce1={en1} extranonce2_size={en2}"
                 );
             }
-            Ok(Sv1Event::Authorized(ok)) => {
+            Ok(Sv1Event::BoolResult(_, ok)) => {
                 println!("authorized: {ok}");
                 if !ok {
                     std::process::exit(1);
