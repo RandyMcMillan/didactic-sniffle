@@ -119,6 +119,19 @@ today. Remaining centralized wire, by consensus design: private-
 signet chain peering (heartbeat-carried chain addrs = the follow-up
 that decentralizes even that).
 
+KNOWN GATE (2026-12-11, found by the docker alignment test): no Core
+node can sync FROM an rbitcoin chain node inbound — Core 29
+(v2transport=1) establishes TCP to rbitcoin's --listen port but the
+BIP324 v2 handshake never completes (getpeerinfo: transport
+'detecting', version 0, start_height -1; no inbound-handshake lines
+in rbitcoin's log even at --logging debug). Mirror of the testnet5
+finding (v1 inbound is correctly REJECTED; v2 inbound does not
+COMPLETE). This gates the private-signet MM chain leg (the remote's
+seed-isolated chain node peers with the source's rbitcoin) and the
+docker/ signet image's sync. Repro: Core 29 addnode -> rbitcoin
+--listen on a custom signet. Fix belongs in rbitcoin (its own
+test-first rules).
+
 Original plan (designer todo 2026-12-10), legs 1-2 now executable:
 
 A full multimachine (MM), multi-region (MR) battery modeled on
