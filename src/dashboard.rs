@@ -469,3 +469,100 @@ pub fn start(
         Err(e) => eprintln!("warning: could not start dashboard: {e}"),
     }
 }
+
+/// Loopback port for the read-only transaction lookup behind the
+/// dashboard's tx detail page (tx.html?txid=...). The browser cannot
+/// reach the chain RPC itself (basic auth + no CORS), so the dashboard
+/// process proxies exactly one read-only call — getrawtransaction
+/// (verbose) — on this dedicated port, CORS-open on loopback.
+pub const TX_LOOKUP_PORT: u16 = 8197;
+
+/// Serve `GET /tx/<txid>` from the chain node's getrawtransaction
+/// (verbose) for the tx detail page. Detached accept loop; a bind
+/// failure (a previous dashboard still holds the port) is logged and
+/// ignored — the incumbent keeps serving. `rpc_port` is the chain
+/// node's RPC (chain::RPC_PORT in the demo; demo creds, loopback-only).
+pub fn start_tx_lookup(rpc_port: u16) {
+    let listener =
+        match std::net::TcpListener::bind(("127.0.0.1", TX_LOOKUP_PORT)) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!(
+                    "tx lookup: bind 127.0.0.1:{TX_LOOKUP_PORT}: {e} — \
+                     keeping the incumbent"
+                );
+                return;
+            }
+        };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            std::thread::spawn(move || {
+                let _ = serve_tx_request(stream, rpc_port);
+            });
+        }
+    });
+}
+
+fn serve_tx_request(
+    mut stream: std::net::TcpStream,
+    rpc_port: u16,
+) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Write};
+    let mut line = String::new();
+    BufReader::new(stream.try_clone()?).read_line(&mut line)?;
+    let path = line.split_whitespace().nth(1).unwrap_or("");
+    let txid = path.strip_prefix("/tx/").unwrap_or("");
+    let (code, body) = if txid.len() == 64
+        && txid.chars().all(|c| c.is_ascii_hexdigit())
+    {
+        match chain_tx_json(rpc_port, txid) {
+            Some(json) => ("200 OK", json),
+            None => {
+                ("404 Not Found", "{\"error\":\"unknown txid\"}".to_string())
+            }
+        }
+    } else {
+        (
+            "400 Bad Request",
+            "{\"error\":\"expected /tx/<64-hex txid>\"}".to_string(),
+        )
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {code}\r\ncontent-type: application/json\r\n\
+         access-control-allow-origin: *\r\ncontent-length: {}\r\n\
+         connection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// getrawtransaction(txid, verbose) against the chain node; None on
+/// any transport/RPC error or a null result (unknown txid).
+fn chain_tx_json(rpc_port: u16, txid: &str) -> Option<String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .ok()?;
+    let resp = client
+        .post(format!("http://127.0.0.1:{rpc_port}"))
+        .basic_auth(crate::chain::RPC_USER, Some(crate::chain::RPC_PASSWORD))
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(
+            serde_json::json!({
+                "method": "getrawtransaction",
+                "params": [txid, true],
+            })
+            .to_string(),
+        )
+        .send()
+        .ok()?
+        .text()
+        .ok()?;
+    let resp: serde_json::Value = serde_json::from_str(&resp).ok()?;
+    let result = &resp["result"];
+    if result.is_null() {
+        return None;
+    }
+    Some(result.to_string())
+}

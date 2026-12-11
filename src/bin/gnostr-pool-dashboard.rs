@@ -89,6 +89,12 @@ fn main() {
 
     // NOTE: start_api exposes the writable CoreAPI; the module binds loopback
     // only, on the non-default port passed above (8199 in the demo).
+    // The read-only tx lookup behind tx.html rides its own loopback
+    // port (dashboard::TX_LOOKUP_PORT), proxying getrawtransaction
+    // from the chain node.
+    gnostr_pool_ffi::dashboard::start_tx_lookup(
+        gnostr_pool_ffi::chain::RPC_PORT,
+    );
     println!("dashboard:   http://127.0.0.1:{port}/dashboard/");
     println!("kubo WebUI:  http://127.0.0.1:{port}/webui");
     println!("Press Ctrl-C to stop.");

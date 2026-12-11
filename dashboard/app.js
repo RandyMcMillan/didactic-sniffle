@@ -2158,31 +2158,81 @@ function txDetailHtml(t) {
         "<ul class='tx-detail-outs mono'>" + outs + more + "</ul>";
 }
 
-// The dedicated transaction page (tx.html?txid=...): renders from the
-// feed cache (restored from the persisted snapshot on a fresh load)
-// and live-updates on every feed message; a tx that left the mempool
-// says so instead of going blank.
+// The dedicated transaction page (tx.html?txid=...). The chain lookup
+// proxy (dashboard::TX_LOOKUP_PORT, 8197 — getrawtransaction via the
+// dashboard process; the browser cannot reach the chain RPC itself)
+// is authoritative: it resolves mined and foreign txids the feed
+// never saw. The feed cache still contributes the pool metadata
+// (kind, memos, decoded OP_RETURNs) when the tx is in the snapshot.
 function renderTxPage() {
     const d = el("tx-page");
     if (!d) return;
     const txid = new URLSearchParams(window.location.search).get("txid") || "";
-    const t = mp.txFull[txid];
-    if (!t) {
-        d.innerHTML =
-            "<div class='tx-detail-head'><span class='mono'>" +
-            (txid || "(no txid)") + "</span></div>" +
-            "<div class='tx-detail-meta'>not in the current mempool " +
-            "snapshot — mined, evicted, or never seen by this feed. " +
-            "<a href='mempool.html'>back to the mempool</a></div>";
-        return;
+    const cached = mp.txFull[txid];
+    fetch("http://127.0.0.1:8197/tx/" + txid)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((chainTx) => {
+            if (!chainTx && !cached) {
+                d.innerHTML =
+                    "<div class='tx-detail-head'><span class='mono'>" +
+                    (txid || "(no txid)") + "</span></div>" +
+                    "<div class='tx-detail-meta'>unknown to the chain " +
+                    "node and not in the current mempool snapshot. " +
+                    "<a href='mempool.html'>back to the mempool</a></div>";
+                return;
+            }
+            let html = cached
+                ? txDetailHtml(cached)
+                : "<div class='tx-detail-head'><span class='mono " +
+                  "copyable' title='click to copy'>" + txid + "</span>" +
+                  "</div>";
+            if (chainTx) {
+                html += chainTxSections(chainTx, !cached);
+            } else {
+                html += "<div class='tx-detail-meta'>chain lookup " +
+                    "unavailable — feed snapshot only</div>";
+            }
+            html += "<div class='tx-detail-meta'>" +
+                "<a href='mempool.html'>back to the mempool</a></div>";
+            d.innerHTML = html;
+        });
+}
+
+// The chain-side sections of the tx page: confirmation status and the
+// input list — every input links to ITS transaction's page, so the
+// graph is walkable backwards. Outputs render only when the feed view
+// (which already lists them) is absent.
+function chainTxSections(v, withOutputs) {
+    const status = (v.confirmations || 0) > 0
+        ? "confirmed in block <span class='mono copyable' title='click " +
+          "to copy'>" + v.blockhash + "</span> &middot; " +
+          v.confirmations + " confirmation" +
+          (v.confirmations === 1 ? "" : "s")
+        : "in the node mempool (unconfirmed)";
+    const ins = (v.vin || []).map((i) => {
+        if (i.coinbase) {
+            return "<li><span class='dim'>coinbase (newly minted)</span></li>";
+        }
+        return "<li><a class='tx-link' href='tx.html?txid=" + i.txid +
+            "'>" + i.txid + "</a> :" + i.vout + "</li>";
+    }).join("");
+    let html =
+        "<div class='tx-detail-meta'>" + status + "</div>" +
+        "<h3>inputs</h3><ul class='tx-detail-outs mono'>" + ins + "</ul>";
+    if (withOutputs) {
+        const outs = (v.vout || []).map((o) => {
+            const spk = o.scriptPubKey || {};
+            const addrs =
+                spk.addresses || (spk.address ? [spk.address] : []);
+            const who = addrs[0] || spk.type || "output";
+            return "<li><span class='mono'>" + who + "</span> " +
+                fmtBtc(o.value) + " BTC</li>";
+        }).join("");
+        html += "<h3>outputs</h3><ul class='tx-detail-outs mono'>" +
+            outs + "</ul>";
     }
-    const b = mp.bubbles.get(txid);
-    const status = b && b.state === "mined"
-        ? "mined — no longer in the mempool"
-        : "in the mempool";
-    d.innerHTML = txDetailHtml(t) +
-        "<div class='tx-detail-meta'>" + status +
-        " &middot; <a href='mempool.html'>back to the mempool</a></div>";
+    return html;
 }
 
 function drawMpSparkline() {
