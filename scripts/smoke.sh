@@ -185,6 +185,20 @@ case "$CHECK" in
       sleep 1
     done
     echo "  height: $(chain_height)"
+    # Bootstrap mints ~102 blocks BEFORE the quorum gate opens, so
+    # height >= 101 and a matured balance prove nothing about quorum
+    # mining (the 2026-12-10 multipart regression passed this smoke
+    # while the cipfs quorum was starved). The discriminating signal
+    # is the per-block "verified split live" line, printed only once
+    # the pool-verified quorum is attesting.
+    echo "== wait for the verified-quorum mint (post-bootstrap proof) =="
+    i=0
+    until grep -q "verified split live" smoke-run.log 2>/dev/null; do
+      i=$((i + 1))
+      [ "$i" -gt 200 ] && { echo "FAIL: quorum never verified (bootstrap-only height)"; tail -30 smoke-run.log; exit 1; }
+      sleep 1
+    done
+    echo "  $(grep -m1 'verified split live' smoke-run.log | cut -c1-120)"
     echo "== wait for the wallet to see its coinbases =="
     i=0
     until [ "$(num "$(wallet_balance)")" != "0" ] && [ "$(num "$(wallet_balance)")" != "0.00000000" ]; do
