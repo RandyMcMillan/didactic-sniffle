@@ -176,6 +176,8 @@ pub struct Args {
     ///
     /// Only meaningful with --dashboard: polls the URL until it answers,
     /// then launches the platform opener (macOS `open`, else `xdg-open`).
+    /// On --chain testnet5 a second tab opens the public miner-stats
+    /// lookup for the pool's payout address (testnet5.com/miner).
     #[arg(long, help_heading = "Gui")]
     pub open: bool,
 

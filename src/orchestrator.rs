@@ -536,7 +536,7 @@ pub const DASHBOARD_PORT: u16 = 8199;
 /// when it truly serves; this waits for the same condition so the
 /// browser never lands on a connection-refused page. Failures are
 /// debug-logged, never fatal to the boot.
-fn open_browser_when_serving(port: u16) {
+fn open_browser_when_serving(port: u16, extra: Option<String>) {
     std::thread::spawn(move || {
         let url = format!("http://127.0.0.1:{port}/dashboard/");
         for _ in 0..60 {
@@ -555,6 +555,18 @@ fn open_browser_when_serving(port: u16) {
                     Ok(_) => log::info!("opened {url} in the browser"),
                     Err(e) => {
                         log::debug!("browser open failed ({opener}): {e}")
+                    }
+                }
+                // A chain-specific second page rides along (testnet5:
+                // the public miner-stats lookup for the pool's payout
+                // address — designer ask 2026-12-11).
+                if let Some(extra) = extra {
+                    match std::process::Command::new(opener).arg(&extra).spawn()
+                    {
+                        Ok(_) => log::info!("opened {extra} in the browser"),
+                        Err(e) => {
+                            log::debug!("browser open failed ({opener}): {e}")
+                        }
                     }
                 }
                 return;
@@ -689,7 +701,16 @@ pub fn run() {
     }
     if args.open {
         if args.dashboard {
-            open_browser_when_serving(DASHBOARD_PORT);
+            // On testnet5 also open the public miner-stats page for the
+            // pool's payout address (testnet5.com/miner lookup).
+            let extra =
+                (args.net() == crate::chain::ChainNet::Testnet5).then(|| {
+                    format!(
+                        "https://testnet5.com/miner/?address={}",
+                        crate::chain::TESTNET5_PAYOUT_ADDR
+                    )
+                });
+            open_browser_when_serving(DASHBOARD_PORT, extra);
         } else {
             log::warn!("--open needs --dashboard; ignoring");
         }
