@@ -160,6 +160,16 @@ proves stable.
   gained `dm send/recv` (`d3a173a`); evaluate switching the
   ship/read scripts to it.
 - Gift-wrap DMs (their phase 2b) for the log-shipping channel.
+- API parity: `/api/v0/pubsub/peers` returns an empty list even with
+  a live, traffic-carrying mesh (observed on the 2026-12-11 overnight
+  soak: 0 peers on every topic while attestations/scores flowed and
+  the quorum mined) — mesh health checks must use traffic or
+  `pubsub/ls`, not peers, until this lands.
+- The reqwest-multipart envelope bug (their parser accepts
+  curl-shaped parts but publishes reqwest's multipart() shape as the
+  raw envelope — in-situ probe 2026-12-10, our encode-split commit
+  c0afd44da has the repro shapes): worth an upstream issue with the
+  byte capture.
 - Droplet daemon currency: the syd1 daemon should track releases so
   the multimachine gate exercises current wire behavior (note the
   0.4.5 gossipsub verifier change rejecting pre-0.4.5 senders).
