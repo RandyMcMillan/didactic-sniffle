@@ -66,10 +66,15 @@ fix ships.
    boot + settle + end-to-end propagation). The testnet5 smoke is
    green on BOTH backends too (2026-12-10, after the public-seed
    fix: kubo 356→519, cipfs 205→419 — the first cipfs×testnet5
-   run ever). REMAINING: an
-   overnight-length soak. (The recurring-leg half of this item
-   LANDED 2026-12-10 as the 6-hourly cipfs-mesh CI job — see
-   criterion 3.)
+   run ever). The OVERNIGHT soak is DONE (2026-12-11): 9 h 34 m
+   of continuous verified mining on cipfs, height 102 → 83308,
+   zero panics, quorum live to the last block (~542 KH/s), 76,944
+   hashrate-topic messages with zero wire garbage after the
+   encode-split fix (c0afd44da) — which the soak's first hour
+   CAUGHT (the multipart revert had silently starved the cipfs
+   quorum; see the commit's probe trail). REMAINING: nothing at
+   this rung. (The recurring-leg half LANDED 2026-12-10 as the
+   6-hourly cipfs-mesh CI job — see criterion 3.)
 3. **Default flip criteria** (readiness audit 2026-12-10:
    capability-complete, flip PENDING EVIDENCE):
    - a week of green recurring soaks — VEHICLE LIVE as of 2026-12-10:
