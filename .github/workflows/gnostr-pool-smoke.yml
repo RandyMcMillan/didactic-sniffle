@@ -51,8 +51,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     # signet-custom is INFORMATIONAL on hosted runners: the verified-
-    # quorum mint crawls at ~26-40 s/block on 4 shared cores (35 blocks
-    # in a 900 s budget, run 48380288532) and the macOS runner's agent
+    # quorum mint crawls at ~24-40 s/block on 4 shared cores, so the
+    # legs carry a 2700 s height budget (SMOKE_HEIGHT_WAIT below) —
+    # sized to make green REACHABLE, with allow_fail kept until a few
+    # green weeks justify promotion. The macOS runner's agent also
     # died at exactly 15 min twice under the full-cluster load. The
     # pipeline itself is proven on real hardware (the canonical live
     # command); these legs keep collecting nightly data without holding
@@ -63,9 +65,9 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, oskey: macos, net: regtest }
-          - { os: macos-latest, oskey: macos, net: signet-custom, allow_fail: true }
+          - { os: macos-latest, oskey: macos, net: signet-custom, allow_fail: true, height_wait: 2700 }
           - { os: ubuntu-latest, oskey: linux, net: regtest }
-          - { os: ubuntu-latest, oskey: linux, net: signet-custom, allow_fail: true }
+          - { os: ubuntu-latest, oskey: linux, net: signet-custom, allow_fail: true, height_wait: 2700 }
     env:
       # One cargo fingerprint for the whole job (the workspace job's
       # SIGBUS lesson): debuginfo is the disk filler, warnings are
@@ -113,4 +115,11 @@ jobs:
         run: cargo build -p rbitcoin-node --manifest-path rbitcoin/Cargo.toml
 
       - name: Smoke — ${{ matrix.net }}
+        env:
+          # The signet legs get a crawl-sized height budget: at the
+          # observed ~24 s/block on 4 shared cores, 101 blocks needs
+          # ~2420 s — the 900 s default made these legs permanently
+          # red (run 48845593265: height 37 at cutoff, quorum live
+          # throughout). Empty for regtest = the script's defaults.
+          SMOKE_HEIGHT_WAIT: ${{ matrix.height_wait }}
         run: scripts/smoke.sh ${{ matrix.net }}
