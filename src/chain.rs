@@ -226,9 +226,12 @@ fn rbitcoin_node_argv(
     // without this the chain node presents rbitcoin's bare default.
     argv.push("--ua-comment=gnostr-pool".into());
     argv.push(format!("--ua-comment={}", net.as_str()));
-    // Testnet5 ships no seeds (BIP95 draft): dial a known node, e.g. the
-    // in-tree Core build (GNOSTR_T5_ADDNODE=127.0.0.1:18353). rbitcoin's
-    // conf key is `connect` (repeatable outbound dial target).
+    // Testnet5 ships no seeds (BIP95 draft): the call site defaults
+    // this to the public seed from the in-tree example conf — the
+    // local sidecar can never be the source (it launches -listen=0
+    // and v2transport=0, and rbitcoin's IBD syncs only from OUTBOUND
+    // v2 peers). rbitcoin's conf key is `connect` (repeatable
+    // outbound dial target).
     if let Some(peer) = addnode {
         if !peer.trim().is_empty() {
             argv.push(format!("--connect={peer}"));
@@ -1170,7 +1173,16 @@ pub fn ensure_chain_node(
         }
         let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
             .expect("create rbitcoin-node.log");
-        let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok();
+        // Testnet5 ships no seeds (BIP95 draft), and rbitcoin's IBD
+        // syncs only from OUTBOUND v2 peers — the wallet sidecar can
+        // never be its source (listen=0, v2transport=0 in the example
+        // conf). Default the dial target to the network's public seed
+        // from the in-tree example conf (probe-verified BIP324 v2 +
+        // 148 blk/s IBD, 2026-12-10) so a plain `--chain testnet5` —
+        // and the smoke — syncs unaided. GNOSTR_T5_ADDNODE overrides.
+        let addnode = std::env::var("GNOSTR_T5_ADDNODE").ok().or_else(|| {
+            (net == ChainNet::Testnet5).then(|| "tn5.21m.dev:18353".to_string())
+        });
         // Follow the orchestrator's verbosity (a parameter, not a
         // global read, inside the argv builder).
         let node_log = match log::max_level() {

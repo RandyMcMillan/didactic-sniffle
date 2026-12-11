@@ -63,7 +63,10 @@ fix ships.
    panics and clean teardown (v0.45.1, trail in the git note on
    12a7b6d95). The 60-node linear chain is green on BOTH backends —
    and cipfs is 2.2x FASTER (98.6 s vs kubo's 218.5 s for 60-node
-   boot + settle + end-to-end propagation). REMAINING: an
+   boot + settle + end-to-end propagation). The testnet5 smoke is
+   green on BOTH backends too (2026-12-10, after the public-seed
+   fix: kubo 356→519, cipfs 205→419 — the first cipfs×testnet5
+   run ever). REMAINING: an
    overnight-length soak. (The recurring-leg half of this item
    LANDED 2026-12-10 as the 6-hourly cipfs-mesh CI job — see
    criterion 3.)

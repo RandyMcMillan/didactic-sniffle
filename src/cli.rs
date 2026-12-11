@@ -206,8 +206,10 @@ pub struct Args {
     /// and the pool runs its economy on live templates), or a private
     /// mintable signet with --signetchallenge 51 (OP_TRUE) and
     /// --signet-block-time. See docs/SIGNET_MODES.md. Testnet5 ships
-    /// no seeds: peer with GNOSTR_T5_ADDNODE, and point BITCOIND_BIN
-    /// at a testnet5-capable build for the wallet sidecar.
+    /// no seeds: the chain node dials the public seed from the
+    /// in-tree example conf (GNOSTR_T5_ADDNODE overrides); point
+    /// BITCOIND_BIN at a testnet5-capable build for the wallet
+    /// sidecar.
     #[arg(long, help_heading = "Chain", default_value = "regtest")]
     pub chain: String,
 
