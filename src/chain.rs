@@ -1039,7 +1039,15 @@ fn ensure_rbitcoin_built() -> Option<PathBuf> {
     let cargo = util::cargo_bin();
     let mut cmd = Command::new(&cargo);
     cmd.args(["build", "-p", "rbitcoin-node"])
-        .current_dir(&rbitcoin);
+        .current_dir(&rbitcoin)
+        // Pin the build's output to the SAME directory the check below
+        // reads. An inherited CARGO_TARGET_DIR (shared build caches)
+        // otherwise sends the binary elsewhere while target_dir() —
+        // whose cargo-metadata probe can fail under a stripped PATH —
+        // falls back to rbitcoin/target: build "succeeds", check
+        // fails, no chain (bit the overnight soak AND the hardened
+        // smoke, 2026-12-10/11).
+        .env("CARGO_TARGET_DIR", util::target_dir(&rbitcoin));
     if let Some(shim_dir) = Path::new(&cargo).parent() {
         let mut paths = vec![shim_dir.to_path_buf()];
         if let Some(p) = std::env::var_os("PATH") {
