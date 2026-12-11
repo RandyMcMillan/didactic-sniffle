@@ -112,14 +112,18 @@ are DECENTRALIZED by default: the `--join` mode (v0.52.0) enters
 miner-only with no dial target — the meshes merge over mDNS;
 MM_DIAL=1 keeps the explicit dial for the WAN leg. Preflight facts:
 M1 answers ssh, arm64, no checkout yet (first run clones; needs rust
-+ Go >= 1.21). Backend parity item, corrected 2026-12-11: the pool config patch
-set is SHARED by both backends, so cipfs nodes DO get
-Discovery.MDNS.Enabled — the open question is whether c-ipfs's
-embedded start runs its core/mdns_discovery.c loop from that key
-(never exercised cross-machine). Companion fix landed the same day:
-LAN mode's swarm listener bound LOOPBACK, making every mDNS-
-announced address undialable from another machine — it now binds
-0.0.0.0 (API/Gateway stay loopback). Remaining centralized wire, by consensus design: private-
++ Go >= 1.21). Backend parity, source-verified 2026-12-11: BOTH of c-ipfs's
+embedded start variants (core/ipfs_node.c) configure AND start
+libp2p discovery from Discovery.MDNS.Enabled — the key our shared
+pool_patches already sets — so mDNS discovery is wired end-to-end
+on both backends. Companion fix landed the same day: LAN mode's
+swarm listener bound LOOPBACK, making every mDNS-announced address
+undialable from another machine — it now binds 0.0.0.0 (API/Gateway
+stay loopback). REMAINING unknowns for the first M1 run: the live
+cross-machine proof itself, and one nuance — the discovery identity
+announces the swarm HEAD verbatim (0.0.0.0 after the bind fix);
+whether c-ipfs's mdns dial substitutes the observed source IP for
+0.0.0.0 (kubo's behavior) is the thing to watch. Remaining centralized wire, by consensus design: private-
 signet chain peering (heartbeat-carried chain addrs = the follow-up
 that decentralizes even that).
 
