@@ -227,16 +227,20 @@ fn pool_patches(
     public: bool,
     chain: &str,
 ) -> Vec<(Vec<&'static str>, serde_json::Value)> {
-    // Public mode listens on all interfaces (TCP + QUIC) so remote pools can
-    // be dialed and hole punching has a non-loopback listener to upgrade to;
-    // LAN mode stays on loopback. API and Gateway stay on loopback either way.
+    // Both modes listen on all interfaces for TCP: LAN mode's own
+    // comment promises mDNS discovery, and a loopback-only listener
+    // makes every mDNS-announced address undialable from another
+    // machine — the MM battery's --join leg found exactly that
+    // (2026-12-11). Public adds QUIC and the DHT/bootstrap below.
+    // The writable API and Gateway stay on loopback either way (the
+    // AGENTS.md security rule); the swarm port speaks libp2p only.
     let swarm_cfg = if public {
         serde_json::json!([
             format!("/ip4/0.0.0.0/tcp/{swarm}"),
             format!("/ip4/0.0.0.0/udp/{swarm}/quic-v1"),
         ])
     } else {
-        serde_json::json!([format!("/ip4/127.0.0.1/tcp/{swarm}")])
+        serde_json::json!([format!("/ip4/0.0.0.0/tcp/{swarm}")])
     };
     let mut patches: Vec<(Vec<&str>, serde_json::Value)> = vec![
         (vec!["Pubsub", "Enabled"], true.into()),
