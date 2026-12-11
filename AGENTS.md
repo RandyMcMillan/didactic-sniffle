@@ -386,6 +386,10 @@ gaps and win on conflicts.
   v0.7.0–v0.20.0 are taken by 2020 kubo-lineage tags in this repo (as
   was v0.6.0, which forced 0.6.1) — scan `git tag -l 'v<X>*'` before
   choosing any future minor; v0.44.0 is the first free one (2026-12-07).
+  **Bump with EVERY good commit** (owner directive 2026-12-11): each
+  commit that passes its gates gets its version-bump commit
+  immediately after — minor for user-facing features, patch for
+  fixes/harness/docs — both pushed together. No more unbumped batches.
 - Push only when asked. Check `git status` / `git log` before committing —
   the owner works in the same tree in parallel. Never force-push. In
   `.github/`, the `gnostr-pool*.yml` workflows and the `actions/`
