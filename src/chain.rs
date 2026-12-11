@@ -244,8 +244,16 @@ fn rbitcoin_node_argv(
     // sets GNOSTR_CHAIN_LISTEN (e.g. 0.0.0.0) to open the p2p port to
     // the LAN. Demo chains only — never a mainnet datadir.
     if let Some(addr) = listen {
-        if !addr.trim().is_empty() {
-            argv.push(format!("--listen={addr}"));
+        let addr = addr.trim();
+        if !addr.is_empty() {
+            // rbitcoin wants host:port; a bare IP gets the chain's
+            // p2p port (0.0.0.0 alone died at startup with 'invalid
+            // socket address syntax', 2026-12-11).
+            if addr.contains(':') {
+                argv.push(format!("--listen={addr}"));
+            } else {
+                argv.push(format!("--listen={addr}:{}", net.p2p_port()));
+            }
         }
     }
     if net.is_global_signet(challenge) {
@@ -3839,8 +3847,8 @@ mod tests {
             None,
         );
         assert!(
-            argv.iter().any(|a| a == "--listen=0.0.0.0"),
-            "listen must render: {argv:?}"
+            argv.iter().any(|a| a == "--listen=0.0.0.0:38333"),
+            "a bare IP must gain the chain p2p port: {argv:?}"
         );
         let off = rbitcoin_node_argv(
             ChainNet::Signet,
