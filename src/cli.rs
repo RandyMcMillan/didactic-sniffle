@@ -47,6 +47,13 @@ pub struct Args {
     #[arg(long, help_heading = "Cluster")]
     pub connect: Option<String>,
 
+    /// Join a running mesh as a single miner WITHOUT dialing: the
+    /// meshes merge over mDNS (every pool node sets
+    /// Discovery.MDNS.Enabled), the decentralized discovery path —
+    /// --connect is the explicit/WAN fallback.
+    #[arg(long, help_heading = "Cluster")]
+    pub join: bool,
+
     /// Pool endpoint host for the miner's upstreams (connect companion).
     ///
     /// The miner dials SV2 at <HOST>:3333 and fetches the anchor

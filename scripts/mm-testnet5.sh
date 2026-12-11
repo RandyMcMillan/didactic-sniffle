@@ -125,11 +125,21 @@ fetch rbitcoin)"
   # Join: connect mode boots the remote's chain node (public-seed
   # sync) + miner node on the chain-scoped topics. stdin held open so
   # the remote process survives the ssh session ending.
-  say "joining the mesh"
+  # Decentralized by default: the remote boots WITHOUT --connect and
+  # the meshes merge over mDNS (every pool node sets
+  # Discovery.MDNS.Enabled). MM_DIAL=1 uses the explicit dial — the
+  # WAN/relay fallback, not the design.
+  if [ "${MM_DIAL:-0}" = "1" ]; then
+    say "joining by explicit dial (MM_DIAL=1): $JOIN"
+    JOIN_ARG="--connect '$JOIN'"
+  else
+    say "joining by mesh-native discovery (mDNS, --join)"
+    JOIN_ARG="--join"
+  fi
   ssh -T "$REMOTE" "cd '$RDIR' \
     && pkill -f gnostr-pool-orchestrator 2>/dev/null; sleep 1; \
     nohup ./target/debug/gnostr-pool-orchestrator \
-      --connect '$JOIN' --chain $CHAIN \
+      $JOIN_ARG --chain $CHAIN \
       > mm-remote.log 2>&1 < /dev/null & echo started" >/dev/null
 
   # Assertion 1 — connectedness: the remote's peer id shows up in the

@@ -64,18 +64,19 @@ pub fn connect_only(
     let _ = std::fs::remove_file(
         paths::ipfs_home().join(format!("{}.shares", node.name)),
     );
-    let target =
-        match swarm::resolve_target(node.api, args.connect.as_deref().unwrap())
-        {
-            Some(t) => t,
+    // --join: no dial target — mDNS merges the meshes (every pool
+    // node enables Discovery.MDNS); --connect stays the explicit/WAN
+    // path.
+    let target = match args.connect.as_deref() {
+        Some(addr) => match swarm::resolve_target(node.api, addr) {
+            Some(t) => Some(t),
             None => {
-                eprintln!(
-                    "error: could not reach peer {}",
-                    args.connect.as_deref().unwrap()
-                );
+                eprintln!("error: could not reach peer {addr}");
                 std::process::exit(1);
             }
-        };
+        },
+        None => None,
+    };
     // Mesh identity: the miner's OWN peer fingerprint — collision-free
     // across machines (the claim index is machine-local, so the old
     // home-pool fingerprint let two machines mint the same ident; see
@@ -90,8 +91,15 @@ pub fn connect_only(
         &paths::ipfs_home(),
         args.net(),
     );
-    if swarm::connect_node(node.api, &target) {
-        println!("connected via {target}");
+    match &target {
+        Some(t) => {
+            if swarm::connect_node(node.api, t) {
+                println!("connected via {t}");
+            }
+        }
+        None => {
+            println!("join: no dial target — discovering the mesh over mDNS")
+        }
     }
     sidecars::subscribe_pool_topics(node.handle.as_ref(), subs, topics);
     // Connect-only joins an existing mesh of unknown size: keep the
@@ -837,8 +845,8 @@ pub fn run() {
     // it starts (cluster or connect-only mode).
     let mp_cache = crate::coinjoin_api::new_cache();
 
-    // --- --connect-only mode ------------------------------------------------
-    if args.connect.is_some() && args.pools.is_none() {
+    // --- connect-only / --join mode ------------------------------------------
+    if (args.connect.is_some() || args.join) && args.pools.is_none() {
         connect_only(
             &args,
             &btc_node,
