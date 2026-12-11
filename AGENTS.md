@@ -156,7 +156,9 @@ Binaries land in `rbitcoin/third_party/bitcoin/build{,-gui}/bin/`,
 
 Fixed localhost ports (hardcoded in `src/chain.rs` so checkouts never
 drift): chain RPC 18443, Qt GUI 18543, wallet sidecar 18643, SV2 template
-provider 127.0.0.1:8442, dashboard 8199. RPC user/password are `pleb`/
+provider 127.0.0.1:8442, dashboard 8199, dashboard tx lookup 8197
+(`dashboard::TX_LOOKUP_PORT`, loopback, read-only getrawtransaction
+proxy for tx.html). RPC user/password are `pleb`/
 `pleb` — demo chains only. Chain data lives in `./data/<chain>/` (never
 shared between networks); mesh runtime state lives in `./.gnostr/`
 (gitignored; per-node kubo repos, nonce/share/clock sidecar files,
