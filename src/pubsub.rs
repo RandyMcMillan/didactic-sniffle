@@ -100,17 +100,27 @@ pub fn publish(api: u16, topic: &str, payload: &str) {
         "http://127.0.0.1:{api}/api/v0/pubsub/pub?arg={}",
         encode_topic(topic)
     );
-    // Multipart file part — the ONLY publish form kubo accepts: its
-    // pubsub/pub handler reads a file argument
-    // (ipfs/core/commands/pubsub.go, cmdenv.GetFileArg), so the
-    // short-lived raw-body form (fb2b01da1) silently never published
-    // on kubo — the stale_anchor verifier test caught it (the `let _`
-    // swallows the 4xx). c-ipfs mangled reqwest multipart before
-    // 0.4.23 (upstream 6384f47 parses multipart + rejects malformed
-    // with 400); the 0.5.0 floor makes multipart safe on both stacks.
-    let form = reqwest::blocking::multipart::Form::new().part(
-        "file",
-        reqwest::blocking::multipart::Part::text(payload.to_string()),
-    );
-    let _ = client().post(&url).multipart(form).send();
+    // The ENCODE half of the wire split (the decode half is
+    // http_wire_multibase above) — the two stacks accept DISJOINT
+    // publish forms, each proven the hard way:
+    // - kubo reads a multipart FILE argument only
+    //   (ipfs/core/commands/pubsub.go, cmdenv.GetFileArg): raw body
+    //   4xx'd silently (fb2b01da1, caught by stale_anchor), and the
+    //   hand-rolled curl-shaped body ALSO failed stale_anchor — only
+    //   reqwest's own multipart() shape is kubo-proven.
+    // - the c-ipfs 0.5.0 embedded API publishes reqwest's multipart
+    //   as the RAW ENVELOPE ("--<boundary>" garbage on the hashrate
+    //   topic, quorum starved at the bootstrap height — overnight
+    //   soak, 2026-12-10) while accepting the raw body (the whole
+    //   soak ladder ran on it) and curl-shaped multipart (in-situ
+    //   probe). Raw body it is.
+    if crate::ipfs_node::http_wire_multibase() {
+        let _ = client().post(&url).body(payload.to_string()).send();
+    } else {
+        let form = reqwest::blocking::multipart::Form::new().part(
+            "file",
+            reqwest::blocking::multipart::Part::text(payload.to_string()),
+        );
+        let _ = client().post(&url).multipart(form).send();
+    }
 }
