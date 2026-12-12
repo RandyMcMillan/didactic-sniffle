@@ -102,7 +102,7 @@ jobs:
           echo "sha=$(git -C rbitcoin ls-tree HEAD third_party/bitcoin | awk '{print $3}')" >> "$GITHUB_OUTPUT"
 
       - name: Cache the Core build tree
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: rbitcoin/third_party/bitcoin/build
           key: ${{ matrix.oskey }}-core-${{ steps.core-pin.outputs.sha }}
