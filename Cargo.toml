@@ -44,6 +44,15 @@ hkdf = "0.12"
 # stratum apps (the feature branch only exists on the fork; the
 # [patch] table below covers crates that declare the upstream URL).
 stratum-core = { git = "https://github.com/gnostr-org/stratum", branch = "2026-09-16-standard-and-extended-channel-type" }
+# The bridge's Noise NX transport: cpu_miner_sv2's client ALWAYS runs
+# the handshake (auth_pk=None skips responder authentication only), so
+# the downstream server answers as the Responder and seals every frame
+# through the codec. Same fork pin as stratum-core above so the types
+# unify; codec-sv2's "noise_sv2" feature is the optional-dep implicit
+# feature gating NoiseDecoder/NoiseEncoder.
+codec_sv2 = { git = "https://github.com/gnostr-org/stratum", branch = "2026-09-16-standard-and-extended-channel-type", features = ["noise_sv2"] }
+noise_sv2 = { git = "https://github.com/gnostr-org/stratum", branch = "2026-09-16-standard-and-extended-channel-type" }
+framing_sv2 = { git = "https://github.com/gnostr-org/stratum", branch = "2026-09-16-standard-and-extended-channel-type" }
 # lean_spec! macro for hashrate_spec (the Lean 4 verification spec of the
 # pool-verified hash-rate score). Zero-dependency workspace micro-crate.
 lean-spec = { path = "lean-spec" }
@@ -53,7 +62,10 @@ lean-spec = { path = "lean-spec" }
 # build time (CIPFS_LIB_DIR overrides with a local build).
 # Floor 0.5.0: config key-order fix (0.4.9), tcp/0 start fix (0.4.17 —
 # the examples' probed-port workaround is retired), multipart +
-# keepalives (0.4.23), nostr dm verbs (0.5.0).
+# keepalives (0.4.23), nostr dm verbs (0.5.0). 0.6.5 evaluated
+# 2026-12-12: builds clean, lib tests green — backend_mesh verification
+# blocked by a box-level kubo mesh regression (ProtonVPN kill-switch
+# suspected), NOT by cipfs; re-attempt when the box meshes again.
 cipfs = { version = "0.5.0", optional = true }
 
 [features]

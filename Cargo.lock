@@ -1379,9 +1379,9 @@ dependencies = [
 
 [[package]]
 name = "cipfs-sys"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e48ac5e2daa1d5cf21aa4aee6b2609afb6aa9abdf92849001430045d2a8fb82d"
+checksum = "4fd848a4192001567091f532719e726df4cdc0d17912d77810a8903db0e6af7c"
 
 [[package]]
 name = "cipher"
@@ -2199,7 +2199,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2607,13 +2607,16 @@ dependencies = [
  "bitcoin",
  "cipfs",
  "clap",
+ "codec_sv2 7.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "crossterm",
  "ctrlc",
+ "framing_sv2 8.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "gnostr-pool",
  "hkdf",
  "lean-spec",
  "libc",
  "log",
+ "noise_sv2 2.0.0 (git+https://github.com/gnostr-org/stratum?branch=2026-09-16-standard-and-extended-channel-type)",
  "rand 0.8.8",
  "ratatui",
  "reqwest 0.12.28",
@@ -4711,7 +4714,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls 0.23.46",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -4750,9 +4753,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.5",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5317,7 +5320,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5397,7 +5400,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6397,10 +6400,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
