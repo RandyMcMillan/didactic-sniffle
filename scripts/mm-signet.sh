@@ -23,6 +23,7 @@
 #   scripts/mm-signet.sh [user@host ...]      (default: git@192.168.1.75)
 #
 # Env: MM_REMOTE_DIR, MM_TIMEOUT (default 300), MM_BOOT=1,
+#      MM_LAN_ADDR (skip swarm/addrs autodetect), MM_DIAL=1,
 #      SIGNET_CHALLENGE (default 51), SIGNET_BLOCK_TIME (default 1).
 # The M1 trap: .bashrc noise breaks scp — files stream via ssh only.
 set -u
@@ -37,8 +38,19 @@ REMOTES="$*"
 say() { echo "mm-signet: $*"; }
 fail() { echo "mm-signet: FAIL: $*" >&2; exit 1; }
 
+# Remote launchers ride backgrounded ssh sessions that must stay ALIVE
+# for the whole leg (see the launch comment below); reap them on any
+# exit path alongside the MM_BOOT cluster.
+LAUNCH_SSH_PIDS=""
+cleanup() {
+  [ -n "${LOCAL_PID:-}" ] && kill -INT "$LOCAL_PID" 2>/dev/null
+  for p in $LAUNCH_SSH_PIDS; do kill "$p" 2>/dev/null; done
+  return 0
+}
+trap cleanup EXIT
+
 rpc() {
-  curl -s -m 5 -u pleb:pleb -X POST "http://127.0.0.1:$1" \
+  curl -q -s -m 5 -u pleb:pleb -X POST "http://127.0.0.1:$1" \
     -H 'content-type: application/json' \
     -d "{\"method\":\"$2\",\"params\":[]}" \
   | sed -n 's/.*"result":\([^,}]*\).*/\1/p' | tr -d '"'
@@ -46,7 +58,7 @@ rpc() {
 
 # --- phase 0: local cluster -------------------------------------------------
 if [ "${MM_BOOT:-0}" = "1" ]; then
-  pgrep -f gnostr-pool-orchestrator >/dev/null \
+  pgrep -f 'debug/gnostr-pool-orchestrator' >/dev/null \
     && fail "a cluster is already running; MM_BOOT=1 wants a free slate"
   say "booting local custom-signet cluster (challenge $CHALLENGE, \
 ${BLOCK_TIME}s blocks, LAN-listen on)"
@@ -57,7 +69,6 @@ ${BLOCK_TIME}s blocks, LAN-listen on)"
     --pools 2 --miners 1 --dashboard \
     > mm-local.log 2>&1 &
   LOCAL_PID=$!
-  trap '[ -n "${LOCAL_PID:-}" ] && kill -INT "$LOCAL_PID" 2>/dev/null' EXIT
   i=0
   until grep -q "Pool is live" mm-local.log 2>/dev/null; do
     i=$((i + 1)); [ "$i" -gt 180 ] && fail "local boot never completed"
@@ -71,17 +82,32 @@ fi
 LOCAL_HEIGHT=$(rpc 18443 getblockcount)
 say "local chain height: $LOCAL_HEIGHT (custom signet $CHALLENGE)"
 
-# Pool-1 identity + the LAN join address (never loopback).
-PEER_ID=$(curl -s -m 5 -X POST http://127.0.0.1:5101/api/v0/id \
+# Pool-1 identity + the LAN join address (never loopback). The kubo
+# fork's swarm/addrs answers {"Addrs": {peer: [multiaddr...]}} — our
+# own entry is keyed by PEER_ID. Wildcard binds expand to every
+# interface (LAN, VPN tunnels, ...), so prefer the RFC1918 flavor a
+# LAN peer can actually dial: 192.168 > 10 > 172 > anything else;
+# MM_LAN_ADDR overrides for exotic topologies.
+PEER_ID=$(curl -q -s -m 5 -X POST http://127.0.0.1:5101/api/v0/id \
   | sed -n 's/.*"ID":"\([^"]*\)".*/\1/p')
 [ -z "$PEER_ID" ] && fail "pool-1 API (5101) did not answer /id"
-LAN_ADDR=$(curl -s -m 5 -X POST http://127.0.0.1:5101/api/v0/swarm/addrs \
+LAN_ADDR="${MM_LAN_ADDR:-}"
+if [ -z "$LAN_ADDR" ]; then
+  LAN_ADDR=$(curl -q -s -m 5 -X POST \
+    http://127.0.0.1:5101/api/v0/swarm/addrs \
   | python3 -c '
 import json, sys
-addrs = json.load(sys.stdin).get("Strings", [])
+addrs = json.load(sys.stdin).get("Addrs", {}).get(sys.argv[1], [])
+def rank(a):
+    for i, p in enumerate(("/ip4/192.168.", "/ip4/10.", "/ip4/172.")):
+        if p in a:
+            return i
+    return 3
 lan = [a for a in addrs if "/ip4/127." not in a and "/ip4/" in a
        and "/tcp/" in a]
-print(lan[0] if lan else "")')
+lan.sort(key=rank)
+print(lan[0] if lan else "")' "$PEER_ID")
+fi
 [ -z "$LAN_ADDR" ] && fail "pool-1 has no non-loopback listen address"
 JOIN="$LAN_ADDR/p2p/$PEER_ID"
 LAN_IP=$(echo "$LAN_ADDR" | sed -n 's|.*/ip4/\([0-9.]*\)/.*|\1|p')
@@ -114,22 +140,33 @@ for REMOTE in $REMOTES; do
 
   HEAD_SHA=$(git rev-parse HEAD)
   say "syncing $REMOTE to $HEAD_SHA and building (slow leg)"
+  # The build logs to mm-build.log on the remote and its tail is
+  # replayed here on failure — a `| tail` pipeline would mask cargo's
+  # exit status (POSIX sh has no pipefail) and a dead build would only
+  # surface 300s later as "remote peer never appeared".
   ssh -T "$REMOTE" "cd '$RDIR' \
     && git fetch origin master --quiet \
     && git checkout --quiet '$HEAD_SHA' \
-    && git submodule update --init rbitcoin --quiet \
-    && cargo build --bin gnostr-pool-orchestrator 2>&1 | tail -1 \
-    && cargo build -q --bin gnostr-hashrate 2>&1 | tail -1 \
-    && cargo build -q --bin gnostr-time-sync 2>&1 | tail -1 \
-    && cargo build -q --bin cpu_miner_sv2 --manifest-path miner/Cargo.toml \
-       2>&1 | tail -1" \
-    || fail "remote build failed (needs rust + Go >= 1.21 for the FFI)"
+    && git submodule update --init --quiet rbitcoin \
+    && { cargo build --bin gnostr-pool-orchestrator \
+         && cargo build --bin gnostr-hashrate \
+         && cargo build --bin gnostr-time-sync \
+         && cargo build --bin cpu_miner_sv2 \
+              --manifest-path miner/Cargo.toml; } \
+        > mm-build.log 2>&1 \
+    || { tail -12 mm-build.log; exit 1; }" \
+    || fail "remote build failed (needs rust + Go >= 1.21 and disk \
+space for the FFI; log: $RDIR/mm-build.log)"
 
   # Mesh discovery is decentralized by default (mDNS merges the
   # meshes — no --connect). The CHAIN layer is separate: a private
   # signet is seed-isolated, so the remote's chain node still needs
   # the source address (GNOSTR_CHAIN_ADDNODE); carrying chain addrs
   # in the mesh heartbeats is the decentralized follow-up.
+  # --pool-endpoint points the remote's miner at OUR pool server and
+  # anchor HTTP (both listen on all interfaces) — without it the
+  # joiner's miner dials its own 127.0.0.1:3333, where nothing
+  # listens, and the verified-mining proof can never fire.
   if [ "${MM_DIAL:-0}" = "1" ]; then
     say "joining by explicit dial (MM_DIAL=1): $JOIN"
     JOIN_ARG="--connect '$JOIN'"
@@ -137,24 +174,41 @@ for REMOTE in $REMOTES; do
     say "joining by mesh-native discovery (mDNS, --join)"
     JOIN_ARG="--join"
   fi
+  # LAUNCH PATTERN (hard-won, 2026-12-12): the orchestrator must NOT
+  # be orphaned. A `nohup ... &` launch whose ssh session exits
+  # immediately leaves a process tree whose outbound LAN dials all
+  # fail EHOSTUNREACH — on macOS 15.5 AND 27.0, while the identical
+  # binary under a LIVE ssh session dials fine (A/B reproduced on
+  # both remotes; our pool never even saw the orphaned miner's SYNs).
+  # So the launcher ssh stays CONNECTED for the whole leg, holding the
+  # orchestrator in its remote foreground; the proof phases probe over
+  # separate short-lived connections, and teardown pkills over one
+  # more — the launcher then exits by itself.
   ssh -T "$REMOTE" "cd '$RDIR' \
-    && pkill -f gnostr-pool-orchestrator 2>/dev/null; sleep 1; \
+    && pkill -f 'debug/gnostr-pool-orchestrator' 2>/dev/null; sleep 1; \
     GNOSTR_CHAIN_ADDNODE='$LAN_IP:38333' \
-    nohup ./target/debug/gnostr-pool-orchestrator \
+    ./target/debug/gnostr-pool-orchestrator \
       $JOIN_ARG --chain signet \
       --signetchallenge $CHALLENGE \
       --signet-block-time $BLOCK_TIME \
-      > mm-remote.log 2>&1 < /dev/null & echo started" >/dev/null
+      --pool-endpoint '$LAN_IP' \
+      > mm-remote.log 2>&1" < /dev/null &
+  LAUNCH_SSH_PIDS="$LAUNCH_SSH_PIDS $!"
 
-  # 1 — connectedness.
+  # 1 — connectedness. The remote's kubo API is 5201 for a --join
+  # node (single mesh node), 5101 when the remote boots a full
+  # cluster — probe both.
   say "waiting for the remote peer in the local swarm (budget ${TIMEOUT}s)"
   i=0; FOUND=0; REMOTE_PEER=""
   while [ "$i" -lt "$TIMEOUT" ]; do
     REMOTE_PEER=$(ssh -T "$REMOTE" \
-      'curl -s -m 3 -X POST http://127.0.0.1:5101/api/v0/id' 2>/dev/null \
+      'for p in 5201 5101; do
+         r=$(curl -q -s -m 3 -X POST http://127.0.0.1:$p/api/v0/id)
+         [ -n "$r" ] && { echo "$r"; break; }
+       done' 2>/dev/null \
       | sed -n 's/.*"ID":"\([^"]*\)".*/\1/p' | tail -1)
     if [ -n "$REMOTE_PEER" ]; then
-      FOUND=$(curl -s -m 5 -X POST \
+      FOUND=$(curl -q -s -m 5 -X POST \
         http://127.0.0.1:5101/api/v0/swarm/peers 2>/dev/null \
         | grep -c "$REMOTE_PEER")
       [ "$FOUND" -gt 0 ] && break
@@ -171,7 +225,7 @@ for REMOTE in $REMOTES; do
   i=0
   while [ "$i" -lt "$TIMEOUT" ]; do
     RH=$(ssh -T "$REMOTE" \
-      'curl -s -m 3 -u pleb:pleb -X POST http://127.0.0.1:18443 \
+      'curl -q -s -m 3 -u pleb:pleb -X POST http://127.0.0.1:18443 \
        -H "content-type: application/json" \
        -d "{\"method\":\"getblockcount\",\"params\":[]}"' 2>/dev/null \
       | sed -n 's/.*"result":\([0-9]*\).*/\1/p' | tail -1)
@@ -197,7 +251,7 @@ for REMOTE in $REMOTES; do
 
   say "teardown: stopping the remote orchestrator"
   ssh -T "$REMOTE" \
-    'pkill -INT -f gnostr-pool-orchestrator 2>/dev/null; true' >/dev/null
+    'pkill -INT -f "debug/gnostr-pool-orchestrator" 2>/dev/null; true' >/dev/null
   say "--- $REMOTE PASS ---"
 done
 
