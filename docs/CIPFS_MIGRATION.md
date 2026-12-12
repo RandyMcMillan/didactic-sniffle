@@ -100,7 +100,7 @@ fix ships.
    kubo stays available behind the inverse flag for one release
    cycle after the flip.
 
-## Multi-machine battery (tooling LANDED 2026-12-11; runs pending)
+## Multi-machine battery (tooling LANDED 2026-12-11; first run 2026-12-12)
 
 Status: `scripts/mm-testnet5.sh` and `scripts/mm-signet.sh` are the
 first two executable legs — they drive a remote into a running local
@@ -110,9 +110,83 @@ GNOSTR_CHAIN_LISTEN/GNOSTR_CHAIN_ADDNODE wires, v0.51.0), and
 verified mining (the local verifier scores the REMOTE peer). Joins
 are DECENTRALIZED by default: the `--join` mode (v0.52.0) enters
 miner-only with no dial target — the meshes merge over mDNS;
-MM_DIAL=1 keeps the explicit dial for the WAN leg. Preflight facts:
-M1 answers ssh, arm64, no checkout yet (first run clones; needs rust
-+ Go >= 1.21). Backend parity, source-verified 2026-12-11: BOTH of c-ipfs's
+MM_DIAL=1 keeps the explicit dial for the WAN leg.
+
+FIRST RUN (2026-12-12, M1 = git@192.168.1.75, custom signet 51):
+M1 provisioned (clone at ~/github/gnostr-pool; its disk was 100%
+full — freed 17Gi of pure caches, sccache the whale; Docker's 59G VM
+image and CoreSimulator's 40G remain untouched). Cold remote build
+~15 min. Script bugs fixed on the spot: the kubo fork's
+swarm/addrs answers {"Addrs": {peer: [...]}} not "Strings" (the LAN
+join address always parsed empty; now peer-keyed with RFC1918
+preference + MM_LAN_ADDR override), `git submodule update --init
+rbitcoin --quiet` is a pathspec error (flags precede the path), and
+the build leg's `cargo ... | tail -1` masked cargo's exit status
+(POSIX sh has no pipefail — a dead build surfaced 300s later as "no
+peer"; now logs to mm-build.log and replays its tail on failure).
+CHAIN WIRE LIVE-PROVEN BOTH WAYS: the remote's rbitcoin synced 104
+blocks from ours over GNOSTR_CHAIN_ADDNODE before its minter started,
+and its kick block then propagated BACK into our chain (getblock-
+verified) — rbitcoin↔rbitcoin v2 works, unlike the Core-inbound gate
+below. Two design gaps found: (1) --join on a minable chain still
+runs kick_bootstrap_block AND the signet minter — a fork race when
+the kick beats the addnode sync (this run: sync won, kick extended
+our tip, co-minting followed); joining an existing mesh should
+suppress both. (2) --pool-endpoint is REQUIRED for the joiner's
+miner — join topology runs no local pool server, so the default
+127.0.0.1:3333 refuses forever (the pool's 3333/1337 already listen
+on all interfaces; the script now passes --pool-endpoint $LAN_IP).
+Proof-1 probe nuance: a --join node's kubo API is 5201, not 5101 —
+the script probes both.
+
+FULL PASS same day (attempt 10, 175s for both legs, MM_BOOT=1,
+remotes git@DeepSpaceM1.local + git@DeepSpaceX86.local — the x86_64
+leg makes it cross-ARCH). M1: CONNECTED (peer in the local swarm via
+mDNS) → CHAIN SYNCED (799 >= snapshot 794, from OUR node) → MINING
+VERIFIED (verifier scored the remote peer: 1 share, 0 rejected, 23.0
+bits avg). X86: same three, 4 shares at 19.2 bits. Two last poisons
+found and fixed to get there: (a) THE ORPHAN-LAUNCH GHOST — a remote
+orchestrator launched by `nohup ... &` over an ssh session that
+exits immediately gets a process tree whose outbound LAN dials ALL
+fail EHOSTUNREACH (macOS 15.5 AND 27.0; identical binary+env under a
+live ssh session dials fine; our pool never saw the orphaned miner's
+SYNs). The launcher ssh now stays connected for the whole leg,
+holding the orchestrator in its remote foreground; proofs probe over
+separate connections. (b) PROBE POISON — M1's ~/.curlrc sets a fake
+IE9 user-agent + auto Referer, and kubo's API 403s the Referer's
+origin: every remote curl probe read empty even with the mesh merged
+(attempt 9 had ALREADY merged — visible from our side). All curl
+calls in the script now start with -q (--disable). Also hardened:
+the pgrep/pkill patterns anchor on 'debug/gnostr-pool-orchestrator'
+so the script's own ssh wrappers (whose command lines name the
+binary) no longer trip the cluster-running check or get pkilled.
+
+BOX REGRESSION (2026-12-12 ~21:30, AFTER the pass — the pass stands):
+DeepSpaceMBPro's LOCAL kubo meshing broke — swarm/connect reports
+success yet the connection is gone at +0s on both sides; a plain
+2-pool cluster boots healthy but never meshes. Bisected away from
+code: identical failure on cipfs 0.6.5 / 0.5.1 / 0.5.0, on a plain
+no-feature clean-rebuilt binary. Prime suspect: ProtonVPN on the box
+(WireGuard sysext, Connected; the nodes' observed addrs gained a
+100.64.56.19 CGNAT entry that afternoon) — a kill-switch/LAN-setting
+flip fits the window; needs the owner's toggle to confirm. This
+blocks backend_mesh verification of the cipfs 0.6.5 floor bump
+(builds clean, 219 lib tests green — evaluation parked in
+Cargo.toml's cipfs comment) and any local mesh work until cleared.
+Same evening, GitHub Actions went billing-blocked org-wide ("recent
+account payments have failed" — jobs never start), pausing the soak
+week-clock at day 4 until Billing & plans is fixed. BYPASS (owner
+order, same night): master+tags pushed to the personal remote
+(RandyMcMillan/didactic-sniffle) and the periodic dispatched there —
+build+test green (14m55s cold), cipfs-mesh green on rerun (2m50s).
+The first cipfs-mesh attempt flaked on the cold runner with cipfs
+"[v2_listen] Security negotiation failed on inbound stream" on every
+inbound dial — same commit and same Dec-10 libipfs.a archive as the
+morning's org green, green on rerun: a cold-start flake data point
+for upstream (their unreleased HEAD already carries yamux/FIN wire
+fixes), not a regression. Soak day 4 banked via the bypass run.
+
+Backend parity, source-verified 2026-12-11: BOTH of c-ipfs's
 embedded start variants (core/ipfs_node.c) configure AND start
 libp2p discovery from Discovery.MDNS.Enabled — the key our shared
 pool_patches already sets — so mDNS discovery is wired end-to-end
