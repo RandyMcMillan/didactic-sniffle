@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: "ipfs/ffi/go.mod"
           cache: true
@@ -105,7 +105,7 @@ jobs:
       # The root crate's build.rs compiles the Go FFI regardless of the
       # backend feature, so Go is needed here too.
       - name: Install Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: "ipfs/ffi/go.mod"
           cache: true
