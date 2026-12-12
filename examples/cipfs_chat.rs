@@ -41,12 +41,10 @@ fn patch_config(repo: &Path, swarm_port: &str, api_port: &str) {
         &std::fs::read_to_string(&cfg_path).expect("repo config"),
     )
     .expect("repo config parses");
-    cfg["Addresses"]["Swarm"] = serde_json::json!(
-        [format!("/ip4/0.0.0.0/tcp/{swarm_port}")]
-    );
-    cfg["Addresses"]["API"] = serde_json::json!(
-        format!("/ip4/127.0.0.1/tcp/{api_port}")
-    );
+    cfg["Addresses"]["Swarm"] =
+        serde_json::json!([format!("/ip4/0.0.0.0/tcp/{swarm_port}")]);
+    cfg["Addresses"]["API"] =
+        serde_json::json!(format!("/ip4/127.0.0.1/tcp/{api_port}"));
     if let Some(m) = cfg.pointer_mut("/Discovery/MDNS/Enabled") {
         *m = serde_json::json!(false);
     }
