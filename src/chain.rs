@@ -233,8 +233,13 @@ fn rbitcoin_node_argv(
     // and v2transport=0, and rbitcoin's IBD syncs only from OUTBOUND
     // v2 peers). rbitcoin's conf key is `connect` (repeatable
     // outbound dial target).
-    if let Some(peer) = addnode {
-        if !peer.trim().is_empty() {
+    if let Some(peers) = addnode {
+        // Comma-separated lists fan out: rbitcoin's --connect is
+        // repeatable (one address per flag; it does no comma parsing
+        // of its own), so GNOSTR_CHAIN_ADDNODE=a,b,c becomes one
+        // --connect per trimmed non-empty entry — the MM topology
+        // where a joiner peers with several LAN chain nodes at once.
+        for peer in peers.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             argv.push(format!("--connect={peer}"));
         }
     }
@@ -3368,7 +3373,9 @@ pub fn start_gui(
         std::thread::sleep(Duration::from_secs(1));
     }
     if cli(&["getblockchaininfo"]).is_none() {
-        eprintln!("warning: Qt node RPC did not come up; reward wallets unavailable in the GUI.");
+        eprintln!(
+            "warning: Qt node RPC did not come up; reward wallets unavailable in the GUI."
+        );
     }
     // Peer the GUI node onto the main node's chain.
     let _ = cli(&["addnode", &format!("127.0.0.1:{}", net.p2p_port()), "add"]);
@@ -3889,6 +3896,52 @@ mod tests {
         assert!(
             !off.iter().any(|a| a.starts_with("--listen")),
             "no listen flag without the env: {off:?}"
+        );
+    }
+
+    #[test]
+    fn addnode_env_fans_out_comma_separated_peers() {
+        let argv = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-addnode"),
+            30,
+            true,
+            Some("192.168.1.74:38333, 192.168.1.71:38333,,".to_string()),
+            None,
+            SIGNET_CHALLENGE_OP_TRUE,
+            1024,
+            None,
+        );
+        let connects: Vec<&String> = argv
+            .iter()
+            .filter(|a| a.starts_with("--connect="))
+            .collect();
+        assert_eq!(
+            connects,
+            vec![
+                "--connect=192.168.1.74:38333",
+                "--connect=192.168.1.71:38333"
+            ],
+            "comma list must fan out to one --connect per peer: {argv:?}"
+        );
+        // A single address stays a single flag (no behavior change).
+        let single = rbitcoin_node_argv(
+            ChainNet::Signet,
+            Path::new("/tmp/pool-test-addnode"),
+            30,
+            true,
+            Some("192.168.1.74:38333".to_string()),
+            None,
+            SIGNET_CHALLENGE_OP_TRUE,
+            1024,
+            None,
+        );
+        assert_eq!(
+            single
+                .iter()
+                .filter(|a| a.starts_with("--connect="))
+                .count(),
+            1
         );
     }
 
