@@ -32,7 +32,7 @@ use codec_sv2::{
     TransportDecryptState, TransportEncryptState,
 };
 use framing_sv2::framing::SerializedFrame;
-use noise_sv2::{ELLSWIFT_ENCODING_SIZE, Responder};
+use noise_sv2::{Responder, ELLSWIFT_ENCODING_SIZE};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -56,7 +56,7 @@ const MT_SET_TARGET: u8 = 0x21;
 const AUTHORITY_CERT_VALIDITY: Duration = Duration::from_secs(31_536_000);
 
 fn sha256d(b: &[u8]) -> [u8; 32] {
-    use bitcoin::hashes::{Hash, sha256d};
+    use bitcoin::hashes::{sha256d, Hash};
     sha256d::Hash::hash(b).to_byte_array()
 }
 
@@ -520,10 +520,10 @@ fn serve_miner(mut s: TcpStream, shared: Arc<Shared>) -> std::io::Result<()> {
                     let mut t =
                         sv1_job_map::difficulty_to_target(st.difficulty);
                     t.reverse(); // wire targets are little-endian U256
-                    // extranonce_prefix is the FULL extranonce baked
-                    // into this channel's coinbases (en1 ‖ en2) — the
-                    // miner's standard channel reads its
-                    // full_extranonce_size from its length.
+                                 // extranonce_prefix is the FULL extranonce baked
+                                 // into this channel's coinbases (en1 ‖ en2) — the
+                                 // miner's standard channel reads its
+                                 // full_extranonce_size from its length.
                     let mut prefix = st.en1.clone();
                     prefix.extend_from_slice(&unhex(&en2).unwrap_or_default());
                     (channel_id, en2, t, prefix)
@@ -771,7 +771,7 @@ fn send_verdict(
 mod tests {
     use super::*;
     use codec_sv2::InitiatorSent;
-    use noise_sv2::{INITIATOR_EXPECTED_HANDSHAKE_MESSAGE_SIZE, Initiator};
+    use noise_sv2::{Initiator, INITIATOR_EXPECTED_HANDSHAKE_MESSAGE_SIZE};
 
     /// A Shared whose upstream writer goes nowhere (a loopback socket
     /// pair); the test never submits.

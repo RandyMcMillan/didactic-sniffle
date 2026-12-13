@@ -2020,38 +2020,40 @@ pub fn start_tx_spam(secs: f64, chain: &str) {
         return;
     }
     println!("--tx-spam: self-sending 0.001 BTC every {secs}s from 'miner-hd'");
-    std::thread::spawn(move || loop {
-        let addr = wbtc(Some("miner-hd"), &["getnewaddress"]);
-        if let Some(a) = &addr {
-            // Pre-label the receive address BEFORE sending: the incoming
-            // transaction then shows "from miner-hd" automatically in the
-            // Core GUI and listtransactions when it lands — no post-hoc
-            // labeling pass needed. Same pattern labels any miner-N
-            // wallet payment with its source.
-            let _ = wbtc(
-                Some("miner-hd"),
-                &["setlabel", a, "tx-spam from miner-hd"],
-            );
+    std::thread::spawn(move || {
+        loop {
+            let addr = wbtc(Some("miner-hd"), &["getnewaddress"]);
+            if let Some(a) = &addr {
+                // Pre-label the receive address BEFORE sending: the incoming
+                // transaction then shows "from miner-hd" automatically in the
+                // Core GUI and listtransactions when it lands — no post-hoc
+                // labeling pass needed. Same pattern labels any miner-N
+                // wallet payment with its source.
+                let _ = wbtc(
+                    Some("miner-hd"),
+                    &["setlabel", a, "tx-spam from miner-hd"],
+                );
+            }
+            // sendtoaddress address amount "" "" subtractfeefromamount=true
+            let sent = addr.and_then(|a| {
+                wbtc(
+                    Some("miner-hd"),
+                    &["sendtoaddress", &a, "0.001", "", "", "true"],
+                )
+            });
+            if let Some(txid) = sent {
+                // Label the tx itself on the sent side (Core 25+); older Cores
+                // ignore the unknown RPC and the address label above carries
+                // the story.
+                let _ = wbtc(
+                    Some("miner-hd"),
+                    &["settxlabel", &txid, "miner-hd → miner-hd (tx-spam)"],
+                );
+            }
+            // Failures (e.g. the 25-unconfirmed-descendant limit) just skip one
+            // interval; the pool mines several regtest blocks per second.
+            std::thread::sleep(Duration::from_secs_f64(secs));
         }
-        // sendtoaddress address amount "" "" subtractfeefromamount=true
-        let sent = addr.and_then(|a| {
-            wbtc(
-                Some("miner-hd"),
-                &["sendtoaddress", &a, "0.001", "", "", "true"],
-            )
-        });
-        if let Some(txid) = sent {
-            // Label the tx itself on the sent side (Core 25+); older Cores
-            // ignore the unknown RPC and the address label above carries
-            // the story.
-            let _ = wbtc(
-                Some("miner-hd"),
-                &["settxlabel", &txid, "miner-hd → miner-hd (tx-spam)"],
-            );
-        }
-        // Failures (e.g. the 25-unconfirmed-descendant limit) just skip one
-        // interval; the pool mines several regtest blocks per second.
-        std::thread::sleep(Duration::from_secs_f64(secs));
     });
 }
 
@@ -2679,7 +2681,7 @@ fn run_coinjoin(height: u64, tip: &str, everyone: &[(String, u8, bool)]) {
     for _attempt in 0..2 {
         match build_join(height, tip, scenario, everyone) {
             Ok(built) => {
-                return submit_join(height, tip, scenario, label, built)
+                return submit_join(height, tip, scenario, label, built);
             }
             Err(e) => last_err = e,
         }
@@ -3304,7 +3306,9 @@ pub fn start_gui(
         }
     }
     if !attached && util::port_in_use(QT_RPC_PORT) {
-        println!("Qt node RPC port {QT_RPC_PORT} already in use — attaching to the running GUI.");
+        println!(
+            "Qt node RPC port {QT_RPC_PORT} already in use — attaching to the running GUI."
+        );
         attached = true;
     }
     if !attached {
@@ -3711,7 +3715,9 @@ pub fn start_reward_split(
                         && kick
                     {
                         let _ = btc(&["generatetoaddress", "1", &kick_addr]);
-                        println!("quorum verified: kick block mined, templates resume");
+                        println!(
+                            "quorum verified: kick block mined, templates resume"
+                        );
                     }
                 }
                 let summary = rates
