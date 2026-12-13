@@ -1,6 +1,6 @@
 [package]
 name = "gnostr-pool-ffi"
-version = "0.53.8"
+version = "0.54.0"
 edition = "2021"
 description = "Safe Rust bindings to the Kubo C FFI layer"
 license = "MIT OR Apache-2.0"
