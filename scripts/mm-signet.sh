@@ -148,9 +148,17 @@ for REMOTE in $REMOTES; do
   if ! ssh -T "$REMOTE" "cd '$RDIR' && git cat-file -e '$HEAD_SHA^{commit}'" \
       >/dev/null 2>&1; then
     say "HEAD $HEAD_SHA not on origin — streaming git bundle to $REMOTE"
-    git bundle create - HEAD --not origin/master \
-      | ssh -T "$REMOTE" "cd '$RDIR' && git bundle unbundle - >/dev/null" \
-      || fail "git bundle transfer to $REMOTE failed"
+    # Stage via a remote temp file: shell rc noise on some remotes reads
+    # or corrupts stdin before `git bundle unbundle -` sees the header.
+    BUNDLE_LOCAL=$(mktemp "${TMPDIR:-/tmp}/gnostr-mm-bundle.XXXXXX")
+    BUNDLE_REMOTE="/tmp/gnostr-mm-sync-$$.bundle"
+    git bundle create "$BUNDLE_LOCAL" HEAD --not origin/master \
+      || { rm -f "$BUNDLE_LOCAL"; fail "could not create git bundle"; }
+    ssh -T "$REMOTE" "cat > '$BUNDLE_REMOTE'" < "$BUNDLE_LOCAL" \
+      && ssh -T "$REMOTE" "cd '$RDIR' && git bundle unbundle '$BUNDLE_REMOTE' >/dev/null; rc=\$?; rm -f '$BUNDLE_REMOTE'; exit \$rc"
+    rc=$?
+    rm -f "$BUNDLE_LOCAL"
+    [ "$rc" -eq 0 ] || fail "git bundle transfer to $REMOTE failed"
   fi
   # The build logs to mm-build.log on the remote and its tail is
   # replayed here on failure — a `| tail` pipeline would mask cargo's
