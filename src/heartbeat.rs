@@ -51,6 +51,9 @@ pub struct HeartbeatSpec {
     pub enforce_anchor: String,
     pub swarm_port: Option<u16>,
     pub sv2_port: Option<u16>,
+    /// Miner's compressed secp256k1 payout pubkey (hex), binding
+    /// `payout-register` signatures to this libp2p peer ID.
+    pub payout_pubkey: Option<String>,
 }
 
 /// The deployment's cluster ID: SHA-256(label)[..16] when `--cluster-label`
@@ -198,6 +201,9 @@ pub fn render(
     if let Some(p) = spec.sv2_port {
         map.insert("sv2_port".into(), json!(p));
     }
+    if let Some(pk) = &spec.payout_pubkey {
+        map.insert("payout_pubkey".into(), json!(pk));
+    }
     if !neighbors.is_empty() {
         map.insert("neighbors".into(), json!(neighbors));
     }
@@ -249,6 +255,10 @@ mod tests {
             enforce_anchor: "warn".into(),
             swarm_port: Some(4201),
             sv2_port: None,
+            payout_pubkey: Some(
+                "02aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    .into(),
+            ),
         };
         let tip = ChainTip {
             height: 42,

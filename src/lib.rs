@@ -19,6 +19,7 @@ pub mod kubo_api;
 pub mod node_ops;
 pub mod orchestrator;
 pub mod paths;
+pub mod payout_reg;
 pub mod pool_server;
 pub mod pubsub;
 pub mod sidecars;

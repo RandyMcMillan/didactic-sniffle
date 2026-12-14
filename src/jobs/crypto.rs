@@ -40,6 +40,12 @@ impl JobKey {
         Self { secret, public }
     }
 
+    /// Wrap an existing secp256k1 secret key (e.g. a persisted payout key).
+    pub fn from_secret(secret: SecretKey) -> Self {
+        let public = PublicKey::from_secret_key(&Secp256k1::new(), &secret);
+        Self { secret, public }
+    }
+
     /// Compressed SEC encoding — 33 bytes, parity prefix 0x02/0x03
     /// (the toy hardcoded 0x02 and produced invalid keys half the time).
     pub fn public_key_compressed(&self) -> [u8; 33] {

@@ -1140,14 +1140,10 @@ fn ensure_rbitcoin_built() -> Option<PathBuf> {
 }
 
 /// Write a secret file (RPC cookie, SV2 authority key) owner-only.
-fn write_secret(path: &Path, content: &str) {
+pub fn write_secret(path: &Path, content: &str) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    if std::fs::write(path, content).is_ok() {
-        let _ = std::fs::set_permissions(
-            path,
-            std::fs::Permissions::from_mode(0o600),
-        );
-    }
+    std::fs::write(path, content)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
 /// 32 bytes of randomness as hex (SV2 TP authority secret).
@@ -1227,13 +1223,13 @@ pub fn ensure_chain_node(
         // RPC auth (Core-format cookie; rbitcoin accepts Basic against it)
         // and the SV2 TP authority key live in the datadir as 0600 files —
         // never in argv, where `ps` would show them.
-        write_secret(
+        let _ = write_secret(
             &data.join("rpc.cookie"),
             &format!("{RPC_USER}:{RPC_PASSWORD}"),
         );
         let key_path = data.join("sv2-authority.key");
         if !key_path.exists() {
-            write_secret(&key_path, &random_hex_32());
+            let _ = write_secret(&key_path, &random_hex_32());
         }
         let logf = std::fs::File::create(root().join("rbitcoin-node.log"))
             .expect("create rbitcoin-node.log");

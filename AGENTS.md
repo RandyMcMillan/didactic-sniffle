@@ -50,7 +50,9 @@ and a Core `bitcoind` wallet sidecar.
   `ipfs_node` + `swarm` (mesh node lifecycle), `sidecars` (heartbeat
   publisher, feeds, sidecar launches), `heartbeat` (v2 health-heartbeat
   JSON codec, per-deployment cluster IDs, chain-tip + GossipSub neighbor
-  gossip), `pool_server` (pleblottery launcher + TP
+  gossip), `payout_reg` (signed payout-address registration + in-process
+  test-vector reward derivation so miners without `bitcoind` are paid),
+  `pool_server` (pleblottery launcher + TP
   peering), `cpu_miner`, `dashboard`, `hashrate`, `time_sync`, `bft_time`,
   `topics` (pubsub codec), `pubsub` (HTTP transport: streaming sub +
   persistent-client publish), `jobs` (payout/audit pipeline: worker pool,

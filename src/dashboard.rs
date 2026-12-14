@@ -80,6 +80,7 @@ impl Dashboard {
             enforce_anchor: "off".into(),
             swarm_port: None,
             sv2_port: None,
+            payout_pubkey: None,
         };
         Self::start_with_spec(repo, assets, port, topics, spec)
     }

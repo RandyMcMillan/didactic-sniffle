@@ -78,6 +78,7 @@ fn main() {
             .unwrap_or_else(|_| "off".into()),
         swarm_port: None,
         sv2_port: None,
+        payout_pubkey: None,
     };
     let dash = match Dashboard::start_with_spec(
         std::path::Path::new(&repo),

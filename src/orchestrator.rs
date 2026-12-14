@@ -25,6 +25,44 @@ use clap::Parser;
 use std::process::Command;
 use std::sync::Arc;
 
+/// Bind a miner's payout pubkey into its heartbeat spec and start the
+/// signed `payout-register` publisher so pools can pay this miner even
+/// when it has no local Core `bitcoind`.
+fn wire_miner_payout(
+    spec: &mut crate::heartbeat::HeartbeatSpec,
+    node: &MeshNode,
+    net: crate::chain::ChainNet,
+    topics: &crate::topics::MeshTopics,
+) {
+    let home = paths::ipfs_home();
+    let Some(key) =
+        crate::payout_reg::load_or_create_payout_key(&home, &node.name)
+    else {
+        return;
+    };
+    spec.payout_pubkey = Some(crate::payout_reg::public_key_hex(&key));
+    let local_addr = std::fs::read_to_string(home.join("reward-accounts.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| {
+            v.get(&spec.ident)
+                .and_then(|a| a.as_str())
+                .map(String::from)
+        });
+    let addr = local_addr.or_else(|| {
+        crate::payout_reg::derive_peer_reward_address(&node.peer, net)
+    });
+    if let Some(address) = addr {
+        crate::payout_reg::start_miner_payout_publisher(
+            node.api,
+            spec.clone(),
+            address,
+            key,
+            topics,
+        );
+    }
+}
+
 /// Boot one miner node and join a running mesh through the given peer.
 ///
 /// Mirrors the cluster mode's per-node wiring (topics, time sync, hashrate
@@ -116,21 +154,24 @@ pub fn connect_only(
         btc_node.chain.as_str(),
         &args.enforce_anchor,
     );
+    let mut hb_spec = crate::heartbeat::HeartbeatSpec {
+        name: node.name.clone(),
+        ident: ident.clone(),
+        peer: node.peer.clone(),
+        role: "miner".into(),
+        cluster: cluster_id.to_string(),
+        chain: btc_node.chain.clone(),
+        scope: args.net().mesh_scope(&args.signetchallenge),
+        proto_id: topics.proto_id.clone(),
+        private: topics.key.is_some(),
+        enforce_anchor: args.enforce_anchor.clone(),
+        swarm_port: Some(node.swarm),
+        sv2_port: None,
+        payout_pubkey: None,
+    };
+    wire_miner_payout(&mut hb_spec, &node, args.net(), topics);
     sidecars::heartbeat(
-        crate::heartbeat::HeartbeatSpec {
-            name: node.name.clone(),
-            ident: ident.clone(),
-            peer: node.peer.clone(),
-            role: "miner".into(),
-            cluster: cluster_id.to_string(),
-            chain: btc_node.chain.clone(),
-            scope: args.net().mesh_scope(&args.signetchallenge),
-            proto_id: topics.proto_id.clone(),
-            private: topics.key.is_some(),
-            enforce_anchor: args.enforce_anchor.clone(),
-            swarm_port: Some(node.swarm),
-            sv2_port: None,
-        },
+        hb_spec,
         node.handle.clone(),
         paths::ipfs_home(),
         topics,
@@ -328,21 +369,35 @@ pub fn cluster_mesh(
             &args.enforce_anchor,
         );
         let is_pool = n.name.starts_with("pool-");
+        let mut hb_spec = crate::heartbeat::HeartbeatSpec {
+            name: n.name.clone(),
+            ident,
+            peer: n.peer.clone(),
+            role: if is_pool { "pool" } else { "miner" }.into(),
+            cluster: cluster_id.to_string(),
+            chain: btc_node.chain.clone(),
+            scope: args.net().mesh_scope(&args.signetchallenge),
+            proto_id: topics.proto_id.clone(),
+            private: topics.key.is_some(),
+            enforce_anchor: args.enforce_anchor.clone(),
+            swarm_port: Some(n.swarm),
+            sv2_port: is_pool.then_some(pool_server::SV2_LISTEN_PORT),
+            payout_pubkey: None,
+        };
+        if is_pool {
+            if n.name == "pool-1" {
+                crate::payout_reg::start_pool_payout_registry(
+                    n.api,
+                    paths::ipfs_home(),
+                    args.net(),
+                    topics,
+                );
+            }
+        } else {
+            wire_miner_payout(&mut hb_spec, n, args.net(), topics);
+        }
         sidecars::heartbeat(
-            crate::heartbeat::HeartbeatSpec {
-                name: n.name.clone(),
-                ident,
-                peer: n.peer.clone(),
-                role: if is_pool { "pool" } else { "miner" }.into(),
-                cluster: cluster_id.to_string(),
-                chain: btc_node.chain.clone(),
-                scope: args.net().mesh_scope(&args.signetchallenge),
-                proto_id: topics.proto_id.clone(),
-                private: topics.key.is_some(),
-                enforce_anchor: args.enforce_anchor.clone(),
-                swarm_port: Some(n.swarm),
-                sv2_port: is_pool.then_some(pool_server::SV2_LISTEN_PORT),
-            },
+            hb_spec,
             n.handle.clone(),
             paths::ipfs_home(),
             topics,
