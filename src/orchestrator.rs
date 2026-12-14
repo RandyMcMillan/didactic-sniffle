@@ -161,15 +161,16 @@ pub fn connect_only(
     }
 
     // This node's claimed index is its nonce partition (start = index-1,
-    // stride = --miners); --nonce-start overrides the start.
+    // stride = --nonce-stride or --miners); --nonce-start overrides start.
     let idx: u32 = node.name["miner-".len()..].parse().unwrap_or(1);
     let nonce_start = args.nonce_start.unwrap_or(idx - 1);
+    let nonce_stride = args.nonce_stride.unwrap_or(args.miners);
     println!("Pool is live. Starting miner (Ctrl-C to stop)...");
     cpu_miner::start_cpu_miner(
         &node.name,
         node.api,
         nonce_start,
-        args.miners,
+        nonce_stride,
         gaps_toml,
         args.cpu_percent,
         delay_ms,
@@ -219,8 +220,10 @@ pub fn cluster_mesh(
         };
         nodes.push(node);
     }
-    // One mesh node per declared miner — --miners N really runs N miners.
-    for _ in 0..args.miners {
+    // One mesh node per declared miner — --miners N really runs N miners;
+    // --no-mine runs a pool/verifier-only cluster (remote miners join).
+    let local_miners = if args.no_mine { 0 } else { args.miners };
+    for _ in 0..local_miners {
         let Some(node) = ipfs_node::claim_and_start(
             NodeKind::Miner,
             &mut skip,
@@ -470,18 +473,29 @@ pub fn start_mining_stack(
     }
 
     if miner_nodes.is_empty() {
-        eprintln!(
-            "no miner node (IPFS disabled); pool is running, Ctrl-C to stop."
-        );
+        if args.no_mine {
+            println!(
+                "--no-mine: pool + verifier running with no local CPU \
+                 miners (remote miners join via --connect / --join); \
+                 Ctrl-C to stop."
+            );
+        } else {
+            eprintln!(
+                "no miner node (IPFS disabled); pool is running, Ctrl-C to stop."
+            );
+        }
         return;
     }
     // One CPU miner per miner node, each with its own nonce partition
     // (nonce-partition rule): without --mixed, position j hashes
-    // start = nonce_start + j with stride N over the full (or --gaps) space;
-    // with --mixed, even positions run the full range as a class (stride =
-    // class size) and odd positions run the gap ranges with theirs.
+    // start = nonce_start + j with stride N (or --nonce-stride when set
+    // to coordinate with remote machines) over the full (or --gaps)
+    // space; with --mixed, even positions run the full range as a class
+    // (stride = class size) and odd positions run the gap ranges with
+    // theirs.
     let n = miner_nodes.len() as u32;
     let base = args.nonce_start.unwrap_or(0);
+    let local_stride = args.nonce_stride.unwrap_or(n);
     println!("Pool is live. Starting {n} miner(s) (Ctrl-C to stop)...");
     let mut j: u32 = 0;
     for miner in miner_nodes {
@@ -492,7 +506,7 @@ pub fn start_mining_stack(
                 (base + j / 2, n / 2, gaps_toml)
             }
         } else {
-            (base + j, n, gaps_toml)
+            (base + j, local_stride, gaps_toml)
         };
         j += 1;
         let name = miner.name.clone();

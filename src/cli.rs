@@ -109,6 +109,20 @@ pub struct Args {
     #[arg(long, help_heading = "Mining")]
     pub nonce_start: Option<u32>,
 
+    /// Nonce stride across ALL miners in the deployment, including
+    /// remote machines.
+    ///
+    /// Defaults to the local miner count. Set the SAME stride on every
+    /// machine (e.g. 3) and a distinct --nonce-start per machine (0, 1,
+    /// 2) so local and remote CPU miners never grind the same nonces.
+    /// Not compatible with --mixed.
+    #[arg(
+        long,
+        help_heading = "Mining",
+        value_parser = clap::value_parser!(u32).range(1..)
+    )]
+    pub nonce_stride: Option<u32>,
+
     /// Segregate this mesh onto a private protocol channel.
     ///
     /// Every node started with the SAME string forms one mesh that only
@@ -254,7 +268,11 @@ pub struct Args {
     )]
     pub signetchallenge: String,
 
-    /// Mesh node only, do not mine.
+    /// Run no local CPU miners.
+    ///
+    /// In cluster mode, boots the chain, pool nodes, pool server, and
+    /// verifier only (remote miners join via --connect or --join). In
+    /// --connect / --join mode, joins the mesh without cpu_miner_sv2.
     #[arg(long, help_heading = "Lifecycle")]
     pub no_mine: bool,
 
@@ -397,12 +415,8 @@ impl Args {
 }
 
 pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
-    if args.miners < 1 {
-        eprintln!("--miners must be a positive integer");
-        std::process::exit(1);
-    }
-    if args.mixed && args.miners < 2 {
-        eprintln!("--mixed requires --miners 2 or more");
+    if let Err(e) = validate_mining_flags(args) {
+        eprintln!("{e}");
         std::process::exit(1);
     }
     if let Some(p) = args.protocol.as_deref() {
@@ -467,9 +481,26 @@ pub fn validate_conf_file(
     Ok(())
 }
 
+/// Cross-flag checks for the local miner set and nonce partitioning.
+pub fn validate_mining_flags(args: &Args) -> Result<(), String> {
+    if args.miners < 1 {
+        return Err("--miners must be a positive integer".into());
+    }
+    if args.mixed && args.miners < 2 {
+        return Err("--mixed requires --miners 2 or more".into());
+    }
+    if args.mixed && args.nonce_stride.is_some() {
+        return Err("--nonce-stride cannot be combined with --mixed".into());
+    }
+    if args.no_mine && args.mixed {
+        return Err("--mixed requires local miners (remove --no-mine)".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{validate_conf_file, Args};
+    use super::{validate_conf_file, validate_mining_flags, Args};
     use clap::CommandFactory;
 
     /// The rendered help (short AND long) must wrap within 80 columns on
@@ -579,5 +610,46 @@ mod tests {
         assert!(!parse(&["--join", "--pools", "2"]).is_connect_only());
         assert!(!parse(&["--connect", "12D3KooW", "--pools", "1"])
             .is_connect_only());
+    }
+
+    /// --nonce-stride defaults to unset, rejects 0, and conflicts with
+    /// --mixed; --no-mine conflicts with --mixed.
+    #[test]
+    fn nonce_stride_and_no_mine_flags_validate() {
+        use clap::Parser;
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["x"];
+            argv.extend_from_slice(extra);
+            Args::try_parse_from(argv)
+        };
+        let default = parse(&[]).unwrap();
+        assert_eq!(default.nonce_stride, None);
+        assert!(validate_mining_flags(&default).is_ok());
+
+        let pool_only = parse(&["--pools", "2", "--no-mine"]).unwrap();
+        assert!(pool_only.no_mine);
+        assert!(validate_mining_flags(&pool_only).is_ok());
+
+        let remote = parse(&[
+            "--connect",
+            "12D3KooW",
+            "--nonce-start",
+            "1",
+            "--nonce-stride",
+            "3",
+        ])
+        .unwrap();
+        assert_eq!(remote.nonce_start, Some(1));
+        assert_eq!(remote.nonce_stride, Some(3));
+        assert!(validate_mining_flags(&remote).is_ok());
+
+        assert!(parse(&["--nonce-stride", "0"]).is_err());
+        let mixed_stride =
+            parse(&["--mixed", "--miners", "2", "--nonce-stride", "3"])
+                .unwrap();
+        assert!(validate_mining_flags(&mixed_stride).is_err());
+        let no_mine_mixed =
+            parse(&["--no-mine", "--mixed", "--miners", "2"]).unwrap();
+        assert!(validate_mining_flags(&no_mine_mixed).is_err());
     }
 }
