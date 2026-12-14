@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Network — gnostr-pool</title>
-    <link rel="preload" href="style.css?v=68" as="style">
-    <link rel="stylesheet" href="style.css?v=68">
+    <link rel="preload" href="style.css?v=69" as="style">
+    <link rel="stylesheet" href="style.css?v=69">
     <link rel="icon" type="image/svg+xml" href="gnostr.svg">
 </head>
 <body data-view="network">
@@ -26,18 +26,26 @@
         <div class="grid">
             <div class="card span2">
                 <h2>Pool Mesh</h2>
+                <div id="mesh-status"></div>
                 <div id="mesh-wrap">
                     <canvas id="mesh-graph" width="1060" height="380"></canvas>
                     <div id="mesh-detail" class="hidden">
                         <div class="md-head"><span id="md-title"></span><button id="md-close" title="close">&times;</button></div>
                         <dl class="peer-detail">
                             <dt>Peer ID</dt><dd id="md-peer" class="copyable" title="click to copy"></dd>
+                            <dt>Role</dt><dd id="md-role">—</dd>
+                            <dt>Cluster</dt><dd id="md-cluster">—</dd>
+                            <dt>Build</dt><dd id="md-build">—</dd>
+                            <dt>Scope</dt><dd id="md-scope">—</dd>
+                            <dt>Chain tip</dt><dd id="md-tip" class="copyable">—</dd>
+                            <dt>Anchor mode</dt><dd id="md-anchor">—</dd>
+                            <dt>SV2</dt><dd id="md-sv2">—</dd>
                             <dt>Latency</dt><dd id="md-latency">—</dd>
                             <dt>Bandwidth</dt><dd id="md-bw">—</dd>
-                            <dt>Agent</dt><dd id="md-agent">—</dd>
                             <dt>Topics</dt><dd id="md-topics">—</dd>
                         </dl>
                         <div id="md-miner"></div>
+                        <h3 class="md-sub">Listen addresses</h3>
                         <div id="md-addrs"></div>
                         <a id="md-peers-link" class="md-link" href="peers.html" target="_blank" rel="noopener">Open in Peers tab &rarr;</a>
                     </div>
@@ -47,6 +55,6 @@
         </div>
     </main>
 
-    <script src="app.js?v=68"></script>
+    <script src="app.js?v=69"></script>
 </body>
 </html>

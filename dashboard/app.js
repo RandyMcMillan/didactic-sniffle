@@ -156,6 +156,17 @@ const state = {
     nodeChain: {},       // peerId -> chain from its heartbeats
     localChain: null,    // the chain THIS dashboard mines (own heartbeat)
     localIdent: null,    // our own fingerprinted ident (own heartbeat)
+    nodeRole: {},        // peerId -> "pool" | "miner" | "dashboard" (v2)
+    nodeCluster: {},     // peerId -> deployment cluster id (v2)
+    localCluster: null,  // cluster id of THIS deployment (own heartbeat)
+    nodeTip: {},         // peerId -> {height, hash, chainwork} (v2)
+    nodeScope: {},       // peerId -> mesh scope (v2)
+    nodePrivate: {},     // peerId -> bool (--protocol namespace, v2)
+    nodeEnforceAnchor: {}, // peerId -> "off" | "warn" | "on" (v2)
+    nodeSv2Port: {},     // peerId -> downstream SV2 port (pool nodes, v2)
+    meshNeighbors: {},   // "a|b" -> true (direct GossipSub edges from v2)
+    foreignPeers: {},    // peerId -> true when heartbeat carries another chain
+    showInfra: false,    // show non-pool DHT/relay swarm peers on the graph
     messages: [],        // newest-first feed, capped
     bwHistory: [],       // {t, in, out} deltas
 };
@@ -218,6 +229,14 @@ function saveState() {
             nodes: keep(state.nodes, prev.nodes),
             edges: keep(state.edges, prev.edges),
             topicPeers: keep(state.topicPeers, prev.topicPeers),
+            nodeRole: keep(state.nodeRole, prev.nodeRole),
+            nodeCluster: keep(state.nodeCluster, prev.nodeCluster),
+            nodeTip: keep(state.nodeTip, prev.nodeTip),
+            nodeScope: keep(state.nodeScope, prev.nodeScope),
+            nodePrivate: keep(state.nodePrivate, prev.nodePrivate),
+            nodeEnforceAnchor: keep(state.nodeEnforceAnchor, prev.nodeEnforceAnchor),
+            nodeSv2Port: keep(state.nodeSv2Port, prev.nodeSv2Port),
+            meshNeighbors: keep(state.meshNeighbors, prev.meshNeighbors),
             mempool: state.lastMempool || prev.mempool || null,
             mpHistory: mp.history.length ? mp.history.slice(-MP_MAX_HISTORY) : (prev.mpHistory || []),
         }));
@@ -250,6 +269,14 @@ function loadState() {
     state.nodes = snap.nodes || {};
     state.edges = snap.edges || {};
     state.topicPeers = snap.topicPeers || {};
+    state.nodeRole = snap.nodeRole || {};
+    state.nodeCluster = snap.nodeCluster || {};
+    state.nodeTip = snap.nodeTip || {};
+    state.nodeScope = snap.nodeScope || {};
+    state.nodePrivate = snap.nodePrivate || {};
+    state.nodeEnforceAnchor = snap.nodeEnforceAnchor || {};
+    state.nodeSv2Port = snap.nodeSv2Port || {};
+    state.meshNeighbors = snap.meshNeighbors || {};
     if (VIEW === "mempool") {
         mp.history = Array.isArray(snap.mpHistory) ? snap.mpHistory.slice(-MP_MAX_HISTORY) : [];
         if (snap.mempool) handleMempool(snap.mempool);
@@ -811,10 +838,13 @@ async function fetchPeerDetail(peer, addr) {
     const d = { when: Date.now() };
     peerDetails[peer] = d;
     const jobs = [];
-    const api = apiPortForName(state.names[peer]) || apiPortForSwarmAddr(addr);
+    const api = isLocalDeploymentNode(peer)
+        ? (apiPortForName(state.names[peer]) || apiPortForSwarmAddr(addr))
+        : null;
     if (api) {
         jobs.push(peerApi(api, "/id").then((id) => {
-            d.agent = fmtAgent(id.AgentVersion);
+            if (id.ID && id.ID !== peer) return;
+            d.agent = state.peerVersion[peer] || fmtAgent(id.AgentVersion);
             d.addrs = id.Addresses || [];
         }));
         jobs.push(peerApi(api, "/stats/bw").then((bw) => { d.bw = bw; }));
@@ -1190,6 +1220,34 @@ async function peerApi(port, path) {
     }
 }
 
+// True when a peer belongs to THIS machine's deployment (or predates v2
+// cluster IDs), so loopback API port mapping is valid for it.
+function isLocalDeploymentNode(id) {
+    if (!state.localCluster) return true;
+    const c = state.nodeCluster[id];
+    return !c || c === state.localCluster;
+}
+
+// Chain agreement against our own tip (v2 `tip` heartbeats):
+//   "fork"    — same height, different block hash (diverged chains)
+//   "behind"  — >2 blocks behind our tip (still syncing)
+//   "ahead"   — >2 blocks ahead of our tip (we are behind / possible fork)
+//   "synced"  — within 2 blocks of our tip
+//   "unknown" — no tip reported yet
+function chainStatus(peer) {
+    if (state.foreignPeers[peer]) return "foreign";
+    const mine = state.self && state.nodeTip[state.self.ID];
+    const theirs = state.nodeTip[peer];
+    if (!mine || !theirs) return "unknown";
+    if (mine.height === theirs.height) {
+        return mine.hash === theirs.hash ? "synced" : "fork";
+    }
+    if (theirs.height < mine.height) {
+        return mine.height - theirs.height <= 2 ? "synced" : "behind";
+    }
+    return theirs.height - mine.height <= 2 ? "synced" : "ahead";
+}
+
 async function refreshTopology() {
     const nodes = {};
     const edges = {};
@@ -1207,7 +1265,11 @@ async function refreshTopology() {
     };
     const enqueue = (id, addr) => {
         if (!id || nodes[id]) return;
-        const api = apiPortForName(state.names[id]) || apiPortForSwarmAddr(addr);
+        // Loopback port mapping (5101+/5201+) only exists on THIS machine;
+        // a remote deployment also has pool-1 / miner-1 on those ports.
+        const api = isLocalDeploymentNode(id)
+            ? (apiPortForName(state.names[id]) || apiPortForSwarmAddr(addr))
+            : null;
         if (api && !queuedApi.has(api)) {
             queuedApi.add(api);
             queue.push({ id, api });
@@ -1217,7 +1279,14 @@ async function refreshTopology() {
     };
     state.peers.forEach((p) => {
         if (isStale(p.Peer)) return; // heartbeat went quiet: off the graph
-        if (!isPoolPeer(p.Peer)) return; // DHT/relay noise: off the graph
+        if (!isPoolPeer(p.Peer)) {
+            // DHT/relay infrastructure is hidden unless the operator asks.
+            if (state.showInfra) {
+                nodes[p.Peer] = { infra: true };
+                if (selfId) edge(selfId, p.Peer);
+            }
+            return;
+        }
         if (selfId) edge(selfId, p.Peer);
         enqueue(p.Peer, p.Addr);
     });
@@ -1238,6 +1307,9 @@ async function refreshTopology() {
             try {
                 const id = await peerApi(n.api, "/id");
                 const pid = id.ID;
+                // A tunneled 127.0.0.1 port can belong to a different node;
+                // never attribute its vitals or edges to the wrong peer.
+                if (pid !== n.id) return;
                 // Capture vitals during the walk so the detail panel and the
                 // stale log have data even for nodes our own daemon never
                 // connected to directly.
@@ -1281,6 +1353,18 @@ async function refreshTopology() {
         }));
     }
 
+    // Merge v2 heartbeat-reported GossipSub neighbors: this is what lets
+    // the Pool Mesh draw REMOTE-to-REMOTE edges even though the browser
+    // cannot reach another machine's loopback CoreAPI.
+    for (const key of Object.keys(state.meshNeighbors)) {
+        const [a, b] = key.split("|");
+        if (isStale(a) || isStale(b)) continue;
+        if (!isPoolPeer(a) || !isPoolPeer(b)) continue;
+        edge(a, b).gossip = true;
+        if (!nodes[a]) nodes[a] = { leaf: true };
+        if (!nodes[b]) nodes[b] = { leaf: true };
+    }
+
     // Merge over the last known graph instead of replacing it: on a fresh
     // page load the first walks run before the peer/topic polls have
     // answered, so the walk sees an empty mesh and would blank the graph
@@ -1298,14 +1382,74 @@ async function refreshTopology() {
     drawMesh();
 }
 
+function meshNodeRole(id) {
+    if (state.nodeRole[id]) return state.nodeRole[id];
+    const name = state.names[id] || "";
+    if (name.startsWith("pool-")) return "pool";
+    if (name.startsWith("miner-")) return "miner";
+    if (name.startsWith("dashboard")) return "dashboard";
+    return state.nodes[id] && state.nodes[id].infra ? "infra" : "other";
+}
+
+function shortNodeName(id) {
+    const name = (state.names[id] || "").split("@")[0];
+    if (name) return name;
+    return state.nodes[id] && state.nodes[id].infra ? "dht/relay" : shortPeer(id);
+}
+
 function drawMeshLegend() {
     const legend = el("mesh-legend");
     if (!legend) return;
     legend.innerHTML = Object.entries(TOPIC_COLORS)
         .map(([t, c]) => "<span><span class='swatch' style='background:" + c + "'></span>" + shortTopic(t) + "</span>")
         .join("") +
-        "<span><span class='swatch' style='background:var(--border)'></span>swarm link</span>" +
-        "<span><span class='swatch' style='background:" + THEME.machineForeign + "'></span>remote machine</span>";
+        "<span><span class='swatch' style='background:var(--border)'></span>swarm / gossip link</span>" +
+        "<span><span class='swatch ring-swatch' style='border-color:" + THEME.accent2 + "'></span>pool</span>" +
+        "<span><span class='swatch ring-swatch' style='border-color:" + THEME.accent + "'></span>miner</span>" +
+        "<span><span class='swatch ring-swatch dashed' style='border-color:#ff9100'></span>chain fork</span>" +
+        "<span><span class='swatch ring-swatch dashed' style='border-color:" + THEME.chainForeign + "'></span>foreign chain</span>";
+}
+
+// Status strip above the graph: mesh scope, public vs --protocol private
+// namespace, anchor enforcement, and chain-agreement summary.
+function renderMeshStatus() {
+    const bar = el("mesh-status");
+    if (!bar) return;
+    const selfId = state.self && state.self.ID;
+    const priv = !!(selfId && state.nodePrivate[selfId]);
+    const scope = (selfId && state.nodeScope[selfId]) || wireChain || "detecting…";
+    const anchor = (selfId && state.nodeEnforceAnchor[selfId]) || "off";
+    const counts = { synced: 0, fork: 0, behind: 0, ahead: 0, foreign: 0 };
+    Object.keys(state.nodes).forEach((id) => {
+        if (meshNodeRole(id) === "infra") return;
+        const s = chainStatus(id);
+        if (s in counts) counts[s]++;
+    });
+    const chainBadge = counts.fork
+        ? "<span class='mesh-badge bad'>CHAIN FORK (" + counts.fork + ")</span>"
+        : (counts.behind + counts.ahead)
+            ? "<span class='mesh-badge warn'>SYNCING (" + (counts.behind + counts.ahead) + " behind/ahead)</span>"
+            : counts.synced
+                ? "<span class='mesh-badge ok'>CHAIN IN SYNC (" + counts.synced + " nodes)</span>"
+                : "<span class='mesh-badge'>awaiting tips…</span>";
+    bar.innerHTML =
+        "<span class='mesh-badge'>scope <b>" + scope + "</b></span>" +
+        (priv
+            ? "<span class='mesh-badge private'>PRIVATE MESH (--protocol)</span>"
+            : "<span class='mesh-badge'>public namespace</span>") +
+        "<span class='mesh-badge'>anchor: <b>" + anchor + "</b></span>" +
+        chainBadge +
+        (counts.foreign ? "<span class='mesh-badge bad'>" + counts.foreign + " foreign quarantined</span>" : "") +
+        "<label class='mesh-infra-toggle'><input type='checkbox' id='mesh-show-infra'" +
+        (state.showInfra ? " checked" : "") + "> show DHT / relays</label>";
+    const toggle = el("mesh-show-infra");
+    if (toggle && !toggle.dataset.bound) {
+        toggle.dataset.bound = "1";
+        toggle.addEventListener("change", () => {
+            state.showInfra = toggle.checked;
+            refreshTopology();
+        });
+    }
 }
 
 // Pool Mesh placeholder: the gnostr logo sits in the canvas, dimmed, until
@@ -1320,6 +1464,7 @@ meshLogo.onload = () => {
 function drawMesh() {
     const cv = el("mesh-graph");
     if (!cv) return; // pages without the mesh canvas (messages, topics)
+    renderMeshStatus();
     // The layout stretches the canvas (network page: fills the viewport
     // above the Swarm Peers card). Keep the buffer matched to the CSS
     // size at the device pixel ratio so the graph stays crisp instead of
@@ -1337,44 +1482,156 @@ function drawMesh() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
 
-    const ids = Object.keys(state.nodes);
-    const cx = W / 2, cy = H / 2;
-    const R = Math.min(W, H) / 2 - 46;
-    state.meshSpots = []; // clickable node positions for copy-to-clipboard
+    const ids = Object.keys(state.nodes).filter((id) => !isStale(id));
+    state.meshSpots = [];
 
     if (ids.length < 2) {
         if (meshLogo.complete && meshLogo.naturalWidth) {
             const s = Math.min(W, H) * 0.55;
             ctx.globalAlpha = 0.22;
-            ctx.drawImage(meshLogo, cx - s / 2, cy - s / 2, s, s);
+            ctx.drawImage(meshLogo, W / 2 - s / 2, H / 2 - s / 2, s, s);
             ctx.globalAlpha = 1;
         }
         drawMeshLegend();
         return;
     }
 
-    // Circle layout; self sits in the circle like any other node.
-    const pos = {};
-    ids.forEach((id, i) => {
-        const angle = (i / Math.max(1, ids.length)) * 2 * Math.PI - Math.PI / 2;
-        pos[id] = { x: cx + R * Math.cos(angle), y: cy + R * Math.sin(angle) };
+    // Stable cluster-grouped layout: one box per deployment (this machine
+    // first, then remote clusters alphabetically), nodes ordered by role
+    // (dashboard, pools, miners) then numeric name so positions never
+    // jump around between 5s refreshes.
+    const roleRank = { dashboard: 0, pool: 1, miner: 2, other: 3, infra: 4 };
+    const groups = {};
+    ids.forEach((id) => {
+        const key = state.nodeCluster[id] ||
+            (state.nodes[id].infra ? "__infra__" : "__unknown__");
+        (groups[key] || (groups[key] = [])).push(id);
+    });
+    const keys = Object.keys(groups).sort((a, b) => {
+        if (a === state.localCluster) return -1;
+        if (b === state.localCluster) return 1;
+        const rank = (k) => (k === "__unknown__" ? 2 : k === "__infra__" ? 3 : 1);
+        return rank(a) - rank(b) || a.localeCompare(b);
+    });
+    keys.forEach((k) => {
+        groups[k].sort((a, b) => {
+            const ra = roleRank[meshNodeRole(a)] ?? 3;
+            const rb = roleRank[meshNodeRole(b)] ?? 3;
+            if (ra !== rb) return ra - rb;
+            const na = shortNodeName(a), nb = shortNodeName(b);
+            return na.localeCompare(nb, undefined, { numeric: true }) || a.localeCompare(b);
+        });
     });
 
-    state.meshSpots = []; // clickable node positions for copy-to-clipboard
+    const CELL_W = 96, CELL_H = 64, PAD = 14, HEADER = 28, GAP = 18;
+    const boxes = keys.map((k) => {
+        const members = groups[k];
+        const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(members.length * 1.5))));
+        const rows = Math.ceil(members.length / cols);
+        return {
+            key: k,
+            members,
+            cols,
+            w: Math.max(150, cols * CELL_W + PAD * 2),
+            h: HEADER + rows * CELL_H + PAD,
+        };
+    });
+    // Flow boxes left-to-right across the available width.
+    const maxRowW = Math.max(280, W - 24);
+    let rowW = 0, rowH = 0, totalH = 12;
+    const rowsOfBoxes = [];
+    let cur = [];
+    boxes.forEach((b) => {
+        if (cur.length && rowW + GAP + b.w > maxRowW) {
+            rowsOfBoxes.push({ boxes: cur, w: rowW, h: rowH });
+            totalH += rowH + GAP;
+            cur = []; rowW = 0; rowH = 0;
+        }
+        cur.push(b);
+        rowW += (cur.length > 1 ? GAP : 0) + b.w;
+        rowH = Math.max(rowH, b.h);
+    });
+    if (cur.length) {
+        rowsOfBoxes.push({ boxes: cur, w: rowW, h: rowH });
+        totalH += rowH;
+    }
+    const scale = Math.min(1, (H - 12) / Math.max(1, totalH));
+    let y = Math.max(6, (H - totalH * scale) / 2);
+    const pos = {};
+    rowsOfBoxes.forEach((r) => {
+        let x = Math.max(8, (W - r.w * scale) / 2);
+        r.boxes.forEach((b) => {
+            b.x = x; b.y = y;
+            b.members.forEach((id, i) => {
+                const col = i % b.cols, row = Math.floor(i / b.cols);
+                const usedCols = Math.min(b.cols, b.members.length - row * b.cols);
+                const rowOffset = ((b.cols - usedCols) * CELL_W) / 2;
+                pos[id] = {
+                    x: x + (PAD + rowOffset + col * CELL_W + CELL_W / 2) * scale,
+                    y: y + (HEADER + row * CELL_H + 24) * scale,
+                };
+            });
+            x += (b.w + GAP) * scale;
+        });
+        y += (r.h + GAP) * scale;
+    });
 
-    // Edges: gray thin line for a bare swarm connection, one colored curve
-    // per shared pubsub topic. Edges stay dim; hovering a node brightens
-    // exactly the edges that touch it.
+    // Cluster containers + headers.
+    boxes.forEach((b) => {
+        const isLocal = b.key === state.localCluster;
+        const isSpecial = b.key.startsWith("__");
+        const label = isLocal
+            ? "this machine · " + b.key
+            : isSpecial
+                ? (b.key === "__infra__" ? "infrastructure (DHT / relays)" : "pre-v2 nodes (no cluster id)")
+                : "cluster " + b.key;
+        const statuses = b.members.map(chainStatus);
+        const badge = statuses.includes("fork") || statuses.includes("foreign")
+            ? { text: statuses.includes("fork") ? "CHAIN FORK" : "FOREIGN CHAIN", color: THEME.chainForeign }
+            : statuses.includes("behind") || statuses.includes("ahead")
+                ? { text: "SYNCING", color: THEME.slew }
+                : statuses.includes("synced")
+                    ? { text: "IN SYNC", color: THEME.accent }
+                    : null;
+        const bx = b.x, by = b.y, bw2 = b.w * scale, bh2 = b.h * scale;
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = THEME.panel;
+        ctx.strokeStyle = isLocal ? THEME.meshPeer : THEME.border;
+        ctx.lineWidth = isLocal ? 1.4 : 1;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(bx, by, bw2, bh2, 8);
+        else ctx.rect(bx, by, bw2, bh2);
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = isLocal ? THEME.fg : THEME.dim;
+        ctx.font = "600 " + Math.max(9, 11 * scale) + "px ui-monospace, Menlo, monospace";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, bx + 10 * scale, by + 14 * scale);
+        if (badge) {
+            ctx.fillStyle = badge.color;
+            ctx.font = "700 " + Math.max(8, 10 * scale) + "px ui-monospace, Menlo, monospace";
+            ctx.textAlign = "right";
+            ctx.fillText(badge.text, bx + bw2 - 10 * scale, by + 14 * scale);
+        }
+        ctx.restore();
+    });
+
+    // Edges: gray thin line for a bare swarm/gossip connection, one colored
+    // curve per shared pubsub topic. Hovering a node brightens its edges.
     const hover = state.meshHover || null;
     Object.values(state.edges).forEach((e) => {
         const pa = pos[e.a], pb = pos[e.b];
         if (!pa || !pb) return;
         const hot = hover && (e.a === hover || e.b === hover);
-        ctx.globalAlpha = hot ? 1 : 0.22;
+        ctx.globalAlpha = hot ? 1 : 0.25;
         const topics = Object.keys(e.topics);
         if (!topics.length) {
             ctx.strokeStyle = hot ? THEME.edgeHot : THEME.border;
-            ctx.lineWidth = hot ? 1.6 : 1;
+            ctx.lineWidth = (hot ? 1.6 : 1) * scale;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
             ctx.lineTo(pb.x, pb.y);
@@ -1385,11 +1642,11 @@ function drawMesh() {
         let offset = -((topics.length - 1) / 2);
         topics.forEach((t) => {
             ctx.strokeStyle = topicColor(t) || THEME.border;
-            ctx.lineWidth = hot ? 2.4 : 1.6;
+            ctx.lineWidth = (hot ? 2.4 : 1.5) * scale;
             ctx.beginPath();
             ctx.moveTo(pa.x, pa.y);
-            const mx = (pa.x + pb.x) / 2 + offset * 6;
-            const my = (pa.y + pb.y) / 2 + offset * 6;
+            const mx = (pa.x + pb.x) / 2 + offset * 6 * scale;
+            const my = (pa.y + pb.y) / 2 + offset * 6 * scale;
             ctx.quadraticCurveTo(mx, my, pb.x, pb.y);
             ctx.stroke();
             offset += 1;
@@ -1397,76 +1654,67 @@ function drawMesh() {
         ctx.globalAlpha = 1;
     });
 
-    // Nodes on top of edges. Pool/miner nodes get their role glyph stroked
-    // inside the circle (same path data as the inline SVG icons).
+    // Nodes on top of edges, with role glyph + readable name label.
     const POOL_PATH = new Path2D("M8 2 C8 2 3.5 7 3.5 10 a4.5 4.5 0 0 0 9 0 C12.5 7 8 2 8 2 Z");
     const MINER_PATH = new Path2D("M3 13 L9 7 M6.5 8.5 C7 5 10 2.8 13.5 2.5 C13 6 10.5 8.7 7.2 9.3 Z");
     ids.forEach((id) => {
         const p = pos[id];
+        if (!p) return;
         const isSelf = state.self && id === state.self.ID;
-        const nodeChain = state.nodeChain[id];
-        // A node heartbeating a different chain (misconfigured peer) is
-        // drawn dashed in the foreign color — visible, but never mistaken
-        // for a member of this mesh.
-        const foreignChain = nodeChain && state.localChain &&
-            nodeChain !== state.localChain;
-        // A node whose ident fingerprint differs from ours belongs to
-        // ANOTHER MACHINE of the same mesh: same chain, different pool of
-        // nodes. Dotted ring so the two machines read separately even
-        // when their short names collide (two "pool-1"s).
-        const nodeFp = (state.names[id] || "").split("@")[1] || null;
-        const localFp = state.localIdent
-            ? state.localIdent.split("@")[1]
-            : null;
-        const foreignMachine =
-            !foreignChain && !!nodeFp && !!localFp && nodeFp !== localFp;
-        const inMesh = Object.values(state.edges).some(
-            (e) => (e.a === id || e.b === id) && Object.keys(e.topics).length
-        );
+        const role = meshNodeRole(id);
+        const status = chainStatus(id);
+        const r = (isSelf ? 13 : 11) * scale;
         ctx.fillStyle = isSelf ? THEME.selfFill : THEME.panel;
         ctx.strokeStyle = isSelf ? THEME.accent
-            : foreignChain ? THEME.chainForeign
-            : foreignMachine ? THEME.machineForeign
-            : inMesh ? THEME.meshPeer : THEME.border;
-        ctx.setLineDash(foreignChain ? [4, 3] : foreignMachine ? [2, 3] : []);
-        ctx.lineWidth = isSelf ? 3 : 2;
+            : status === "foreign" ? THEME.chainForeign
+            : status === "fork" ? "#ff9100"
+            : role === "pool" ? THEME.accent2
+            : role === "miner" ? THEME.accent
+            : THEME.border;
+        ctx.setLineDash(status === "foreign" ? [4, 3] : status === "fork" ? [3, 2] : role === "infra" ? [2, 2] : []);
+        ctx.lineWidth = (isSelf ? 3 : 2) * scale;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isSelf ? 13 : 10, 0, 2 * Math.PI);
+        ctx.arc(p.x, p.y, r, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // The node whose detail panel is open gets a marker ring.
         if (state.meshDetailPeer === id) {
             ctx.strokeStyle = "#e040fb";
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.5 * scale;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, (isSelf ? 13 : 10) + 5, 0, 2 * Math.PI);
+            ctx.arc(p.x, p.y, r + 5 * scale, 0, 2 * Math.PI);
             ctx.stroke();
         }
 
-        const nodeName = state.names[id] || "";
-        const icon = nodeName.startsWith("pool-") ? POOL_PATH
-            : nodeName.startsWith("miner-") ? MINER_PATH : null;
+        const icon = role === "pool" ? POOL_PATH : role === "miner" ? MINER_PATH : null;
         if (icon) {
-            const s = (isSelf ? 13 : 10.5) / 16;
+            const s = (r * 0.95) / 16;
             ctx.save();
             ctx.translate(p.x, p.y);
             ctx.scale(s, s);
             ctx.translate(-8, -8);
-            ctx.strokeStyle = nodeName.startsWith("pool-") ? THEME.accent2 : THEME.accent;
-            ctx.lineWidth = 1.6 / s;
+            ctx.strokeStyle = role === "pool" ? THEME.accent2 : THEME.accent;
+            ctx.lineWidth = 1.7 / s;
             ctx.stroke(icon);
             ctx.restore();
+        } else if (role === "dashboard") {
+            ctx.fillStyle = THEME.dim;
+            ctx.font = "700 " + 9 * scale + "px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("UI", p.x, p.y);
         }
 
-        // No text labels on the graph — nodes are identified by color, icon
-        // and the click-through detail panel instead.
+        ctx.fillStyle = status === "fork" ? "#ff9100" : status === "foreign" ? THEME.chainForeign : THEME.fg;
+        ctx.font = "500 " + Math.max(8, 10.5 * scale) + "px ui-monospace, Menlo, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(shortNodeName(id), p.x, p.y + r + 4 * scale);
 
         state.meshSpots.push({ id, x: p.x, y: p.y });
     });
 
-    // Legend.
     drawMeshLegend();
 }
 
@@ -1475,19 +1723,52 @@ function drawMesh() {
 // swarm list; bandwidth/agent/addresses are fetched live from the node's
 // loopback API (the walk already discovered its port). Miner facts (shares,
 // nonce window, hashrate, clock) come from heartbeats.
+function renderMeshDetailFacts(id) {
+    const set = (key, val) => { const e = el(key); if (e) e.textContent = val; };
+    const role = meshNodeRole(id);
+    set("md-role", role);
+    const cluster = state.nodeCluster[id];
+    set("md-cluster", cluster
+        ? cluster + (cluster === state.localCluster ? " (this machine)" : " (remote deployment)")
+        : "pre-v2 node (unreported)");
+    const build = state.peerVersion[id];
+    if (build) set("md-build", build);
+    const scope = state.nodeScope[id] || state.nodeChain[id];
+    set("md-scope", scope || "—");
+    const tip = state.nodeTip[id];
+    const status = chainStatus(id);
+    const tipEl = el("md-tip");
+    if (tipEl) {
+        if (tip) {
+            tipEl.textContent = "height " + tip.height + " · " + (status === "fork" ? "FORK · " : status === "synced" ? "in sync · " : status + " · ") + tip.hash;
+            tipEl.style.color = status === "fork" ? "#ff9100" : status === "foreign" ? THEME.chainForeign : "";
+        } else {
+            tipEl.textContent = status === "foreign" ? "foreign chain (quarantined)" : "—";
+        }
+    }
+    set("md-anchor", state.nodeEnforceAnchor[id] || "—");
+    const sv2 = state.nodeSv2Port[id];
+    set("md-sv2", sv2 ? "0.0.0.0:" + sv2 + " (downstream SV2)" : "—");
+}
+
 async function refreshMeshDetail() {
     const id = state.meshDetailPeer;
     if (!id) return;
+    renderMeshDetailFacts(id);
     const p = state.peers.find((x) => x.Peer === id);
     const f = state.peerFacts[id] || {};
     const d = peerDetails[id];
     const bwText = (bw) => humanBytes(bw.RateIn || 0) + "/s in · " + humanBytes(bw.RateOut || 0) + "/s out";
     el("md-latency").textContent = (p && p.Latency) || f.latency || "—";
-    const api = state.nodes[id] && state.nodes[id].api;
+    const api = isLocalDeploymentNode(id) && state.nodes[id] && state.nodes[id].api;
     if (!api) {
-        // Leaf node (API unknown): show the last vitals the walk captured.
-        el("md-bw").textContent = d && d.bw ? bwText(d.bw) : "—";
-        if (f.agent) el("md-agent").textContent = f.agent;
+        // Remote/leaf node: bandwidth and listen addrs come from the
+        // node's own loopback API, which is unreachable cross-machine.
+        el("md-bw").textContent = d && d.bw ? bwText(d.bw) : "remote (gossip only)";
+        if (!state.peerVersion[id] && f.agent) el("md-build").textContent = f.agent;
+        el("md-addrs").innerHTML = f.addr
+            ? "<div>" + f.addr + "</div>"
+            : "<div>listen addrs available on the node's own host</div>";
         return;
     }
     try {
@@ -1498,12 +1779,14 @@ async function refreshMeshDetail() {
     }
     try {
         const nid = await peerApi(api, "/id");
-        el("md-agent").textContent = fmtAgent(nid.AgentVersion);
+        if (nid.ID && nid.ID !== id) return;
+        if (!state.peerVersion[id]) el("md-build").textContent = fmtAgent(nid.AgentVersion);
+        // Never truncate listen addresses: the operator debugging a dial
+        // needs every full multiaddr.
         const addrs = nid.Addresses || [];
-        el("md-addrs").innerHTML = addrs.slice(0, 4).map((a) => "<div>" + a + "</div>").join("") +
-            (addrs.length > 4 ? "<div>+" + (addrs.length - 4) + " more</div>" : "");
+        el("md-addrs").innerHTML = addrs.map((a) => "<div>" + a + "</div>").join("");
     } catch {
-        if (f.agent) el("md-agent").textContent = f.agent + " (last known)";
+        if (!state.peerVersion[id] && f.agent) el("md-build").textContent = f.agent + " (last known)";
     }
 }
 
@@ -1515,7 +1798,7 @@ function openMeshDetail(id) {
     const name = state.names[id];
     el("md-title").innerHTML = roleIcon(id) + " " + (name || shortPeer(id));
     el("md-peer").textContent = id;
-    el("md-agent").textContent = "—";
+    el("md-build").textContent = state.peerVersion[id] || "—";
     el("md-addrs").innerHTML = "";
     const topics = new Set();
     Object.values(state.edges).forEach((e) => {
@@ -1593,6 +1876,7 @@ function closeMeshDetail() {
         if (id !== (state.meshHover || null)) {
             state.meshHover = id;
             cv.style.cursor = id ? "pointer" : "";
+            cv.title = id ? shortNodeName(id) + " · " + id : "";
             drawMesh();
         }
     });
@@ -1628,12 +1912,33 @@ function pushMessage(topic, msg) {
     // so the mesh graph can label and locate nodes. Miner heartbeats also
     // carry the run's nonce partition and share count for the miners panel.
     if (obj && obj.peer && obj.pool) {
-        // Chain-scoped topics keep foreign payloads off the wire, so a
-        // foreign chain here means a misconfigured or unscoped peer —
-        // never let it drive the protocol badge or the mesh graph.
-        if (isForeignChain(obj)) return;
         state.names[obj.peer] = obj.pool;
         state.lastSeen[obj.peer] = new Date(); // liveness for stale detection
+        if (obj.chain) state.nodeChain[obj.peer] = obj.chain;
+        // v2 observability fields (older nodes simply omit them).
+        if (obj.role) state.nodeRole[obj.peer] = obj.role;
+        if (obj.cluster) state.nodeCluster[obj.peer] = obj.cluster;
+        if (obj.tip && typeof obj.tip.height === "number") state.nodeTip[obj.peer] = obj.tip;
+        if (obj.scope) state.nodeScope[obj.peer] = obj.scope;
+        if (typeof obj.private === "boolean") state.nodePrivate[obj.peer] = obj.private;
+        if (obj.enforce_anchor) state.nodeEnforceAnchor[obj.peer] = obj.enforce_anchor;
+        if (obj.sv2_port) state.nodeSv2Port[obj.peer] = obj.sv2_port;
+        if (Array.isArray(obj.neighbors)) {
+            obj.neighbors.forEach((nb) => {
+                if (!nb || nb === obj.peer || isStale(nb)) return;
+                const key = obj.peer < nb ? obj.peer + "|" + nb : nb + "|" + obj.peer;
+                state.meshNeighbors[key] = true;
+            });
+        }
+        // Chain-scoped topics keep foreign payloads off the wire, so a
+        // foreign chain here means a misconfigured or unscoped peer:
+        // keep it visible on the graph as quarantined, but never let it
+        // drive the protocol badge, clock panel, or miner accounting.
+        if (isForeignChain(obj)) {
+            state.foreignPeers[obj.peer] = true;
+            return;
+        }
+        state.foreignPeers[obj.peer] = false;
         // The REAL build stamp rides the heartbeat ("v": "0.5.19 (hash)")
         // — the wire AgentVersion is the vendored kubo fork's hardcoded
         // override ("gnostr-pool/0.43.1") and identifies nothing.
@@ -1645,16 +1950,12 @@ function pushMessage(topic, msg) {
             if (isNew) renderProtocol();
         }
         if (obj.chain) {
-            state.nodeChain[obj.peer] = obj.chain;
             if (state.self && obj.peer === state.self.ID) {
                 // Our own node's heartbeat: this is the chain being mined
                 // here — the badge should show THIS one, not the mesh mix.
                 state.localChain = obj.chain;
-                // Same for the machine identity: the fingerprint after '@'
-                // in our ident names every node of THIS machine, so the
-                // graph can tint nodes from other machines at a glance
-                // (two "pool-1"s then read as two different pools).
                 state.localIdent = obj.pool;
+                state.localCluster = obj.cluster || null;
             }
             const isNew = !(obj.chain in state.chains);
             state.chains[obj.chain] = (state.chains[obj.chain] || 0) + 1;
@@ -1670,6 +1971,7 @@ function pushMessage(topic, msg) {
             };
             renderMiners();
         }
+        if (state.meshDetailPeer === obj.peer) renderMeshDetailFacts(obj.peer);
     }
     // Pool hashrate attestations (sample-hash-rate protocol): each pool
     // verifies share PoW over the BFT-timed window and gossips the score it

@@ -47,8 +47,10 @@ and a Core `bitcoind` wallet sidecar.
 - `src/` — the orchestrator library, one module per concern: `cli`
   (clap flags + stderr logger), `orchestrator` (boot sequences and the
   composition root), `chain` (chain node, wallets, coinbase split, GUI),
-  `ipfs_node` + `swarm` (mesh node lifecycle), `sidecars` (heartbeats,
-  feeds, sidecar launches), `pool_server` (pleblottery launcher + TP
+  `ipfs_node` + `swarm` (mesh node lifecycle), `sidecars` (heartbeat
+  publisher, feeds, sidecar launches), `heartbeat` (v2 health-heartbeat
+  JSON codec, per-deployment cluster IDs, chain-tip + GossipSub neighbor
+  gossip), `pool_server` (pleblottery launcher + TP
   peering), `cpu_miner`, `dashboard`, `hashrate`, `time_sync`, `bft_time`,
   `topics` (pubsub codec), `pubsub` (HTTP transport: streaming sub +
   persistent-client publish), `jobs` (payout/audit pipeline: worker pool,
