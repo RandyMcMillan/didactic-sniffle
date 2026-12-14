@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# pre-push — push refs/notes/commits to origin alongside branch pushes.
+# Tracked via core.hooksPath: `git config core.hooksPath .githooks`
+# (one-time local setup; see AGENTS.md "Continuity lives in git notes").
+set -u
+
+if [ "${GNOSTR_POOL_NOTES_PUSH:-0}" = "1" ]; then
+  exit 0
+fi
+
+remote_name="${1:-}"
+if [ "$remote_name" != "origin" ]; then
+  exit 0
+fi
+
+notes_ref="refs/notes/commits"
+if ! git rev-parse --verify --quiet "$notes_ref" >/dev/null; then
+  exit 0
+fi
+
+saw_ref=0
+only_notes=1
+while read -r local_ref _local_sha remote_ref _remote_sha; do
+  [ -z "$local_ref" ] && continue
+  saw_ref=1
+  if [ "$local_ref" != "$notes_ref" ] && [ "$remote_ref" != "$notes_ref" ]; then
+    only_notes=0
+  fi
+done
+if [ "$saw_ref" -eq 1 ] && [ "$only_notes" -eq 1 ]; then
+  exit 0
+fi
+
+if GNOSTR_POOL_NOTES_PUSH=1 git push "$remote_name" "$notes_ref:$notes_ref"; then
+  exit 0
+fi
+
+cat >&2 <<EOF
+error: pre-push could not push $notes_ref to $remote_name.
+       Reconcile remote notes first, then retry the push:
+
+         git fetch $remote_name $notes_ref
+         git notes merge FETCH_HEAD
+
+       To bypass this hook for one push: git push --no-verify
+EOF
+exit 1

@@ -267,6 +267,8 @@ the git notes on 24021a7f1.
   local stack runner is the orchestrator, never the c-word. A tracked
   pre-commit hook runs it automatically once
   `git config core.hooksPath .githooks` is set (one-time local setup).
+  The same directory's `pre-push` hook pushes `refs/notes/commits` to
+  `origin` on every push (see "Continuity lives in `git notes`").
 - Behavior changes to a binary: `-V`, `--help`, and the debug-stamp smoke
   (`--logging debug ... 2>&1 | head -2` must show the build-hash line).
 
@@ -348,7 +350,9 @@ gaps and win on conflicts.
   commits whose backstory outgrows the message: probe recipes, root-
   cause trails, wire-format facts discovered by experiment, pending
   decisions, run commands for reproducing a verification. `git log`
-  renders them by default. Notes are local by default; share with:
+  renders them by default. The tracked `.githooks/pre-push` hook pushes
+  `refs/notes/commits` to `origin` automatically on `git push` (once
+  `git config core.hooksPath .githooks` is set); to push notes alone:
 
   ```
   git push origin refs/notes/commits
