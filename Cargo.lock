@@ -2601,7 +2601,7 @@ dependencies = [
 
 [[package]]
 name = "gnostr-pool-ffi"
-version = "0.59.0"
+version = "0.59.1"
 dependencies = [
  "aes-gcm",
  "bitcoin",
