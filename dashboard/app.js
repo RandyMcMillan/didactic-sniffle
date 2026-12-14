@@ -527,8 +527,12 @@ function poolChain() {
 // wire entirely, so a chain mismatch means a misconfigured peer. Never let
 // such a payload drive the UI.
 function isForeignChain(obj) {
-    return !!obj && !!obj.chain && !!state.localChain &&
-        obj.chain !== state.localChain;
+    if (!obj || !obj.chain || !state.localChain) return false;
+    if (obj.chain === state.localChain) return false;
+    // Pre-v2 nodes stamped the mesh scope (e.g. signet-<fp>) into "chain"
+    // instead of the network name; v2 nodes carry a separate "scope".
+    if (!obj.scope && obj.chain === wireChain) return false;
+    return true;
 }
 
 // Display form of the agent string: nodes announce themselves as
@@ -1496,126 +1500,99 @@ function drawMesh() {
         return;
     }
 
-    // Stable cluster-grouped layout: one box per deployment (this machine
-    // first, then remote clusters alphabetically), nodes ordered by role
-    // (dashboard, pools, miners) then numeric name so positions never
-    // jump around between 5s refreshes.
+    // One circle per deployment/cluster (no rectangles): this machine's
+    // circle first, then each remote cluster's own circle. Members sit on
+    // their circle ordered dashboard -> pools -> miners by numeric name,
+    // and cross-circle GossipSub links connect deployments.
     const roleRank = { dashboard: 0, pool: 1, miner: 2, other: 3, infra: 4 };
+    const clusterOf = (id) => state.nodeCluster[id] ||
+        (state.nodes[id].infra ? "__infra__" : "__unknown__");
+    const clusterRank = (k) => (k === state.localCluster ? 0 : k === "__unknown__" ? 2 : k === "__infra__" ? 3 : 1);
     const groups = {};
     ids.forEach((id) => {
-        const key = state.nodeCluster[id] ||
-            (state.nodes[id].infra ? "__infra__" : "__unknown__");
-        (groups[key] || (groups[key] = [])).push(id);
+        const k = clusterOf(id);
+        (groups[k] || (groups[k] = [])).push(id);
     });
-    const keys = Object.keys(groups).sort((a, b) => {
-        if (a === state.localCluster) return -1;
-        if (b === state.localCluster) return 1;
-        const rank = (k) => (k === "__unknown__" ? 2 : k === "__infra__" ? 3 : 1);
-        return rank(a) - rank(b) || a.localeCompare(b);
-    });
+    const keys = Object.keys(groups).sort((a, b) =>
+        clusterRank(a) - clusterRank(b) || a.localeCompare(b));
     keys.forEach((k) => {
         groups[k].sort((a, b) => {
-            const ra = roleRank[meshNodeRole(a)] ?? 3;
-            const rb = roleRank[meshNodeRole(b)] ?? 3;
-            if (ra !== rb) return ra - rb;
+            const va = roleRank[meshNodeRole(a)] ?? 3;
+            const vb = roleRank[meshNodeRole(b)] ?? 3;
+            if (va !== vb) return va - vb;
             const na = shortNodeName(a), nb = shortNodeName(b);
             return na.localeCompare(nb, undefined, { numeric: true }) || a.localeCompare(b);
         });
     });
 
-    const CELL_W = 96, CELL_H = 64, PAD = 14, HEADER = 28, GAP = 18;
-    const boxes = keys.map((k) => {
+    const CIRCLE_GAP = 56;
+    const circles = keys.map((k) => {
         const members = groups[k];
-        const cols = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(members.length * 1.5))));
-        const rows = Math.ceil(members.length / cols);
-        return {
-            key: k,
-            members,
-            cols,
-            w: Math.max(150, cols * CELL_W + PAD * 2),
-            h: HEADER + rows * CELL_H + PAD,
-        };
+        const ring = members.length <= 1 ? 0 : Math.max(44, Math.min(105, members.length * 19));
+        return { key: k, members, ring, outer: ring + 34 };
     });
-    // Flow boxes left-to-right across the available width.
-    const maxRowW = Math.max(280, W - 24);
-    let rowW = 0, rowH = 0, totalH = 12;
-    const rowsOfBoxes = [];
-    let cur = [];
-    boxes.forEach((b) => {
-        if (cur.length && rowW + GAP + b.w > maxRowW) {
-            rowsOfBoxes.push({ boxes: cur, w: rowW, h: rowH });
-            totalH += rowH + GAP;
-            cur = []; rowW = 0; rowH = 0;
-        }
-        cur.push(b);
-        rowW += (cur.length > 1 ? GAP : 0) + b.w;
-        rowH = Math.max(rowH, b.h);
-    });
-    if (cur.length) {
-        rowsOfBoxes.push({ boxes: cur, w: rowW, h: rowH });
-        totalH += rowH;
-    }
-    const scale = Math.min(1, (H - 12) / Math.max(1, totalH));
-    let y = Math.max(6, (H - totalH * scale) / 2);
+    const totalW = circles.reduce((acc, c) => acc + c.outer * 2, 0) +
+        Math.max(0, circles.length - 1) * CIRCLE_GAP;
+    const maxOuter = Math.max(...circles.map((c) => c.outer));
+    const scale = Math.min(1, (W - 20) / Math.max(1, totalW), (H - 20) / (maxOuter * 2));
+    const startX = Math.max(10, (W - totalW * scale) / 2);
+    const midY = H / 2;
     const pos = {};
-    rowsOfBoxes.forEach((r) => {
-        let x = Math.max(8, (W - r.w * scale) / 2);
-        r.boxes.forEach((b) => {
-            b.x = x; b.y = y;
-            b.members.forEach((id, i) => {
-                const col = i % b.cols, row = Math.floor(i / b.cols);
-                const usedCols = Math.min(b.cols, b.members.length - row * b.cols);
-                const rowOffset = ((b.cols - usedCols) * CELL_W) / 2;
-                pos[id] = {
-                    x: x + (PAD + rowOffset + col * CELL_W + CELL_W / 2) * scale,
-                    y: y + (HEADER + row * CELL_H + 24) * scale,
-                };
-            });
-            x += (b.w + GAP) * scale;
+    const ordered = [];
+    let cursorX = startX;
+    circles.forEach((c) => {
+        c.cx = cursorX + c.outer * scale;
+        c.cy = midY;
+        cursorX += (c.outer * 2 + CIRCLE_GAP) * scale;
+        c.members.forEach((id, i) => {
+            const angle = (i / c.members.length) * 2 * Math.PI - Math.PI / 2;
+            ordered.push(id);
+            pos[id] = {
+                x: c.cx + c.ring * scale * Math.cos(angle),
+                y: c.cy + c.ring * scale * Math.sin(angle),
+                angle,
+            };
         });
-        y += (r.h + GAP) * scale;
     });
 
-    // Cluster containers + headers.
-    boxes.forEach((b) => {
-        const isLocal = b.key === state.localCluster;
-        const isSpecial = b.key.startsWith("__");
-        const label = isLocal
-            ? "this machine · " + b.key
-            : isSpecial
-                ? (b.key === "__infra__" ? "infrastructure (DHT / relays)" : "pre-v2 nodes (no cluster id)")
-                : "cluster " + b.key;
-        const statuses = b.members.map(chainStatus);
+    // Draw each deployment's circle outline + center label and sync badge.
+    circles.forEach((c) => {
+        const isLocal = c.key === state.localCluster;
+        const isSpecial = c.key.startsWith("__");
+        const line1 = isLocal ? "this machine" : isSpecial ? "unclustered" : "cluster";
+        const line2 = isSpecial
+            ? (c.key === "__infra__" ? "DHT / relays" : "pre-v2")
+            : c.key;
+        const statuses = c.members.map(chainStatus);
         const badge = statuses.includes("fork") || statuses.includes("foreign")
-            ? { text: statuses.includes("fork") ? "CHAIN FORK" : "FOREIGN CHAIN", color: THEME.chainForeign }
+            ? { text: statuses.includes("fork") ? "CHAIN FORK" : "FOREIGN", color: THEME.chainForeign }
             : statuses.includes("behind") || statuses.includes("ahead")
                 ? { text: "SYNCING", color: THEME.slew }
                 : statuses.includes("synced")
                     ? { text: "IN SYNC", color: THEME.accent }
                     : null;
-        const bx = b.x, by = b.y, bw2 = b.w * scale, bh2 = b.h * scale;
         ctx.save();
-        ctx.globalAlpha = 0.5;
-        ctx.fillStyle = THEME.panel;
-        ctx.strokeStyle = isLocal ? THEME.meshPeer : THEME.border;
-        ctx.lineWidth = isLocal ? 1.4 : 1;
+        ctx.strokeStyle = badge && (badge.text === "CHAIN FORK" || badge.text === "FOREIGN")
+            ? badge.color
+            : isLocal ? THEME.meshPeer : THEME.border;
+        ctx.globalAlpha = 0.65;
+        ctx.lineWidth = (isLocal ? 1.8 : 1.2) * scale;
+        ctx.setLineDash(isLocal ? [] : [5, 4]);
         ctx.beginPath();
-        if (ctx.roundRect) ctx.roundRect(bx, by, bw2, bh2, 8);
-        else ctx.rect(bx, by, bw2, bh2);
-        ctx.fill();
-        ctx.globalAlpha = 0.9;
+        ctx.arc(c.cx, c.cy, c.outer * scale, 0, 2 * Math.PI);
         ctx.stroke();
+        ctx.setLineDash([]);
         ctx.globalAlpha = 1;
-        ctx.fillStyle = isLocal ? THEME.fg : THEME.dim;
-        ctx.font = "600 " + Math.max(9, 11 * scale) + "px ui-monospace, Menlo, monospace";
-        ctx.textAlign = "left";
+        ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(label, bx + 10 * scale, by + 14 * scale);
+        ctx.fillStyle = isLocal ? THEME.fg : THEME.dim;
+        ctx.font = "600 " + Math.max(8, 10 * scale) + "px ui-monospace, Menlo, monospace";
+        ctx.fillText(line1, c.cx, c.cy - 12 * scale);
+        ctx.fillText(line2, c.cx, c.cy);
         if (badge) {
             ctx.fillStyle = badge.color;
             ctx.font = "700 " + Math.max(8, 10 * scale) + "px ui-monospace, Menlo, monospace";
-            ctx.textAlign = "right";
-            ctx.fillText(badge.text, bx + bw2 - 10 * scale, by + 14 * scale);
+            ctx.fillText(badge.text, c.cx, c.cy + 13 * scale);
         }
         ctx.restore();
     });
@@ -1657,7 +1634,7 @@ function drawMesh() {
     // Nodes on top of edges, with role glyph + readable name label.
     const POOL_PATH = new Path2D("M8 2 C8 2 3.5 7 3.5 10 a4.5 4.5 0 0 0 9 0 C12.5 7 8 2 8 2 Z");
     const MINER_PATH = new Path2D("M3 13 L9 7 M6.5 8.5 C7 5 10 2.8 13.5 2.5 C13 6 10.5 8.7 7.2 9.3 Z");
-    ids.forEach((id) => {
+    ordered.forEach((id) => {
         const p = pos[id];
         if (!p) return;
         const isSelf = state.self && id === state.self.ID;
@@ -1708,9 +1685,10 @@ function drawMesh() {
 
         ctx.fillStyle = status === "fork" ? "#ff9100" : status === "foreign" ? THEME.chainForeign : THEME.fg;
         ctx.font = "500 " + Math.max(8, 10.5 * scale) + "px ui-monospace, Menlo, monospace";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillText(shortNodeName(id), p.x, p.y + r + 4 * scale);
+        const c = Math.cos(p.angle), s = Math.sin(p.angle);
+        ctx.textAlign = c > 0.3 ? "left" : c < -0.3 ? "right" : "center";
+        ctx.textBaseline = s > 0.3 ? "top" : s < -0.3 ? "bottom" : "middle";
+        ctx.fillText(shortNodeName(id), p.x + c * (r + 5 * scale), p.y + s * (r + 5 * scale));
 
         state.meshSpots.push({ id, x: p.x, y: p.y });
     });
