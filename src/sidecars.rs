@@ -45,51 +45,61 @@ pub fn start_ipfs_log_drain(home: &Path) {
     });
 }
 
-/// Publish a health heartbeat every 5s. Miner nodes additionally carry their
-/// nonce partition and a live share count maintained in sidecar files under
-/// `home`; every node embeds its BFT clock state when the time-sync sidecar
-/// is running.
+/// Publish a v2 health heartbeat every 5s (see `crate::heartbeat`).
+/// Miner nodes additionally carry their nonce partition, a live share
+/// count, and BFT clock state from sidecar files under `home`, plus the
+/// local chain tip (fork detection) and direct GossipSub neighbors
+/// (remote-safe Pool Mesh topology).
 pub fn heartbeat(
-    name: String,
-    ident: String,
+    spec: crate::heartbeat::HeartbeatSpec,
     node: Arc<dyn NodeOps>,
-    peer: String,
-    chain: String,
     home: PathBuf,
     topics: &crate::topics::MeshTopics,
 ) {
-    let proto_id = topics.proto_id.clone();
+    let topics = topics.clone();
     let control = topics.control.clone();
-    let nonce_file = home.join(format!("{name}.nonce"));
-    let share_file = home.join(format!("{name}.shares"));
-    let clock_file = home.join(format!("{name}.clock"));
+    let nonce_file = home.join(format!("{}.nonce", spec.name));
+    let share_file = home.join(format!("{}.shares", spec.name));
+    let clock_file = home.join(format!("{}.clock", spec.name));
     std::thread::spawn(move || loop {
-        let mut extra =
-            std::fs::read_to_string(&nonce_file).unwrap_or_default();
+        let mut extra = serde_json::Map::new();
+        // cpu_miner writes a leading-comma JSON fragment (,"nonce":{...});
+        // strip the comma and parse so a partial write can never emit
+        // malformed heartbeat JSON.
+        if let Ok(raw) = std::fs::read_to_string(&nonce_file) {
+            let frag = raw.trim().trim_start_matches(',');
+            if let Ok(serde_json::Value::Object(obj)) =
+                serde_json::from_str::<serde_json::Value>(frag)
+            {
+                for (k, v) in obj {
+                    extra.insert(k, v);
+                }
+            }
+        }
         if let Ok(shares) = std::fs::read_to_string(&share_file) {
             let n: u64 = shares.trim().parse().unwrap_or(0);
-            extra.push_str(&format!(",\"shares\":{n}"));
+            extra.insert("shares".into(), serde_json::json!(n));
         }
         if let Ok(clock) = std::fs::read_to_string(&clock_file) {
-            let clock = clock.trim();
-            if !clock.is_empty() {
-                extra.push_str(&format!(",\"clock\":{clock}"));
+            if let Ok(v) =
+                serde_json::from_str::<serde_json::Value>(clock.trim())
+            {
+                extra.insert("clock".into(), v);
             }
         }
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        // The build stamp rides every heartbeat: the wire AgentVersion
-        // is the vendored kubo fork's hardcoded override
-        // ('gnostr-pool/0.43.1'), so the dashboard's peers view takes
-        // each node's REAL cargo version + build hash from here (the
-        // pool/miner kubo nodes are in-process — this crate's stamp IS
-        // theirs).
-        let payload = format!(
-            "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"v\":\"{} ({})\",\"ts\":{ts}{extra}}}",
-            env!("CARGO_PKG_VERSION"),
-            env!("BUILD_GIT_HASH"),
+        let tip = crate::heartbeat::fetch_chain_tip(crate::chain::RPC_PORT);
+        let neighbors =
+            crate::heartbeat::collect_neighbors(node.as_ref(), &topics);
+        let payload = crate::heartbeat::render(
+            &spec,
+            ts,
+            tip.as_ref(),
+            &neighbors,
+            &extra,
         );
         let _ = node.pubsub_publish(control.as_str(), payload.as_bytes());
         std::thread::sleep(Duration::from_secs(5));

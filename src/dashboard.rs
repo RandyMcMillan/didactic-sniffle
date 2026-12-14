@@ -67,6 +67,32 @@ impl Dashboard {
         topics: &crate::topics::MeshTopics,
         chain: &str,
     ) -> Result<Self, String> {
+        let spec = crate::heartbeat::HeartbeatSpec {
+            name: "dashboard".into(),
+            ident: String::new(),
+            peer: String::new(),
+            role: "dashboard".into(),
+            cluster: "standalone".into(),
+            chain: chain.to_string(),
+            scope: chain.to_string(),
+            proto_id: topics.proto_id.clone(),
+            private: topics.key.is_some(),
+            enforce_anchor: "off".into(),
+            swarm_port: None,
+            sv2_port: None,
+        };
+        Self::start_with_spec(repo, assets, port, topics, spec)
+    }
+
+    /// [`Dashboard::start`] with the orchestrator's v2 heartbeat context
+    /// (cluster ID, mesh scope, anchor-enforcement mode).
+    pub fn start_with_spec(
+        repo: &Path,
+        assets: &Path,
+        port: u16,
+        topics: &crate::topics::MeshTopics,
+        mut spec: crate::heartbeat::HeartbeatSpec,
+    ) -> Result<Self, String> {
         let repo_str = repo.to_string_lossy().to_string();
         let node: Arc<dyn NodeOps> = match crate::ipfs_node::backend() {
             crate::ipfs_node::Backend::Kubo => {
@@ -75,14 +101,14 @@ impl Dashboard {
                         &repo_str,
                         &POOL_CONFIG.replace(
                             "__AGENT_SUFFIX__",
-                            &crate::ipfs_node::agent_suffix(chain),
+                            &crate::ipfs_node::agent_suffix(&spec.scope),
                         ),
                     )?;
                 } else {
                     // Existing repos may predate the suffix baked into
                     // POOL_CONFIG; heal it so the agent identity is right
                     // regardless of when the repo was made.
-                    heal_agent_suffix(repo, chain);
+                    heal_agent_suffix(repo, &spec.scope);
                 }
                 Arc::new(KuboNode::new(Node::start(&repo_str, true)?))
             }
@@ -126,7 +152,7 @@ impl Dashboard {
                         ),
                         (
                             vec!["Version", "AgentSuffix"],
-                            crate::ipfs_node::agent_suffix(chain).into(),
+                            crate::ipfs_node::agent_suffix(&spec.scope).into(),
                         ),
                     ],
                 );
@@ -154,24 +180,30 @@ impl Dashboard {
             let node = Arc::clone(&node);
             let stop = Arc::clone(&stop);
             let peer = node.peer_id().unwrap_or_default();
-            let proto_id = topics.proto_id.clone();
+            spec.ident = crate::util::node_ident("dashboard", &peer);
+            spec.peer = peer;
+            spec.proto_id = topics.proto_id.clone();
+            let topics = topics.clone();
             let control = topics.control.clone();
-            let chain = chain.to_string();
             thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     let ts = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
-                    let ident = crate::util::node_ident("dashboard", &peer);
-                    // Same build-stamp contract as the pool/miner
-                    // heartbeats (sidecars.rs): the peers view renders
-                    // THIS version — the wire AgentVersion is the kubo
-                    // fork's hardcoded override.
-                    let payload = format!(
-                        "{{\"type\":\"health\",\"pool\":\"{ident}\",\"peer\":\"{peer}\",\"proto\":\"{proto_id}\",\"chain\":\"{chain}\",\"v\":\"{} ({})\",\"ts\":{ts}}}",
-                        env!("CARGO_PKG_VERSION"),
-                        env!("BUILD_GIT_HASH"),
+                    let tip = crate::heartbeat::fetch_chain_tip(
+                        crate::chain::RPC_PORT,
+                    );
+                    let neighbors = crate::heartbeat::collect_neighbors(
+                        node.as_ref(),
+                        &topics,
+                    );
+                    let payload = crate::heartbeat::render(
+                        &spec,
+                        ts,
+                        tip.as_ref(),
+                        &neighbors,
+                        &serde_json::Map::new(),
                     );
                     let _ = node
                         .pubsub_publish(control.as_str(), payload.as_bytes());
@@ -297,6 +329,9 @@ pub fn start(
     port: u16,
     topics: &crate::topics::MeshTopics,
     chain: &str,
+    network: &str,
+    cluster_id: &str,
+    enforce_anchor: &str,
 ) {
     if !enabled || std::env::var("GNOSTR_POOL_DASHBOARD").as_deref() == Ok("0")
     {
@@ -442,7 +477,11 @@ pub fn start(
         // protocol string.
         cmd.env("POOL_DASHBOARD_PROTOCOL_KEY", key);
     }
-    cmd.env("POOL_DASHBOARD_CHAIN", chain);
+    cmd.env("POOL_DASHBOARD_CHAIN", chain)
+        .env("POOL_DASHBOARD_NETWORK", network)
+        .env("POOL_DASHBOARD_CLUSTER", cluster_id)
+        .env("POOL_DASHBOARD_SCOPE", chain)
+        .env("POOL_DASHBOARD_ENFORCE_ANCHOR", enforce_anchor);
     match cmd.stdout(logf.try_clone().unwrap()).stderr(logf).spawn() {
         Ok(child) => {
             let dpid = track(&child);

@@ -54,6 +54,16 @@ pub struct Args {
     #[arg(long, help_heading = "Cluster")]
     pub join: bool,
 
+    /// Stable label for this deployment in the Pool Mesh display.
+    ///
+    /// Nodes started by one orchestrator share a cluster ID so the
+    /// dashboard can group pools and miners by machine/deployment.
+    /// Defaults to a random ID persisted in .gnostr/pool/.ipfs/
+    /// cluster-id. The label is SHA-256 hashed; the raw string never
+    /// appears on the wire.
+    #[arg(long, help_heading = "Cluster")]
+    pub cluster_label: Option<String>,
+
     /// Pool endpoint host for the miner's upstreams (connect companion).
     ///
     /// The miner dials SV2 at <HOST>:3333 and fetches the anchor
@@ -431,6 +441,12 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
             args.chain
         );
         std::process::exit(1);
+    }
+    if let Some(l) = args.cluster_label.as_deref() {
+        if l.trim().is_empty() {
+            eprintln!("--cluster-label must not be empty or whitespace-only");
+            std::process::exit(1);
+        }
     }
     if let Err(e) = validate_conf_file(args.conf.as_deref()) {
         eprintln!("error: {e}");

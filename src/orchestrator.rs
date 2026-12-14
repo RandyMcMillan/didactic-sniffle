@@ -38,6 +38,7 @@ pub fn connect_only(
     subs: &mut Vec<Box<dyn MeshSubscription>>,
     topics: &crate::topics::MeshTopics,
     mp_cache: &crate::coinjoin_api::FeedCache,
+    cluster_id: &str,
 ) {
     if std::env::var("IPFS_POOL").as_deref() == Ok("0") {
         eprintln!("error: IPFS pool nodes disabled (IPFS_POOL=0)");
@@ -116,11 +117,21 @@ pub fn connect_only(
         &args.enforce_anchor,
     );
     sidecars::heartbeat(
-        node.name.clone(),
-        ident.clone(),
+        crate::heartbeat::HeartbeatSpec {
+            name: node.name.clone(),
+            ident: ident.clone(),
+            peer: node.peer.clone(),
+            role: "miner".into(),
+            cluster: cluster_id.to_string(),
+            chain: btc_node.chain.clone(),
+            scope: args.net().mesh_scope(&args.signetchallenge),
+            proto_id: topics.proto_id.clone(),
+            private: topics.key.is_some(),
+            enforce_anchor: args.enforce_anchor.clone(),
+            swarm_port: Some(node.swarm),
+            sv2_port: None,
+        },
         node.handle.clone(),
-        node.peer.clone(),
-        btc_node.chain.clone(),
         paths::ipfs_home(),
         topics,
     );
@@ -196,6 +207,7 @@ pub fn cluster_mesh(
     subs: &mut Vec<Box<dyn MeshSubscription>>,
     topics: &crate::topics::MeshTopics,
     mp_cache: &crate::coinjoin_api::FeedCache,
+    cluster_id: &str,
 ) -> (Vec<MeshNode>, Vec<MeshNode>) {
     let mut nodes: Vec<MeshNode> = Vec::new();
     let mut miner_nodes: Vec<MeshNode> = Vec::new();
@@ -315,12 +327,23 @@ pub fn cluster_mesh(
             btc_node.chain.as_str(),
             &args.enforce_anchor,
         );
+        let is_pool = n.name.starts_with("pool-");
         sidecars::heartbeat(
-            n.name.clone(),
-            ident,
+            crate::heartbeat::HeartbeatSpec {
+                name: n.name.clone(),
+                ident,
+                peer: n.peer.clone(),
+                role: if is_pool { "pool" } else { "miner" }.into(),
+                cluster: cluster_id.to_string(),
+                chain: btc_node.chain.clone(),
+                scope: args.net().mesh_scope(&args.signetchallenge),
+                proto_id: topics.proto_id.clone(),
+                private: topics.key.is_some(),
+                enforce_anchor: args.enforce_anchor.clone(),
+                swarm_port: Some(n.swarm),
+                sv2_port: is_pool.then_some(pool_server::SV2_LISTEN_PORT),
+            },
             n.handle.clone(),
-            n.peer.clone(),
-            btc_node.chain.clone(),
             paths::ipfs_home(),
             topics,
         );
@@ -370,6 +393,9 @@ pub fn cluster_mesh(
         dashboard_port,
         topics,
         &args.net().mesh_scope(&args.signetchallenge),
+        args.net().as_str(),
+        cluster_id,
+        &args.enforce_anchor,
     );
 
     (nodes, miner_nodes)
@@ -696,6 +722,10 @@ pub fn run() {
             "private protocol pool: rbitcoin takes transactions ONLY from the protocol channel (p2p tx relay refused)"
         );
     }
+    let cluster_id = crate::heartbeat::cluster_id(
+        &paths::ipfs_home(),
+        args.cluster_label.as_deref(),
+    );
     if args.dashboard {
         // The dashboard gets its OWN kubo node and serves the static UI
         // immediately — something to look at while the chain node,
@@ -719,6 +749,9 @@ pub fn run() {
             // and regtest were unaffected because their scope IS the
             // bare name).
             &args.net().mesh_scope(&args.signetchallenge),
+            args.net().as_str(),
+            &cluster_id,
+            &args.enforce_anchor,
         );
     }
     if args.open {
@@ -876,6 +909,7 @@ pub fn run() {
             &mut subs,
             &topics,
             &mp_cache,
+            &cluster_id,
         );
         return;
     }
@@ -890,6 +924,7 @@ pub fn run() {
         &mut subs,
         &topics,
         &mp_cache,
+        &cluster_id,
     );
 
     // The public/private CoinJoin API (docs/COINJOIN_API.md): reads the

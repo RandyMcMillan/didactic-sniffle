@@ -201,6 +201,7 @@ mod tests {
 /// `gnostr-pool/shares/v1/testnet5`. An empty chain keeps the unscoped
 /// legacy form (`gnostr-pool/shares/v1`) — used by tools that predate
 /// the scoping.
+#[derive(Clone, Debug)]
 pub struct MeshTopics {
     /// The derived 16-hex key when a custom protocol is in use (`None`
     /// for the default public topics). Passed to child processes instead

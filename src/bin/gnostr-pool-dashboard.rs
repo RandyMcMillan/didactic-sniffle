@@ -60,12 +60,31 @@ fn main() {
         println!("dashboard on private protocol mesh {k}");
     }
 
-    let dash = match Dashboard::start(
+    let scope =
+        std::env::var("POOL_DASHBOARD_SCOPE").unwrap_or_else(|_| chain.clone());
+    let spec = gnostr_pool_ffi::heartbeat::HeartbeatSpec {
+        name: "dashboard".into(),
+        ident: String::new(),
+        peer: String::new(),
+        role: "dashboard".into(),
+        cluster: std::env::var("POOL_DASHBOARD_CLUSTER")
+            .unwrap_or_else(|_| "standalone".into()),
+        chain: std::env::var("POOL_DASHBOARD_NETWORK")
+            .unwrap_or_else(|_| chain.clone()),
+        scope,
+        proto_id: topics.proto_id.clone(),
+        private: topics.key.is_some(),
+        enforce_anchor: std::env::var("POOL_DASHBOARD_ENFORCE_ANCHOR")
+            .unwrap_or_else(|_| "off".into()),
+        swarm_port: None,
+        sv2_port: None,
+    };
+    let dash = match Dashboard::start_with_spec(
         std::path::Path::new(&repo),
         assets,
         port,
         &topics,
-        &chain,
+        spec,
     ) {
         Ok(d) => d,
         Err(e) => {
