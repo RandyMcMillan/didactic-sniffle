@@ -730,6 +730,7 @@ pub fn run() {
         args.signet_block_time,
         &args.signetchallenge,
         args.mempool_size_mb,
+        args.conf.as_deref(),
     );
     // Bootstrap BEFORE the pool server starts: rbitcoin's TP serves no
     // templates until a fresh tip connects (its IBD/mempool gates), so a
@@ -750,6 +751,7 @@ pub fn run() {
         let ch = args.signetchallenge.clone();
         let sbt = args.signet_block_time;
         let mb = args.mempool_size_mb;
+        let conf = args.conf.clone();
         std::thread::spawn(move || {
             let mut misses = 0u8;
             loop {
@@ -774,6 +776,7 @@ pub fn run() {
                     sbt,
                     &ch,
                     mb,
+                    conf.as_deref(),
                 );
             }
         });

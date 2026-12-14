@@ -285,6 +285,14 @@ pub struct Args {
     #[arg(long, help_heading = "Chain", default_value = "./data")]
     pub datadir: PathBuf,
 
+    /// Bitcoin node config file (passed to rbitcoin-node --conf).
+    ///
+    /// Optional snake_case key=value file for extra rbitcoin knobs.
+    /// The orchestrator's explicit flags (--network, --datadir, RPC,
+    /// SV2 TP, mempool, fee floor) still win on duplicate keys.
+    #[arg(long, help_heading = "Chain")]
+    pub conf: Option<PathBuf>,
+
     /// Log verbosity: off, error, warn, info, debug or trace.
     ///
     /// Diagnostics go to stderr; stdout keeps the run summary.
@@ -402,6 +410,10 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
         );
         std::process::exit(1);
     }
+    if let Err(e) = validate_conf_file(args.conf.as_deref()) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
     // --gaps is a switch (designer call): when set, miners mine ONLY the
     // gap ranges — the preset. --mixed (cluster mode) splits the run's
     // miners into two classes: even positions hash the full 32-bit nonce
@@ -430,9 +442,26 @@ pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
     (gaps_toml, delay_ms)
 }
 
+/// `--conf` must name an existing regular file: rbitcoin-node exits at
+/// startup on a missing conf, which would otherwise surface only after
+/// the 30s RPC wait as a generic "chain node not answering".
+pub fn validate_conf_file(
+    conf: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if let Some(path) = conf {
+        if !path.is_file() {
+            return Err(format!(
+                "--conf {} does not exist or is not a regular file",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Args;
+    use super::{validate_conf_file, Args};
     use clap::CommandFactory;
 
     /// The rendered help (short AND long) must wrap within 80 columns on
@@ -495,5 +524,31 @@ mod tests {
             Args::try_parse_from(["x", "--signetchallenge", "5"]).is_err(),
             "odd-length hex"
         );
+    }
+
+    /// --conf is optional; when given it must be an existing regular file.
+    #[test]
+    fn conf_parses_and_validates_existing_file() {
+        use clap::Parser;
+        let args = Args::try_parse_from(["x"]).unwrap();
+        assert_eq!(args.conf, None);
+        assert!(validate_conf_file(args.conf.as_deref()).is_ok());
+
+        let args =
+            Args::try_parse_from(["x", "--conf", "./node.conf"]).unwrap();
+        assert_eq!(args.conf, Some(std::path::PathBuf::from("./node.conf")));
+
+        let dir = std::env::temp_dir()
+            .join(format!("gnostr-cli-conf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("node.conf");
+        std::fs::write(&file, "max_inbound=8\n").unwrap();
+        assert!(validate_conf_file(Some(&file)).is_ok());
+        assert!(validate_conf_file(Some(&dir)).is_err());
+        let missing = dir.join("missing.conf");
+        let err = validate_conf_file(Some(&missing)).unwrap_err();
+        assert!(err.contains("--conf"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,10 +3,10 @@
 //! reward-account wallets, and the consensus-driven coinbase split.
 //!
 //! Extracted from `gnostr-pool-orchestrator`. Network/RPC settings are
-//! hardcoded (no conf file) so every checkout on every machine runs the
-//! nodes identically; the chain, ports and auth never drift. The datadir
-//! and the IPFS runtime home are caller parameters — the orchestrator passes
-//! its `datadir()` and `ipfs_home()`.
+//! explicit on every node's argv (overriding any `--conf` file) so every
+//! checkout on every machine runs the nodes identically; the chain, ports
+//! and auth never drift. The datadir and the IPFS runtime home are caller
+//! parameters — the orchestrator passes its `datadir()` and `ipfs_home()`.
 
 use crate::child_reaper::track;
 use crate::util;
@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// Node network/RPC settings — hardcoded (no conf file) so every checkout
-/// on every machine runs the node identically; the chain, ports and auth
-/// never drift.
+/// Node network/RPC settings — explicit on argv (winning over any `--conf`)
+/// so every checkout on every machine runs the node identically; the chain,
+/// ports and auth never drift.
 pub const RPC_USER: &str = "pleb";
 pub const RPC_PASSWORD: &str = "pleb";
 pub const P2P_PORT: u16 = 18444;
@@ -178,11 +178,12 @@ impl ChainNet {
     }
 }
 
-/// Full rbitcoin-node argv: the network selector plus listeners, cookie
-/// and SV2 template-provider keyfile. Network, datadir and listeners
-/// stay explicit on the command line (no conf file) so the node can
-/// never boot onto the wrong chain. Extracted so the launch shape is
-/// unit-testable without a node.
+/// Full rbitcoin-node argv: the optional operator conf (`--conf`), the
+/// network selector plus listeners, cookie and SV2 template-provider
+/// keyfile. rbitcoin merges the conf first and applies CLI flags after
+/// it, so network, datadir, ports and auth stay explicit on the command
+/// line and always win — the node can never boot onto the wrong chain.
+/// Extracted so the launch shape is unit-testable without a node.
 fn rbitcoin_node_argv(
     net: ChainNet,
     data: &Path,
@@ -193,8 +194,14 @@ fn rbitcoin_node_argv(
     challenge: &str,
     mempool_mb: u32,
     log_level: Option<&str>,
+    conf: Option<&Path>,
 ) -> Vec<String> {
-    let mut argv: Vec<String> = network_argv(net, signet_block_time, challenge);
+    let mut argv: Vec<String> = Vec::new();
+    if let Some(conf) = conf {
+        argv.push("--conf".into());
+        argv.push(conf.to_string_lossy().into_owned());
+    }
+    argv.extend(network_argv(net, signet_block_time, challenge));
     // The node's own sync detail (headers chunks, ibd accepted counts,
     // per-peer lines) lands in rbitcoin-node.log; follow the
     // orchestrator's verbosity so --logging debug/trace shows it there.
@@ -222,9 +229,8 @@ fn rbitcoin_node_argv(
     ]);
     // BIP14 identity: every node we launch marks the pool and its
     // chain in the subversion — the first thing a peer sees in the
-    // version handshake. rbitcoin reads no conf file (explicit argv
-    // only; bitcoin.example.conf is the testnet5 Core nodes'), so
-    // without this the chain node presents rbitcoin's bare default.
+    // version handshake. rbitcoin presents a bare default unless
+    // --ua-comment is passed (an operator --conf need not set it).
     argv.push("--ua-comment=gnostr-pool".into());
     argv.push(format!("--ua-comment={}", net.as_str()));
     // Testnet5 ships no seeds (BIP95 draft): the call site defaults
@@ -1190,6 +1196,7 @@ pub fn ensure_chain_node(
     signet_block_time: u16,
     challenge: &str,
     mempool_mb: u32,
+    conf: Option<&Path>,
 ) -> BtcNode {
     if btc(&["getblockchaininfo"]).is_none() {
         let Some(bin) = ensure_rbitcoin_built() else {
@@ -1263,14 +1270,18 @@ pub fn ensure_chain_node(
             challenge,
             mempool_mb,
             node_log,
+            conf,
         );
         let child = Command::new(&bin)
             .args(&argv)
             .stdout(logf.try_clone().expect("clone log fd"))
             .stderr(logf)
             .spawn();
+        let conf_arg = conf
+            .map(|p| format!("--conf {} ", p.display()))
+            .unwrap_or_default();
         println!(
-            "rbitcoin-node launching: --network {} --datadir {} \
+            "rbitcoin-node launching: {conf_arg}--network {} --datadir {} \
              (rpc 127.0.0.1:{RPC_PORT}, sv2-tp {SV2_TP_ADDR}, p2p {})",
             net.as_str(),
             data.display(),
@@ -3883,6 +3894,7 @@ mod tests {
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
             None,
+            None,
         );
         assert!(
             argv.iter().any(|a| a == "--listen=0.0.0.0:38333"),
@@ -3897,6 +3909,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
             None,
         );
         assert!(
@@ -3916,6 +3929,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
             None,
         );
         let connects: Vec<&String> = argv
@@ -3941,6 +3955,7 @@ mod tests {
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
             None,
+            None,
         );
         assert_eq!(
             single
@@ -3962,6 +3977,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
+            None,
             None,
         );
         assert!(
@@ -3987,6 +4003,7 @@ mod tests {
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
             None,
+            None,
         );
         assert!(
             custom.iter().any(|a| a == "--no-seeds"),
@@ -4001,6 +4018,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_DEFAULT,
             1024,
+            None,
             None,
         );
         assert!(
@@ -4021,6 +4039,7 @@ mod tests {
                 None,
                 ch,
                 1024,
+                None,
                 None,
             );
             assert!(
@@ -4049,6 +4068,7 @@ mod tests {
             None,
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
+            None,
             None,
         );
         let pos = rb
@@ -4456,6 +4476,7 @@ mod tests {
             "the --help probe itself works (help goes to stderr)"
         );
         for flag in [
+            "--conf",
             "--network",
             "--signet-challenge",
             "--signet-block-time",
@@ -4839,6 +4860,7 @@ mod tests {
             SIGNET_CHALLENGE_OP_TRUE,
             1024,
             None,
+            None,
         );
         assert!(
             rb.iter().any(|a| a == "--ua-comment=gnostr-pool"),
@@ -4862,6 +4884,62 @@ mod tests {
         assert!(
             core.iter().any(|a| a == "-uacomment=gnostr-pool"),
             "Core-shaped nodes must carry the pool marker"
+        );
+    }
+
+    /// --conf leads the rbitcoin argv, and the orchestrator's explicit
+    /// network/datadir/RPC/SV2/mempool/fee flags follow it so rbitcoin's
+    /// CLI-over-conf precedence keeps the demo invariants pinned.
+    #[test]
+    fn conf_flag_precedes_explicit_chain_argv() {
+        let conf = Path::new("/tmp/pool-test-rbitcoin.conf");
+        let argv = rbitcoin_node_argv(
+            ChainNet::Regtest,
+            Path::new("/tmp/pool-test-conf-data"),
+            0,
+            false,
+            None,
+            None,
+            SIGNET_CHALLENGE_DEFAULT,
+            1024,
+            None,
+            Some(conf),
+        );
+        assert_eq!(
+            &argv[..2],
+            ["--conf", "/tmp/pool-test-rbitcoin.conf"],
+            "conf leads the argv: {argv:?}"
+        );
+        for flag in [
+            "--network",
+            "--datadir",
+            "--rpc-listen",
+            "--rpc-cookie-file",
+            "--sv2-tp-listen",
+            "--mempool-size-mb",
+            "--min-relay-tx-fee",
+        ] {
+            let pos = argv
+                .iter()
+                .position(|a| a == flag)
+                .unwrap_or_else(|| panic!("missing {flag} in {argv:?}"));
+            assert!(pos >= 2, "{flag} must follow --conf: {argv:?}");
+        }
+        let without = rbitcoin_node_argv(
+            ChainNet::Regtest,
+            Path::new("/tmp/pool-test-conf-data"),
+            0,
+            false,
+            None,
+            None,
+            SIGNET_CHALLENGE_DEFAULT,
+            1024,
+            None,
+            None,
+        );
+        assert!(
+            !without.iter().any(|a| a == "--conf"),
+            "no --conf flag when unset: {without:?}"
         );
     }
 
