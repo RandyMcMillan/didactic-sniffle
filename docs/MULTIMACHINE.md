@@ -105,10 +105,13 @@ Env knobs:
 ## Beyond Phase 1
 
 - **Phase 2 — split-role mining mesh**: the canonical live command on
-  one machine, `--connect` miners on another; verify shares in the
-  verified quorum and byte-identical payout legs across machines. Needs
-  a pool-side-capable second machine (the 1 vCPU/1 GB droplet is not
-  one; the nightly Ubuntu smoke proves Linux runs the full stack).
+  one machine, `--connect` (or LAN `--join`) miners on another over a
+  custom signet — runbook in
+  [REMOTE_TESTING.md](REMOTE_TESTING.md#split-role-mining-runbook-pool-on-one-machine-miner-on-another);
+  verify remote shares in the verified quorum and byte-identical
+  payout legs across machines. Needs a pool-side-capable second
+  machine (the 1 vCPU/1 GB droplet is not one; the nightly Ubuntu
+  smoke proves Linux runs the full stack).
 - **Phase 3 — borrowed shapes**: partition/heal (kill the remote
   mid-run, assert re-dial and delivery resume), latency/loss shaping.
 - The c-ipfs comms gate (`c-ipfs/test/scripts/test_multimachine_comms.sh`)
