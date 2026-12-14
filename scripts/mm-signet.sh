@@ -140,12 +140,23 @@ for REMOTE in $REMOTES; do
 
   HEAD_SHA=$(git rev-parse HEAD)
   say "syncing $REMOTE to $HEAD_SHA and building (slow leg)"
+  # Unpushed local HEAD is not on origin: stream a thin bundle over ssh
+  # (M1's .bashrc noise breaks scp; git fetch - is rejected by newer git,
+  # so unpack stdin with git bundle unbundle -).
+  ssh -T "$REMOTE" "cd '$RDIR' && git fetch origin master --quiet" \
+    || fail "could not fetch origin master on $REMOTE"
+  if ! ssh -T "$REMOTE" "cd '$RDIR' && git cat-file -e '$HEAD_SHA^{commit}'" \
+      >/dev/null 2>&1; then
+    say "HEAD $HEAD_SHA not on origin — streaming git bundle to $REMOTE"
+    git bundle create - HEAD --not origin/master \
+      | ssh -T "$REMOTE" "cd '$RDIR' && git bundle unbundle - >/dev/null" \
+      || fail "git bundle transfer to $REMOTE failed"
+  fi
   # The build logs to mm-build.log on the remote and its tail is
   # replayed here on failure — a `| tail` pipeline would mask cargo's
   # exit status (POSIX sh has no pipefail) and a dead build would only
   # surface 300s later as "remote peer never appeared".
   ssh -T "$REMOTE" "cd '$RDIR' \
-    && git fetch origin master --quiet \
     && git checkout --quiet '$HEAD_SHA' \
     && git submodule update --init --quiet rbitcoin \
     && { cargo build --bin gnostr-pool-orchestrator \
@@ -184,13 +195,15 @@ space for the FFI; log: $RDIR/mm-build.log)"
   # orchestrator in its remote foreground; the proof phases probe over
   # separate short-lived connections, and teardown pkills over one
   # more — the launcher then exits by itself.
+  # --signet-block-time 0 on the remote: the local cluster is the SOLE
+  # minter on the shared custom signet; a minting joiner forks the chain.
   ssh -T "$REMOTE" "cd '$RDIR' \
     && pkill -f 'debug/gnostr-pool-orchestrator' 2>/dev/null; sleep 1; \
     GNOSTR_CHAIN_ADDNODE='$LAN_IP:38333' \
     ./target/debug/gnostr-pool-orchestrator \
       $JOIN_ARG --chain signet \
       --signetchallenge $CHALLENGE \
-      --signet-block-time $BLOCK_TIME \
+      --signet-block-time 0 \
       --pool-endpoint '$LAN_IP' \
       > mm-remote.log 2>&1" < /dev/null &
   LAUNCH_SSH_PIDS="$LAUNCH_SSH_PIDS $!"
@@ -234,7 +247,22 @@ space for the FFI; log: $RDIR/mm-build.log)"
   done
   [ -z "$RH" ] || [ "$RH" -lt "$LOCAL_HEIGHT" ] && fail \
     "remote chain stuck at ${RH:-0} — the seed-isolated sync never ran"
-  say "CHAIN SYNCED: remote height $RH >= $LOCAL_HEIGHT"
+  # Height alone can pass while the two nodes sit on FORKS (rbitcoin's
+  # >288-block hopeless-fork drop deadlocks catch-up). Prove both nodes
+  # agree on the block hash at a common height (full hash, never elided).
+  COMMON_H=$LOCAL_HEIGHT
+  LH_HASH=$(curl -q -s -m 5 -u pleb:pleb -X POST http://127.0.0.1:18443 \
+    -H 'content-type: application/json' \
+    -d "{\"method\":\"getblockhash\",\"params\":[$COMMON_H]}" \
+    | sed -n 's/.*"result":\([^,}]*\).*/\1/p' | tr -d '"')
+  RH_HASH=$(ssh -T "$REMOTE" "curl -q -s -m 5 -u pleb:pleb -X POST http://127.0.0.1:18443 \
+    -H 'content-type: application/json' \
+    -d '{\"method\":\"getblockhash\",\"params\":[$COMMON_H]}'" 2>/dev/null \
+    | sed -n 's/.*"result":\([^,}]*\).*/\1/p' | tr -d '"' | tail -1)
+  if [ -z "$LH_HASH" ] || [ "$LH_HASH" != "$RH_HASH" ]; then
+    fail "CHAIN FORK at height $COMMON_H: local ${LH_HASH:-none} != remote ${RH_HASH:-none} (stale joiner signet state?)"
+  fi
+  say "CHAIN SYNCED: remote height $RH >= $LOCAL_HEIGHT, block $COMMON_H = $LH_HASH on both"
 
   # 3 — verified mining across the mesh.
   say "waiting for the verifier to score the remote (budget ${TIMEOUT}s)"

@@ -386,6 +386,14 @@ impl Args {
         crate::chain::ChainNet::parse(&self.chain)
             .expect("--chain validated in validate_and_derive")
     }
+
+    /// `--connect` / `--join` without `--pools`: this process joins an
+    /// existing pool as a miner. A joiner runs no pool server or TP
+    /// client, so it must never mint kick/signet blocks onto a chain
+    /// the pool is already mining.
+    pub fn is_connect_only(&self) -> bool {
+        (self.connect.is_some() || self.join) && self.pools.is_none()
+    }
 }
 
 pub fn validate_and_derive(args: &Args) -> (Option<String>, Option<String>) {
@@ -550,5 +558,26 @@ mod tests {
         let err = validate_conf_file(Some(&missing)).unwrap_err();
         assert!(err.contains("--conf"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Joiners (--connect / --join without --pools) never run a pool and
+    /// must never mint kick/signet blocks onto the pool's chain.
+    #[test]
+    fn connect_only_distinguishes_joiners_from_pools() {
+        use clap::Parser;
+        let parse = |extra: &[&str]| {
+            let mut argv = vec!["x"];
+            argv.extend_from_slice(extra);
+            Args::try_parse_from(argv).unwrap()
+        };
+        assert!(!parse(&[]).is_connect_only());
+        assert!(!parse(&["--pools", "2"]).is_connect_only());
+        assert!(
+            parse(&["--connect", "/ip4/127.0.0.1/tcp/4101"]).is_connect_only()
+        );
+        assert!(parse(&["--join"]).is_connect_only());
+        assert!(!parse(&["--join", "--pools", "2"]).is_connect_only());
+        assert!(!parse(&["--connect", "12D3KooW", "--pools", "1"])
+            .is_connect_only());
     }
 }

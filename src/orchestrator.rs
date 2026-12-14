@@ -736,7 +736,11 @@ pub fn run() {
     // templates until a fresh tip connects (its IBD/mempool gates), so a
     // fresh minable chain gets one kick block — every block after this
     // one is the pool's (no-op on networks rbitcoin cannot mint).
-    chain::kick_bootstrap_block(net, &args.signetchallenge);
+    // Cluster mode ONLY: a --connect/--join miner runs no pool server,
+    // and minting a kick block on a shared custom signet forks the chain.
+    if !args.is_connect_only() {
+        chain::kick_bootstrap_block(net, &args.signetchallenge);
+    }
     // Chain-node supervisor: rbitcoin 0.9.99 SHUTS ITSELF DOWN by
     // design when IBD ends incomplete ("catch-up not complete — skip
     // tip mode; restart to resume IBD" — hit live when a fresh
@@ -849,7 +853,7 @@ pub fn run() {
     let mp_cache = crate::coinjoin_api::new_cache();
 
     // --- connect-only / --join mode ------------------------------------------
-    if (args.connect.is_some() || args.join) && args.pools.is_none() {
+    if args.is_connect_only() {
         connect_only(
             &args,
             &btc_node,
